@@ -141,3 +141,80 @@ private fun MealAndDayPickerPreview() = PreviewCanvas {
         header = "Log to Breakfast, Today"
     )
 }
+
+// ----- Polish phase 3: the shared pieces, as they look before any screen uses them
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbMessagePillPreview() = PreviewCanvas {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MbMessagePill(message = MbMessage(id = 1, text = "Logged to Breakfast"), onAction = {})
+        MbMessagePill(message = MbMessage(id = 2, text = "Entry deleted", actionLabel = "Undo"), onAction = {})
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbDialogPreview() = PreviewCanvas {
+    MbDialogSurface(
+        title = "Delete Paneer tikka?",
+        confirmText = "Delete",
+        onConfirm = {},
+        onDismiss = {},
+        confirmKind = MbButtonKind.Danger
+    ) {
+        Text(
+            text = "Entries already in your diary stay as they are.",
+            style = AppTypography.Body1,
+            color = AppColors.TextPrimary
+        )
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbEmptyStatePreview() = PreviewCanvas {
+    MbPanel(modifier = Modifier.fillMaxWidth()) {
+        MbEmptyState(
+            icon = Ph.Scales.light,
+            title = "No weigh-ins yet",
+            text = "Two weigh-ins draw your trend line.",
+            actionText = "Log weight",
+            onAction = {}
+        )
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbAnimatedValuePreview() = PreviewCanvas {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MbAnimatedNumber(value = 1999.8, style = AppTypography.Hero)
+        MbAnimatedBar(fraction = 0.62f)
+        MbAnimatedBar(fraction = 1f)
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbSwipeRowPreview() = PreviewCanvas {
+    var revealed by remember { mutableStateOf(true) }
+    MbSwipeRow(
+        revealed = revealed,
+        onRevealChange = { revealed = it },
+        actionsWidth = 140.dp,
+        actions = {
+            MbSwipeAction(text = "Delete", fill = AppColors.DangerFill, onClick = {})
+            MbSwipeAction(text = "Copy", fill = AppColors.CopyFill, onClick = {})
+        }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.RowTile)
+                .padding(16.dp)
+        ) {
+            Text(text = "Paneer tikka", style = AppTypography.Header3, color = AppColors.TextPrimary)
+        }
+    }
+}
