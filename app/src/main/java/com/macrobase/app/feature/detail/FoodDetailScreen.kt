@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.detail
 
+import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import com.macrobase.app.feature.basket.basketDateLabel
@@ -683,6 +684,13 @@ internal fun percentOfDailyTarget(calories: Double, dailyGoal: Double): Int? =
     if (dailyGoal > 0.0) ((calories / dailyGoal) * 100.0).roundToInt() else null
 
 @OptIn(ExperimentalMaterial3Api::class)
+/**
+ * True until the food is on screen or was looked for and not found: while it loads, and before
+ * the screen has asked for it at all. A food that was not found always comes with a message.
+ */
+internal fun foodDetailIsWaiting(state: FoodDetailUiState): Boolean =
+    state.isLoading || (state.food == null && state.errorMessage == null)
+
 @Composable
 fun FoodDetailScreen(
     foodId: Long,
@@ -709,10 +717,10 @@ fun FoodDetailScreen(
         onPauseOrDispose { }
     }
 
-    if (uiState.isLoading) {
-        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = AppColors.Primary)
-        }
+    // Waiting for the food: a spinner, and only once it has taken a moment. The first frame is
+    // drawn before the food was asked for, and showed "Food item not found" for that frame
+    if (foodDetailIsWaiting(uiState)) {
+        MbDelayedProgress(modifier = modifier.fillMaxSize())
         return
     }
 

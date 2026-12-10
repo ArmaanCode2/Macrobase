@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.search
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import androidx.compose.ui.draw.drawBehind
 import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.mbSearchPillFrame
@@ -181,6 +185,9 @@ class SearchViewModel(
     }
 }
 
+/** How long a search must still be running after the last key before its spinner shows. */
+private const val SEARCH_SPINNER_DELAY_MS = 300L
+
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
@@ -223,12 +230,8 @@ fun SearchScreen(
         // 2. Results / Empty / No-Results States driven by explicit SearchContentState
         when (uiState.contentState) {
             com.macrobase.app.domain.model.state.SearchContentState.INITIAL_LOADING -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = AppColors.Primary, strokeWidth = 2.dp)
-                }
+                // Only once it has taken a moment, so a quick open never flashes a spinner
+                MbDelayedProgress(modifier = Modifier.fillMaxSize())
             }
             com.macrobase.app.domain.model.state.SearchContentState.EMPTY_QUERY_WITH_CONTENT -> {
                 if (uiState.customFoods.isNotEmpty() || uiState.recentFoods.isNotEmpty()) {
@@ -408,15 +411,26 @@ private fun SearchHeader(
                     }
                 }
             )
-            if (isLoading) {
+            // The spinner shows only when a search is still running a moment after the last key,
+            // and beside Clear, not in its place: typing never makes Clear blink away
+            var slowSearch by remember { mutableStateOf(false) }
+            LaunchedEffect(isLoading, query) {
+                slowSearch = false
+                if (isLoading) {
+                    delay(SEARCH_SPINNER_DELAY_MS)
+                    slowSearch = true
+                }
+            }
+            if (slowSearch) {
                 CircularProgressIndicator(
                     color = AppColors.Primary,
                     strokeWidth = 2.dp,
                     modifier = Modifier
-                        .padding(end = 10.dp)
+                        .padding(end = 6.dp)
                         .size(20.dp)
                 )
-            } else if (query.isNotEmpty()) {
+            }
+            if (query.isNotEmpty()) {
                 MbIconButton(
                     icon = Ph.X.light,
                     contentDescription = "Clear",
