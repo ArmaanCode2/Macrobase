@@ -507,7 +507,7 @@ class RankRulesTests {
 
     @Test
     fun aHistoryPageIsNamedByItsOldestAndNewestDay() {
-        val format = DateTimeFormatter.ofPattern("MMM dd")
+        val format = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US)
         val page = (0L until 30L).map { gainingDay.copy(date = today.minusDays(it)) }
         assertEquals("${today.minusDays(29).format(format)} \u2013 ${today.format(format)}", historyPageRange(page))
         assertEquals(today.format(format), historyPageRange(page.take(1)))

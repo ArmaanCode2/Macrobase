@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
@@ -117,12 +118,11 @@ internal fun rankPointLabel(point: RatingPoint, currentYear: Int): String =
 
 /** "Oct 12", or "Oct 12, 2026" for a day in another year than [currentYear]. */
 internal fun graphDate(date: LocalDate, currentYear: Int): String =
-    date.format(DateTimeFormatter.ofPattern(if (date.year == currentYear) "MMM d" else "MMM d, yyyy", Locale.US))
+    AppDates.day(date, currentYear)
 
 /** "Aug 29, 2026 \u2013 Aug 28, 2027 \u2022 best Gym Cat II". */
 internal fun pastSeasonLine(past: PastSeason): String {
-    val format = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
-    val span = "${past.season.start.format(format)} \u2013 ${past.season.nextReset.minusDays(1).format(format)}"
+    val span = "${AppDates.dayWithYear(past.season.start)} \u2013 ${AppDates.dayWithYear(past.season.nextReset.minusDays(1))}"
     val best = past.best
     return if (best == null) "$span \u2022 no rank" else "$span \u2022 best ${best.rankTier.displayName}"
 }

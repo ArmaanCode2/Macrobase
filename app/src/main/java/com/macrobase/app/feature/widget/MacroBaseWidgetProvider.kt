@@ -81,7 +81,7 @@ class MacroBaseWidgetProvider : AppWidgetProvider() {
         }
 
         // 2. Format Date
-        val dateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
+        val dateFormatter = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.US)
         views.setTextViewText(R.id.tv_widget_date, today.format(dateFormatter))
 
         // 3. Dynamic Calorie Intake & Status Calculation

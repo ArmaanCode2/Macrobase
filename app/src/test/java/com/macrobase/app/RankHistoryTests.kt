@@ -144,15 +144,15 @@ class RankHistoryTests {
 
     @Test
     fun aTappedDayAndAPastSeasonReadLikeTheRankScreen() {
-        assertEquals("Oct 12 \u2022 Fat Bear I \u2022 83 RR", rankPointLabel(RatingPoint(LocalDate.of(2026, 10, 12), 83, 1), 2026))
-        assertEquals("Oct 13 \u2022 Fat Bear II \u2022 3 RR", rankPointLabel(RatingPoint(LocalDate.of(2026, 10, 13), 103, 1), 2026))
+        assertEquals("12 Oct \u2022 Fat Bear I \u2022 83 RR", rankPointLabel(RatingPoint(LocalDate.of(2026, 10, 12), 83, 1), 2026))
+        assertEquals("13 Oct \u2022 Fat Bear II \u2022 3 RR", rankPointLabel(RatingPoint(LocalDate.of(2026, 10, 13), 103, 1), 2026))
         // A day from another year names it, so "All" across seasons stays readable
-        assertEquals("Oct 12, 2026 \u2022 Fat Bear I \u2022 83 RR", rankPointLabel(RatingPoint(LocalDate.of(2026, 10, 12), 83, 1), 2027))
+        assertEquals("12 Oct 2026 \u2022 Fat Bear I \u2022 83 RR", rankPointLabel(RatingPoint(LocalDate.of(2026, 10, 12), 83, 1), 2027))
 
         val season = RankSeason(1, firstLogged, secondSeason)
         val best = BestRank(RankTier(Rank.GYM_CAT, Tier.II), 1320, LocalDate.of(2027, 3, 1))
-        assertEquals("Aug 29, 2026 \u2013 Aug 28, 2027 \u2022 best Gym Cat II", pastSeasonLine(PastSeason(season, best)))
-        assertEquals("Aug 29, 2026 \u2013 Aug 28, 2027 \u2022 no rank", pastSeasonLine(PastSeason(season, null)))
+        assertEquals("29 Aug 2026 \u2013 28 Aug 2027 \u2022 best Gym Cat II", pastSeasonLine(PastSeason(season, best)))
+        assertEquals("29 Aug 2026 \u2013 28 Aug 2027 \u2022 no rank", pastSeasonLine(PastSeason(season, null)))
     }
 
     // ---------------------------------------------------------------------------------------

@@ -426,7 +426,7 @@ class WeightButtonLabelTests {
     @Test
     fun aPastDayIsNamed() {
         assertEquals("Edit Yesterday", weightButtonLabel(hasEntry = true, date = today.minusDays(1), today = today))
-        assertEquals("Edit Wednesday, 10/28", weightButtonLabel(hasEntry = true, date = today.minusDays(3), today = today))
+        assertEquals("Edit Wed, 28 Oct", weightButtonLabel(hasEntry = true, date = today.minusDays(3), today = today))
     }
 
     @Test

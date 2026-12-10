@@ -170,7 +170,7 @@ class DesignHomeTests {
     fun dayAndCalorieLabels() {
         assertEquals("Today", homeDayLabel(today, today))
         assertEquals("Yesterday", homeDayLabel(today.minusDays(1), today))
-        assertEquals("Wednesday, 10/14", homeDayLabel(today.minusDays(3), today))
+        assertEquals("Wed, 14 Oct", homeDayLabel(today.minusDays(3), today))
         // Rounded, never truncated (AGENTS.md section 2.2), with a thousands separator
         assertEquals("2,000", formatKcal(1999.8))
         assertEquals("776", formatKcal(776.4))

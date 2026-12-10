@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.feature.detail.steppedQuantity
 import com.macrobase.app.feature.detail.QuantityStepper
@@ -580,7 +581,7 @@ fun BasketItemRow(
 internal fun basketDateLabel(date: LocalDate, today: LocalDate): String = when (date) {
     today -> "Today"
     today.minusDays(1) -> "Yesterday"
-    else -> date.format(DateTimeFormatter.ofPattern("EEEE, MM/dd", java.util.Locale.US))
+    else -> AppDates.weekdayAndDay(date, today)
 }
 
 /**

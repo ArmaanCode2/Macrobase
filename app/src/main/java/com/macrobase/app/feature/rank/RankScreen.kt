@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.rank
 
+import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import androidx.compose.foundation.background
@@ -172,11 +173,11 @@ internal fun cleanWeekHint(gate: Int): String =
 
 /** "Best this season: Gym Cat II \u2022 Sep 3". */
 internal fun bestRankLine(best: BestRank): String =
-    "Best this season: ${best.rankTier.displayName} \u2022 ${best.date.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))}"
+    "Best this season: ${best.rankTier.displayName} \u2022 ${AppDates.dayOnly(best.date)}"
 
 /** What the "New season" notice says about the reset that started [season]. */
 internal fun newSeasonNoticeText(season: RankSeason, lastSeasonBest: BestRank?): String {
-    val resetOn = season.start.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+    val resetOn = AppDates.dayOnly(season.start)
     val best = lastSeasonBest?.let { " Last season's best: ${it.rankTier.displayName}." } ?: ""
     return "A new season started on $resetOn, so your rank starts again from Fat Bear.$best"
 }
@@ -469,7 +470,7 @@ internal fun calorieZoneSubtitle(strategy: FitnessGoal, zone: ClosedFloatingPoin
 private const val HISTORY_PAGE_DAYS = 15
 
 /** "Oct 05", as each history row names a day; English like the rest of the screen. */
-private val historyDateFormat = DateTimeFormatter.ofPattern("MMM dd", Locale.US)
+private val historyDateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.US)
 
 /**
  * Why a day lost RR, in a few words, or null when it did not. A day at the bottom of the ladder

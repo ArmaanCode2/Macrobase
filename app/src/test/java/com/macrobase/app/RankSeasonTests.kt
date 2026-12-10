@@ -217,7 +217,7 @@ class RankSeasonTests {
     @Test
     fun theLadderSaysWhenTheRankResets() {
         assertEquals(
-            "Resets on Aug 29, 2027 \u2022 319 days left. Your rank starts again from Fat Bear every year on the date you first logged food.",
+            "Resets on 29 Aug 2027 \u2022 319 days left. Your rank starts again from Fat Bear every year on the date you first logged food.",
             rankResetText(secondSeason, LocalDate.of(2026, 10, 14))
         )
         assertTrue(rankResetText(secondSeason, secondSeason.minusDays(1)).contains("\u2022 1 day left."))
@@ -232,14 +232,14 @@ class RankSeasonTests {
     @Test
     fun theBestRankAndNewSeasonLinesNameTheRankAndDay() {
         val best = BestRank(RankTier(Rank.GYM_CAT, Tier.II), 1320, LocalDate.of(2027, 9, 3))
-        assertEquals("Best this season: Gym Cat II \u2022 Sep 3", bestRankLine(best))
+        assertEquals("Best this season: Gym Cat II \u2022 3 Sep", bestRankLine(best))
         val season = RankSeason(2, secondSeason, LocalDate.of(2028, 8, 29))
         assertEquals(
-            "A new season started on Aug 29, so your rank starts again from Fat Bear. Last season's best: Gym Cat II.",
+            "A new season started on 29 Aug, so your rank starts again from Fat Bear. Last season's best: Gym Cat II.",
             newSeasonNoticeText(season, best)
         )
         assertEquals(
-            "A new season started on Aug 29, so your rank starts again from Fat Bear.",
+            "A new season started on 29 Aug, so your rank starts again from Fat Bear.",
             newSeasonNoticeText(season, null)
         )
     }

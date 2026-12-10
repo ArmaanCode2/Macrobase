@@ -244,7 +244,7 @@ class WeightTrackingUnitTests {
         assertEquals(0, selectedIdx)
 
         val entry = sampleGraphEntries[selectedIdx!!]
-        assertEquals("Jun 24", WeightGraphHelper.formatTooltipDate(entry.date))
+        assertEquals("24 Jun", WeightGraphHelper.formatTooltipDate(entry.date))
         assertEquals("81.6 kg", formatWeightValue(entry.weightKg, isImperial = false))
     }
 
@@ -258,7 +258,7 @@ class WeightTrackingUnitTests {
         assertEquals(1, selectedIdx)
 
         val entry = sampleGraphEntries[selectedIdx!!]
-        assertEquals("Jul 1", WeightGraphHelper.formatTooltipDate(entry.date))
+        assertEquals("1 Jul", WeightGraphHelper.formatTooltipDate(entry.date))
         assertEquals("81.0 kg", formatWeightValue(entry.weightKg, isImperial = false))
     }
 
@@ -272,7 +272,7 @@ class WeightTrackingUnitTests {
         assertEquals(2, selectedIdx)
 
         val entry = sampleGraphEntries[selectedIdx!!]
-        assertEquals("Jul 10", WeightGraphHelper.formatTooltipDate(entry.date))
+        assertEquals("10 Jul", WeightGraphHelper.formatTooltipDate(entry.date))
         assertEquals("80.4 kg", formatWeightValue(entry.weightKg, isImperial = false))
     }
 

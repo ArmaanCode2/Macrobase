@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.util.AppDates
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.macrobase.app.core.designsystem.components.rememberAccessibilityOn
 import kotlin.math.ceil
@@ -515,7 +516,6 @@ private fun WeightStatsTab(
     viewModel: StatisticsViewModel
 ) {
     val isImperial = uiState.unitSystem == UnitSystem.IMPERIAL
-    val shortDateFormatter = remember { DateTimeFormatter.ofPattern("MMM dd") }
     // true while picking the From date, false for the To date
     var pickingFromDate by remember { mutableStateOf<Boolean?>(null) }
 
@@ -541,12 +541,12 @@ private fun WeightStatsTab(
             horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
             StatsDateButton(
-                text = "From ${uiState.weightFromDate.format(shortDateFormatter)}",
+                text = "From ${AppDates.day(uiState.weightFromDate)}",
                 onClick = { pickingFromDate = true },
                 modifier = Modifier.weight(1f)
             )
             StatsDateButton(
-                text = "To ${uiState.weightToDate.format(shortDateFormatter)}",
+                text = "To ${AppDates.day(uiState.weightToDate)}",
                 onClick = { pickingFromDate = false },
                 modifier = Modifier.weight(1f)
             )
@@ -807,8 +807,6 @@ internal fun heatmapSlotAt(x: Float, y: Float, cellPx: Float, gapPx: Float, week
     return if (week < weekCount && day < HEATMAP_DAYS) week to day else null
 }
 
-private val HeatmapDayFormat = DateTimeFormatter.ofPattern("EEEE, MMM d")
-
 /** What a screen reader says for a heatmap day: its date, then what was logged. */
 internal fun heatmapCellLabel(cell: HeatmapCellData): String {
     val status = when {
@@ -818,7 +816,7 @@ internal fun heatmapCellLabel(cell: HeatmapCellData): String {
         cell.caloriesLogged <= 0.0 -> "no food logged"
         else -> "${cell.caloriesLogged.roundToInt()} kcal, ${cell.percentageOfGoal}% of target"
     }
-    return "${cell.date.format(HeatmapDayFormat)}: $status"
+    return "${AppDates.fullWeekdayAndDay(cell.date)}: $status"
 }
 
 /**
@@ -992,7 +990,6 @@ private fun ConsistencyHeatmap(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, onDismiss: () -> Unit) {
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, MMM dd, yyyy") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     // Only the first tap opens the day: the button stays tappable while the sheet slides away
@@ -1000,7 +997,7 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, on
 
     MbSheet(
         onDismiss = onDismiss,
-        title = cell.date.format(dateFormatter),
+        title = AppDates.fullWeekdayAndDayWithYear(cell.date),
         sheetState = sheetState,
         footer = {
             MbButton(

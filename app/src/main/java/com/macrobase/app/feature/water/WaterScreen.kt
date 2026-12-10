@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.water
 
+import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
 import androidx.annotation.DrawableRes
@@ -197,7 +198,6 @@ fun WaterScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, MM/dd") }
     val timeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a") }
 
     LifecycleResumeEffect(viewModel) {
@@ -268,7 +268,7 @@ fun WaterScreen(
     ) {
         // 1. Date ribbon
         TrackerDateRibbon(
-            label = uiState.selectedDate.format(dateFormatter),
+            label = AppDates.weekdayAndDay(uiState.selectedDate),
             onPrevious = { viewModel.onPreviousDay() },
             onNext = { viewModel.onNextDay() }
         )

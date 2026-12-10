@@ -25,7 +25,7 @@ class DashboardDateFormatterUnitTests {
             selectedDate = yesterday,
             today = fixedToday
         )
-        assertEquals("Thursday, 08/20", result)
+        assertEquals("Thu, 20 Aug", result)
     }
 
     @Test
@@ -35,7 +35,7 @@ class DashboardDateFormatterUnitTests {
             selectedDate = tomorrow,
             today = fixedToday
         )
-        assertEquals("Saturday, 08/22", result)
+        assertEquals("Sat, 22 Aug", result)
     }
 
     @Test
@@ -47,13 +47,13 @@ class DashboardDateFormatterUnitTests {
             selectedDate = endOfMonth,
             today = fixedToday
         )
-        assertEquals("Monday, 08/31", result1)
+        assertEquals("Mon, 31 Aug", result1)
 
         val result2 = DashboardDateFormatter.formatDashboardDate(
             selectedDate = startOfNextMonth,
             today = fixedToday
         )
-        assertEquals("Tuesday, 09/01", result2)
+        assertEquals("Tue, 1 Sep", result2)
     }
 
     @Test
@@ -65,13 +65,14 @@ class DashboardDateFormatterUnitTests {
             selectedDate = newYearsEve,
             today = fixedToday
         )
-        assertEquals("Thursday, 12/31", result1)
+        assertEquals("Thu, 31 Dec", result1)
 
         val result2 = DashboardDateFormatter.formatDashboardDate(
             selectedDate = newYearsDay,
             today = fixedToday
         )
-        assertEquals("Friday, 01/01", result2)
+        // Another year than today's, so the year shows
+        assertEquals("Fri, 1 Jan 2027", result2)
     }
 
     @Test
@@ -81,6 +82,6 @@ class DashboardDateFormatterUnitTests {
             selectedDate = leapDay,
             today = fixedToday
         )
-        assertEquals("Thursday, 02/29", result)
+        assertEquals("Thu, 29 Feb 2024", result)
     }
 }

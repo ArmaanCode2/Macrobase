@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.calendar
 
+import com.macrobase.app.core.util.AppDates
 import kotlinx.coroutines.flow.combine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -415,7 +416,6 @@ fun CalendarMonthHeader(
     onNextMonth: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM, yyyy") }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -429,7 +429,7 @@ fun CalendarMonthHeader(
             iconSize = 20.dp
         )
         Text(
-            text = yearMonth.format(monthFormatter),
+            text = AppDates.month(yearMonth),
             style = AppTypography.Header2,
             color = AppColors.TextPrimary
         )

@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -119,7 +120,7 @@ fun MealAndDayPicker(
             PickerButton(text = "Yesterday", isSelected = isYesterday, onClick = { onDateSelected(today.minusDays(1)) })
             PickerButton(text = "Today", isSelected = isToday, onClick = { onDateSelected(today) })
             PickerButton(
-                text = selectedDate?.takeIf { isOther }?.format(DateTimeFormatter.ofPattern("MM/dd")) ?: "Choose a day",
+                text = selectedDate?.takeIf { isOther }?.let { AppDates.day(it) } ?: "Choose a day",
                 isSelected = isOther,
                 onClick = { showDatePicker = true }
             )

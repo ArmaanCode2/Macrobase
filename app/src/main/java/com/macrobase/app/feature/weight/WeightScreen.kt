@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
 import androidx.compose.foundation.Canvas
@@ -319,8 +320,6 @@ fun WeightScreen(
     val isImperial = uiState.unitSystem == UnitSystem.IMPERIAL
     val unitLabel = if (isImperial) "lb" else "kg"
 
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, MM/dd") }
-    val shortDateFormatter = remember { DateTimeFormatter.ofPattern("MMM dd") }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshDay()
@@ -365,7 +364,7 @@ fun WeightScreen(
     ) {
         // 1. Date ribbon
         TrackerDateRibbon(
-            label = uiState.selectedDate.format(dateFormatter),
+            label = AppDates.weekdayAndDay(uiState.selectedDate),
             onPrevious = { viewModel.onPreviousDay() },
             onNext = { viewModel.onNextDay() },
             modifier = margin
@@ -393,13 +392,13 @@ fun WeightScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             RangeDateButton(
-                text = "From ${uiState.fromDate.format(shortDateFormatter)}",
+                text = "From ${AppDates.day(uiState.fromDate)}",
                 highlighted = uiState.selectedInterval == WeightTimeInterval.CUSTOM,
                 onClick = { rangeEndToPick = RangeEnd.FROM },
                 modifier = Modifier.weight(1f)
             )
             RangeDateButton(
-                text = "To ${uiState.toDate.format(shortDateFormatter)}",
+                text = "To ${AppDates.day(uiState.toDate)}",
                 highlighted = uiState.selectedInterval == WeightTimeInterval.CUSTOM,
                 onClick = { rangeEndToPick = RangeEnd.TO },
                 modifier = Modifier.weight(1f)
@@ -488,7 +487,7 @@ fun WeightScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
                     uiState.entries.reversed().forEach { entry ->
                         val displayWeight = formatWeightValue(entry.weightKg, isImperial)
-                        val displayDate = entry.date.format(dateFormatter)
+                        val displayDate = AppDates.weekdayAndDay(entry.date)
 
                         MbRowTile(
                             title = displayWeight,
@@ -547,7 +546,7 @@ fun WeightScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
-                        text = "Enter weight for ${uiState.selectedDate.format(dateFormatter)} ($unitLabel):",
+                        text = "Enter weight for ${AppDates.weekdayAndDay(uiState.selectedDate)} ($unitLabel):",
                         style = AppTypography.Body2,
                         color = AppColors.TextSecondary
                     )
@@ -604,7 +603,7 @@ fun WeightScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
-                        text = "Update weight for ${entry.date.format(dateFormatter)} ($unitLabel):",
+                        text = "Update weight for ${AppDates.weekdayAndDay(entry.date)} ($unitLabel):",
                         style = AppTypography.Body2,
                         color = AppColors.TextSecondary
                     )
@@ -758,8 +757,6 @@ fun WeightLineGraph(
     isImperial: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val shortDateFormatter = remember { DateTimeFormatter.ofPattern("MMM dd") }
-    val tooltipDateFormatter = remember { DateTimeFormatter.ofPattern("MMM d") }
 
     val weights = remember(entries, isImperial) {
         entries.map {
@@ -909,7 +906,7 @@ fun WeightLineGraph(
 
             // 6. X-axis dates: up to 5 evenly spaced, kept inside the canvas
             fun drawDateLabel(index: Int) {
-                val label = textMeasurer.measure(entries[index].date.format(shortDateFormatter), axisStyle)
+                val label = textMeasurer.measure(AppDates.dayOnly(entries[index].date), axisStyle)
                 val maxLeft = (width - label.size.width).coerceAtLeast(0f)
                 val left = (pointOffsets[index].x - label.size.width / 2f).coerceIn(0f, maxLeft)
                 drawText(textLayoutResult = label, topLeft = Offset(left, height - label.size.height))
@@ -928,7 +925,7 @@ fun WeightLineGraph(
                 val selPoint = pointOffsets[selected]
                 val selEntry = entries[selected]
 
-                val dateLayout = textMeasurer.measure(selEntry.date.format(tooltipDateFormatter), tooltipDateStyle)
+                val dateLayout = textMeasurer.measure(AppDates.dayOnly(selEntry.date), tooltipDateStyle)
                 val weightLayout = textMeasurer.measure(formatWeightValue(selEntry.weightKg, isImperial), tooltipWeightStyle)
 
                 val padX = 10.dp.toPx()
@@ -1061,7 +1058,7 @@ internal object WeightGraphHelper {
     }
 
     fun formatTooltipDate(date: LocalDate): String {
-        return date.format(DateTimeFormatter.ofPattern("MMM d"))
+        return AppDates.dayOnly(date)
     }
 }
 

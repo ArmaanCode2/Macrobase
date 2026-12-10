@@ -107,7 +107,7 @@ class DashboardNavigationUnitTests {
         homeViewModel.onSelectDate(historicalDate)
 
         assertEquals(historicalDate, homeViewModel.selectedDate.value)
-        assertEquals("Thursday, 08/20", DashboardDateFormatter.formatDashboardDate(homeViewModel.selectedDate.value, fixedToday))
+        assertEquals("Thu, 20 Aug", DashboardDateFormatter.formatDashboardDate(homeViewModel.selectedDate.value, fixedToday))
     }
 
     /**
@@ -160,7 +160,7 @@ class DashboardNavigationUnitTests {
         // 3. Detail screen pops back to existing Home screen
         // In-place selectedDate must remain August 20!
         assertEquals(historicalDate, homeViewModel.selectedDate.value)
-        assertEquals("Thursday, 08/20", DashboardDateFormatter.formatDashboardDate(homeViewModel.selectedDate.value, fixedToday))
+        assertEquals("Thu, 20 Aug", DashboardDateFormatter.formatDashboardDate(homeViewModel.selectedDate.value, fixedToday))
     }
 
     /**
