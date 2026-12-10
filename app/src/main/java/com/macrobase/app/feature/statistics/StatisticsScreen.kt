@@ -52,6 +52,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -109,6 +110,7 @@ import com.macrobase.app.domain.model.windowStart
 import com.macrobase.app.domain.repository.PreferencesRepository
 import com.macrobase.app.domain.usecase.GetStatisticsUseCase
 import com.macrobase.app.domain.usecase.rank.GetRankProfileUseCase
+import com.macrobase.app.feature.calendar.CalendarLegend
 import com.macrobase.app.feature.calendar.CalendarViewModel
 import com.macrobase.app.feature.calendar.FoodLoggingCalendar
 import com.macrobase.app.feature.weight.WeightGraphHelper
@@ -425,7 +427,7 @@ fun StatisticsScreen(
             } else {
                 when (uiState.selectedTab) {
                     1 -> WeightStatsTab(uiState = uiState, viewModel = viewModel)
-                    2 -> NutritionConsistencyTab(uiState = uiState, viewModel = viewModel)
+                    2 -> NutritionConsistencyTab(uiState = uiState, viewModel = viewModel, onDateClick = onDateClick)
                     else -> MacroAveragesTab(uiState = uiState, viewModel = viewModel)
                 }
             }
@@ -708,13 +710,15 @@ internal fun heatmapCellSize(interval: ConsistencyInterval): Dp = when (interval
 }
 
 /**
- * Consistency: the range chips, then the weekday-row heatmap (it scrolls sideways), the
- * "Less ... More" legend and the score. Tapping a day opens its details in a sheet.
+ * Consistency: the range chips, then the score, the weekday-row heatmap (it scrolls sideways and
+ * opens on the newest weeks) and the legend naming its colours. Tapping a day opens its details
+ * in a sheet.
  */
 @Composable
 private fun NutritionConsistencyTab(
     uiState: StatisticsUiState,
-    viewModel: StatisticsViewModel
+    viewModel: StatisticsViewModel,
+    onDateClick: (LocalDate) -> Unit
 ) {
     val stats = uiState.consistencyStats
     var selectedCellForDialog by remember { mutableStateOf<HeatmapCellData?>(null) }
@@ -730,10 +734,31 @@ private fun NutritionConsistencyTab(
             }
         }
     ) {
-        StatsSectionHeading(text = "Logging consistency (${uiState.consistencyInterval.label})")
+        StatsSectionHeading(text = "Days logged")
         Spacer(modifier = Modifier.height(10.dp))
 
         MbPanel(modifier = Modifier.fillMaxWidth()) {
+            // The score first: the share of days with food logged, then the count behind it
+            val score = stats?.consistencyScorePercentage ?: 0
+            val loggedCount = stats?.loggedDaysCount ?: 0
+            val totalEligible = stats?.totalEligibleDays ?: 0
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "$score%",
+                    style = AppTypography.BigStat,
+                    color = AppColors.TextPrimary,
+                    modifier = Modifier.alignByBaseline()
+                )
+                Text(
+                    text = "$loggedCount of $totalEligible days logged",
+                    style = AppTypography.HeroUnit,
+                    modifier = Modifier
+                        .alignByBaseline()
+                        .padding(start = 8.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+
             ConsistencyHeatmap(
                 stats = stats,
                 cellSize = heatmapCellSize(uiState.consistencyInterval),
@@ -742,50 +767,17 @@ private fun NutritionConsistencyTab(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Legend: Less, the five colours, More
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = "Less", style = AppTypography.Caption, color = AppColors.TextSecondary)
-                Spacer(modifier = Modifier.width(6.dp))
-                listOf(
-                    CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED,
-                    CalendarPerformanceConfig.PerformanceCategory.UNDER_BUDGET,
-                    CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET,
-                    CalendarPerformanceConfig.PerformanceCategory.MODERATE_OVER,
-                    CalendarPerformanceConfig.PerformanceCategory.HIGH_OVER_TARGET
-                ).forEach { cat ->
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(CalendarPerformanceConfig.getColorForCategory(cat))
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                }
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(text = "More", style = AppTypography.Caption, color = AppColors.TextSecondary)
-            }
-
-            HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(vertical = 14.dp))
-
-            // Consistency score
-            val score = stats?.consistencyScorePercentage ?: 0
-            val loggedCount = stats?.loggedDaysCount ?: 0
-            val totalEligible = stats?.totalEligibleDays ?: 0
-
-            Text(
-                text = "Consistency score: $score% ($loggedCount of $totalEligible days logged)",
-                style = AppTypography.Body1,
-                color = AppColors.AccentStrong
-            )
+            // The five colours by name, as the Calendar view names them
+            CalendarLegend()
         }
     }
 
     selectedCellForDialog?.let { cell ->
-        ConsistencyDaySheet(cell = cell, onDismiss = { selectedCellForDialog = null })
+        ConsistencyDaySheet(
+            cell = cell,
+            onOpenDay = { onDateClick(cell.date) },
+            onDismiss = { selectedCellForDialog = null }
+        )
     }
 }
 
@@ -856,10 +848,14 @@ private fun ConsistencyHeatmap(
     val cellPx = with(density) { cellSize.roundToPx() }
     val gapPx = with(density) { gap.roundToPx() }
 
+    // Opens scrolled to the newest weeks, where today is, and again when the range changes: a
+    // scroll position past the end settles on the end once the row is measured
+    val scrollState = key(weeks.size) { rememberScrollState(initial = Int.MAX_VALUE) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .horizontalScroll(scrollState),
         verticalAlignment = Alignment.Top
     ) {
         // Day of week column
@@ -988,13 +984,18 @@ private fun ConsistencyHeatmap(
     }
 }
 
-/** A heatmap day's details, as a bottom sheet. */
+/**
+ * A heatmap day's details, as a bottom sheet. A day up to today can be opened in the diary, as a
+ * day of the Calendar view can; the sheet slides away first.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConsistencyDaySheet(cell: HeatmapCellData, onDismiss: () -> Unit) {
+private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, onDismiss: () -> Unit) {
     val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, MMM dd, yyyy") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    // Only the first tap opens the day: the button stays tappable while the sheet slides away
+    var opening by remember { mutableStateOf(false) }
 
     MbSheet(
         onDismiss = onDismiss,
@@ -1007,8 +1008,24 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, onDismiss: () -> Unit) {
                 onClick = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) onDismiss() }
                 },
-                modifier = Modifier.weight(1f)
+                modifier = if (cell.isFuture) Modifier.weight(1f) else Modifier
             )
+            if (!cell.isFuture) {
+                MbButton(
+                    text = "Open this day",
+                    enabled = !opening,
+                    onClick = {
+                        if (!opening) {
+                            opening = true
+                            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                                onDismiss()
+                                onOpenDay()
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     ) {
         Column(
