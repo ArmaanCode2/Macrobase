@@ -120,7 +120,7 @@ fun MealAndDayPicker(
             PickerButton(text = "Yesterday", isSelected = isYesterday, onClick = { onDateSelected(today.minusDays(1)) })
             PickerButton(text = "Today", isSelected = isToday, onClick = { onDateSelected(today) })
             PickerButton(
-                text = selectedDate?.takeIf { isOther }?.let { AppDates.day(it) } ?: "Choose a day",
+                text = selectedDate?.takeIf { isOther }?.let { AppDates.day(it, today) } ?: "Choose a day",
                 isSelected = isOther,
                 onClick = { showDatePicker = true }
             )

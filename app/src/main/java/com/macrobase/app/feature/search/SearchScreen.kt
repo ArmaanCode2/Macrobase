@@ -335,8 +335,9 @@ private fun SearchSectionHeading(text: String) {
 }
 
 /**
- * Search's pinned header: the back circle, then the search field as a pill with a loading spinner
- * or a clear button. It gets the header band once the list scrolls under it.
+ * Search's pinned header: the back circle, then the search field as a pill with its clear button
+ * and, for a search that is still running, a spinner beside it. It gets the header band once the
+ * list scrolls under it.
  */
 @Composable
 private fun SearchHeader(

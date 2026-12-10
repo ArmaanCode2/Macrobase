@@ -35,11 +35,12 @@ object AppDates {
     /** "9 Dec 2026", always with the year. */
     fun dayWithYear(date: LocalDate): String = date.format(DAY_YEAR)
 
-    /** "Wednesday, 9 Dec", the weekday in full, for a screen reader. */
-    fun fullWeekdayAndDay(date: LocalDate): String = date.format(FULL_WEEKDAY_DAY)
-
-    /** "Wednesday, 9 Dec 2026", for a title that names one day. */
-    fun fullWeekdayAndDayWithYear(date: LocalDate): String = date.format(FULL_WEEKDAY_DAY_YEAR)
+    /**
+     * "Wednesday, 9 Dec", the weekday in full, for a title or a screen reader; "Wednesday, 9 Dec
+     * 2025" for a day in another year than [today]'s.
+     */
+    fun fullWeekdayAndDay(date: LocalDate, today: LocalDate = LocalDate.now()): String =
+        date.format(if (date.year == today.year) FULL_WEEKDAY_DAY else FULL_WEEKDAY_DAY_YEAR)
 
     /** "December 2026". */
     fun month(month: YearMonth): String = month.format(MONTH)

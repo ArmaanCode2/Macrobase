@@ -377,7 +377,7 @@ fun WeightScreen(
     ) {
         // 1. Date ribbon
         TrackerDateRibbon(
-            label = AppDates.weekdayAndDay(uiState.selectedDate),
+            label = AppDates.weekdayAndDay(uiState.selectedDate, uiState.today),
             onPrevious = { viewModel.onPreviousDay() },
             onNext = { viewModel.onNextDay() },
             modifier = margin
@@ -405,13 +405,13 @@ fun WeightScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             RangeDateButton(
-                text = "From ${AppDates.day(uiState.fromDate)}",
+                text = "From ${AppDates.day(uiState.fromDate, uiState.today)}",
                 highlighted = uiState.selectedInterval == WeightTimeInterval.CUSTOM,
                 onClick = { rangeEndToPick = RangeEnd.FROM },
                 modifier = Modifier.weight(1f)
             )
             RangeDateButton(
-                text = "To ${AppDates.day(uiState.toDate)}",
+                text = "To ${AppDates.day(uiState.toDate, uiState.today)}",
                 highlighted = uiState.selectedInterval == WeightTimeInterval.CUSTOM,
                 onClick = { rangeEndToPick = RangeEnd.TO },
                 modifier = Modifier.weight(1f)
@@ -500,7 +500,7 @@ fun WeightScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
                     uiState.entries.reversed().forEach { entry ->
                         val displayWeight = formatWeightValue(entry.weightKg, isImperial)
-                        val displayDate = AppDates.weekdayAndDay(entry.date)
+                        val displayDate = AppDates.weekdayAndDay(entry.date, uiState.today)
 
                         MbRowTile(
                             title = displayWeight,
@@ -552,8 +552,6 @@ fun WeightScreen(
             mutableStateOf(prefillKg?.let { weightPrefillText(it, isImperial) } ?: "")
         }
         var errorMessage by remember { mutableStateOf<String?>(null) }
-        // The field takes focus as the dialog opens, so the keyboard needs no extra tap
-        val logFocus = rememberSearchFocus()
         // The Save button and the keyboard's Done both save through this
         val saveLog: () -> Unit = save@{
             val kg = weightFromInput(inputWeight, prefillKg, isImperial)
@@ -573,8 +571,13 @@ fun WeightScreen(
             title = { Text("Log body weight", style = AppTypography.Header1) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                    // An empty field takes focus as the dialog opens, so the keyboard needs no
+                    // extra tap. Asked for in here, so it waits for the dialog's own window. A
+                    // field that already holds a weight waits for a tap, which also places the
+                    // caret: focus alone would put it before the number
+                    val logFocus = if (prefillKg == null) rememberSearchFocus() else null
                     Text(
-                        text = "Enter weight for ${AppDates.weekdayAndDay(uiState.selectedDate)} ($unitLabel):",
+                        text = "Enter weight for ${AppDates.weekdayAndDay(uiState.selectedDate, uiState.today)} ($unitLabel):",
                         style = AppTypography.Body2,
                         color = AppColors.TextSecondary
                     )
@@ -591,7 +594,7 @@ fun WeightScreen(
                         keyboardActions = KeyboardActions(onDone = { saveLog() }),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(logFocus)
+                            .then(if (logFocus != null) Modifier.focusRequester(logFocus) else Modifier)
                     )
                 }
             },
@@ -613,7 +616,6 @@ fun WeightScreen(
         val initVal = weightPrefillText(entry.weightKg, isImperial)
         var editInput by rememberSaveable(key = "weight-edit-${viewModel.dialogSession}-${entry.id}") { mutableStateOf(initVal) }
         var editError by remember { mutableStateOf<String?>(null) }
-        val editFocus = rememberSearchFocus()
         // The Save button and the keyboard's Done both save through this
         val saveEdit: () -> Unit = save@{
             val kg = weightFromInput(editInput, entry.weightKg, isImperial)
@@ -634,7 +636,7 @@ fun WeightScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
-                        text = "Update weight for ${AppDates.weekdayAndDay(entry.date)} ($unitLabel):",
+                        text = "Update weight for ${AppDates.weekdayAndDay(entry.date, uiState.today)} ($unitLabel):",
                         style = AppTypography.Body2,
                         color = AppColors.TextSecondary
                     )
@@ -649,9 +651,7 @@ fun WeightScreen(
                         errorText = editError,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { saveEdit() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(editFocus)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
@@ -1001,7 +1001,7 @@ internal data class WeightAxis(val min: Double, val step: Double, val lines: Int
     fun label(line: Int): String = String.format(Locale.US, if (step < 1.0) "%.1f" else "%.0f", min + step * line)
 }
 
-private val WEIGHT_AXIS_STEPS = listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
+private val WEIGHT_AXIS_STEPS = listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
 
 /**
  * The axis for weights from [lowest] to [highest], in the unit shown: the smallest round step that
@@ -1021,9 +1021,12 @@ internal fun weightAxis(lowest: Double, highest: Double): WeightAxis {
         val steps = ((top - bottom) / step).roundToInt()
         if (steps <= 4) return WeightAxis(bottom, step, steps + 1)
     }
-    // Wider than any round step covers in five lines: four equal parts in hundreds
-    val step = ceil((high - low) / 4.0 / 100.0) * 100.0
-    return WeightAxis(floor(low / step) * step, step, 5)
+    // Wider than any round step covers (weights no screen accepts): steps in thousands, as many
+    // as it takes to reach the highest weight, so the line never leaves the chart
+    val step = ceil((high - low) / 4.0 / 1000.0) * 1000.0
+    val bottom = floor(low / step) * step
+    val steps = ceil((high - bottom) / step).roundToInt().coerceAtLeast(1)
+    return WeightAxis(bottom, step, steps + 1)
 }
 
 /** Up to [maxLabels] days for the date axis, evenly spread from [first] to [last], each day once. */

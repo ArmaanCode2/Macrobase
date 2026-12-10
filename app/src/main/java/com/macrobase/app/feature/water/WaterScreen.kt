@@ -208,7 +208,7 @@ fun WaterScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val timeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a") }
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a", java.util.Locale.US) }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshDay()
@@ -392,8 +392,6 @@ fun WaterScreen(
         // Set while the log saves: the dialog stays open, and a second tap must not add a second log
         var addingWater by remember { mutableStateOf(false) }
         val unitLabel = if (isImperial) "fl oz" else "mL"
-        // The field takes focus as the dialog opens, so the keyboard needs no extra tap
-        val addFocus = rememberSearchFocus()
         // The Add button and the keyboard's Done both add through this; one add at a time
         val addCustom: () -> Unit = add@{
             if (addingWater) return@add
@@ -412,6 +410,9 @@ fun WaterScreen(
             title = { Text(text = "Add custom water amount", style = AppTypography.Header1) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                    // The empty field takes focus as the dialog opens, so the keyboard needs no
+                    // extra tap. Asked for in here, so it waits for the dialog's own window
+                    val addFocus = rememberSearchFocus()
                     Text(
                         text = "Enter water amount in $unitLabel:",
                         style = AppTypography.Body2,
@@ -460,7 +461,6 @@ fun WaterScreen(
         var editInput by rememberSaveable(key = "water-edit-${viewModel.dialogSession}-${entry.id}") { mutableStateOf(initialAmount) }
         var editErrorMessage by remember { mutableStateOf<String?>(null) }
         val unitLabel = if (isImperial) "fl oz" else "mL"
-        val editFocus = rememberSearchFocus()
         // The Save button and the keyboard's Done both save through this
         val saveEdit: () -> Unit = save@{
             // Saving the dialog unchanged keeps the exact stored amount (BUG-050)
@@ -497,9 +497,8 @@ fun WaterScreen(
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(onDone = { saveEdit() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(editFocus)
+                        // No focus of its own: a tap places the caret in the amount it holds
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             },

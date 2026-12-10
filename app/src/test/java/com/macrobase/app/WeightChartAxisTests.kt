@@ -58,7 +58,12 @@ class WeightChartAxisTests {
 
         assertEquals(2.0, axis.step, 0.0)
         assertEquals(listOf("78", "80", "82", "84", "86"), (0 until axis.lines).map(axis::label))
-        for ((low, high) in listOf(60.0 to 61.0, 55.5 to 97.3, 150.0 to 320.0, 40.0 to 480.0)) {
+        // Every weight a screen accepts, in kg (20 to 500) and in lb (44 to 1102), end to end
+        val ranges = listOf(
+            60.0 to 61.0, 55.5 to 97.3, 150.0 to 320.0, 40.0 to 480.0, 95.0 to 405.0, 199.0 to 501.0,
+            80.0 to 480.0, 180.0 to 810.0, 20.0 to 500.0, 44.0 to 1102.0
+        )
+        for ((low, high) in ranges) {
             val wide = weightAxis(low, high)
             assertTrue("$low to $high has ${wide.lines} lines", wide.lines in 2..5)
             assertTrue("$low to $high starts at ${wide.min}", wide.min <= low)
@@ -72,6 +77,16 @@ class WeightChartAxisTests {
             val axis = weightAxis(low, high)
             val labels = (0 until axis.lines).map(axis::label)
             assertEquals("$low to $high: $labels", labels.size, labels.toSet().size)
+        }
+    }
+
+    // A range wider than the round steps reach still covers its highest weight
+    @Test
+    fun theLineNeverLeavesTheChartHoweverWideTheRange() {
+        for ((low, high) in listOf(100.0 to 9000.0, 3.0 to 50_000.0)) {
+            val axis = weightAxis(low, high)
+            assertTrue("$low to $high starts at ${axis.min}", axis.min <= low)
+            assertTrue("$low to $high ends at ${axis.max}", axis.max >= high)
         }
     }
 

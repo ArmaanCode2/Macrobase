@@ -111,16 +111,16 @@ internal fun rankAxisRange(points: List<RatingPoint>): IntRange {
     return low..high.coerceAtMost(perRank * RankScoringConfig.TOTAL_RANKS)
 }
 
-/** "Oct 12 \u2022 Fat Bear I \u2022 83 RR", as the rank screen names a day; another year's day names its year. */
+/** "12 Oct \u2022 Fat Bear I \u2022 83 RR", as the rank screen names a day; another year's day names its year. */
 internal fun rankPointLabel(point: RatingPoint, currentYear: Int): String =
     "${graphDate(point.date, currentYear)} \u2022 " +
         "${ratingToRankTier(point.rating).displayName} \u2022 ${point.rating % RankScoringConfig.RR_PER_TIER} RR"
 
-/** "Oct 12", or "Oct 12, 2026" for a day in another year than [currentYear]. */
+/** "12 Oct", or "12 Oct 2026" for a day in another year than [currentYear]. */
 internal fun graphDate(date: LocalDate, currentYear: Int): String =
     AppDates.day(date, currentYear)
 
-/** "Aug 29, 2026 \u2013 Aug 28, 2027 \u2022 best Gym Cat II". */
+/** "29 Aug 2026 \u2013 28 Aug 2027 \u2022 best Gym Cat II". */
 internal fun pastSeasonLine(past: PastSeason): String {
     val span = "${AppDates.dayWithYear(past.season.start)} \u2013 ${AppDates.dayWithYear(past.season.nextReset.minusDays(1))}"
     val best = past.best

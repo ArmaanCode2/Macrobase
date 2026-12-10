@@ -30,8 +30,8 @@ class AppDatesTests {
         // "12/09" could be 9 December or 12 September; "9 Dec" cannot
         assertEquals("9 Dec", AppDates.dayOnly(LocalDate.of(2026, 12, 9)))
         assertEquals("9 Dec 2026", AppDates.dayWithYear(LocalDate.of(2026, 12, 9)))
-        assertEquals("Wednesday, 9 Dec", AppDates.fullWeekdayAndDay(LocalDate.of(2026, 12, 9)))
-        assertEquals("Wednesday, 9 Dec 2026", AppDates.fullWeekdayAndDayWithYear(LocalDate.of(2026, 12, 9)))
+        assertEquals("Wednesday, 9 Dec", AppDates.fullWeekdayAndDay(LocalDate.of(2026, 12, 9), today))
+        assertEquals("Tuesday, 9 Dec 2025", AppDates.fullWeekdayAndDay(LocalDate.of(2025, 12, 9), today))
         assertEquals("December 2026", AppDates.month(YearMonth.of(2026, 12)))
     }
 

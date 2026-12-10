@@ -683,7 +683,6 @@ internal fun gramsTotalLabel(grams: Double): String {
 internal fun percentOfDailyTarget(calories: Double, dailyGoal: Double): Int? =
     if (dailyGoal > 0.0) ((calories / dailyGoal) * 100.0).roundToInt() else null
 
-@OptIn(ExperimentalMaterial3Api::class)
 /**
  * True until the food is on screen or was looked for and not found: while it loads, and before
  * the screen has asked for it at all. A food that was not found always comes with a message.
@@ -691,6 +690,7 @@ internal fun percentOfDailyTarget(calories: Double, dailyGoal: Double): Int? =
 internal fun foodDetailIsWaiting(state: FoodDetailUiState): Boolean =
     state.isLoading || (state.food == null && state.errorMessage == null)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoodDetailScreen(
     foodId: Long,

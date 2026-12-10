@@ -171,7 +171,7 @@ internal fun cleanWeekHint(gate: Int): String =
     "To reach ${ratingToRankTier(gate).rank.displayName}: a clean week, 7 days in a row in your calorie zone " +
         "(one day off or missed is allowed)"
 
-/** "Best this season: Gym Cat II \u2022 Sep 3". */
+/** "Best this season: Gym Cat II \u2022 3 Sep". */
 internal fun bestRankLine(best: BestRank): String =
     "Best this season: ${best.rankTier.displayName} \u2022 ${AppDates.dayOnly(best.date)}"
 
@@ -469,9 +469,6 @@ internal fun calorieZoneSubtitle(strategy: FitnessGoal, zone: ClosedFloatingPoin
 /** Days in a page of "Recent RR movement"; older pages are drawn when the user pages back. */
 private const val HISTORY_PAGE_DAYS = 15
 
-/** "Oct 05", as each history row names a day; English like the rest of the screen. */
-private val historyDateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.US)
-
 /**
  * Why a day lost RR, in a few words, or null when it did not. A day at the bottom of the ladder
  * that would have lost RR gets its reason too, though the rank could not fall further. Today gets
@@ -502,10 +499,10 @@ internal fun historyReasonLine(entry: RankHistoryEntry, stillEating: Boolean = f
 /** The history split into pages of [HISTORY_PAGE_DAYS] days, the newest page first. */
 internal fun historyPages(history: List<RankHistoryEntry>): List<List<RankHistoryEntry>> = history.chunked(HISTORY_PAGE_DAYS)
 
-/** "Oct 1 \u2013 Oct 15" for a page of [entries], the newest first. */
+/** "1 Oct \u2013 15 Oct" for a page of [entries], the newest first. */
 internal fun historyPageRange(entries: List<RankHistoryEntry>): String {
-    val newest = entries.first().date.format(historyDateFormat)
-    val oldest = entries.last().date.format(historyDateFormat)
+    val newest = AppDates.dayOnly(entries.first().date)
+    val oldest = AppDates.dayOnly(entries.last().date)
     return if (entries.size == 1) newest else "$oldest \u2013 $newest"
 }
 
@@ -546,7 +543,7 @@ private fun RecentHistoryCard(
                     // Not in the rating until the day ends (BUG-032); the RR side says so
                     entry.isInProgress || entry.date == today -> "Today"
                     entry.date == today.minusDays(1) -> "Yesterday"
-                    else -> entry.date.format(historyDateFormat)
+                    else -> AppDates.dayOnly(entry.date)
                 }
                 // Below the zone, today has simply not been eaten yet: no -15 preview each morning
                 val stillFillingUp = entry.isInProgress && entry.calorieScore == 0.0 && entry.calories < calorieZone.start
@@ -655,8 +652,7 @@ private fun RecentHistoryCard(
 
         // Under the oldest page, or alone when every logged day came before it
         if (rankCountsFrom != null && shownPage >= pages.lastIndex) {
-            val countsFrom = rankCountsFrom.format(historyDateFormat) +
-                if (rankCountsFrom.year == today.year) "" else ", ${rankCountsFrom.year}"
+            val countsFrom = AppDates.day(rankCountsFrom, today)
             Text(
                 text = "Your rank counts from $countsFrom, the first day with a saved goal.",
                 style = AppTypography.Body2.copy(fontSize = 12.5.sp),

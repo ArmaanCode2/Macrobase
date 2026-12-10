@@ -1000,7 +1000,7 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, on
 
     MbSheet(
         onDismiss = onDismiss,
-        title = AppDates.fullWeekdayAndDayWithYear(cell.date),
+        title = AppDates.fullWeekdayAndDay(cell.date),
         sheetState = sheetState,
         footer = {
             MbButton(

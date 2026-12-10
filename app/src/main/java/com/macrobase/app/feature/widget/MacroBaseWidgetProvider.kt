@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.widget
 
+import com.macrobase.app.core.util.AppDates
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -81,8 +82,7 @@ class MacroBaseWidgetProvider : AppWidgetProvider() {
         }
 
         // 2. Format Date
-        val dateFormatter = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.US)
-        views.setTextViewText(R.id.tv_widget_date, today.format(dateFormatter))
+        views.setTextViewText(R.id.tv_widget_date, AppDates.weekdayAndDay(today, today))
 
         // 3. Dynamic Calorie Intake & Status Calculation
         val intake = summary?.totalCaloriesIntake ?: 0.0
