@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.water
 
+import com.macrobase.app.core.designsystem.components.rememberSearchFocus
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
 import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
@@ -380,6 +383,20 @@ fun WaterScreen(
         // Set while the log saves: the dialog stays open, and a second tap must not add a second log
         var addingWater by remember { mutableStateOf(false) }
         val unitLabel = if (isImperial) "fl oz" else "mL"
+        // The field takes focus as the dialog opens, so the keyboard needs no extra tap
+        val addFocus = rememberSearchFocus()
+        // The Add button and the keyboard's Done both add through this; one add at a time
+        val addCustom: () -> Unit = add@{
+            if (addingWater) return@add
+            val ml = parseWaterInput(inputAmount, isImperial)
+            val problem = waterInputError(inputAmount, ml, isImperial)
+            if (ml == null || problem != null) {
+                errorMessage = problem
+                return@add
+            }
+            addingWater = true
+            viewModel.addWater(ml, onSaved = { showCustomAmountDialog = false }, onFailed = { addingWater = false })
+        }
 
         AlertDialog(
             onDismissRequest = { showCustomAmountDialog = false },
@@ -404,7 +421,10 @@ fun WaterScreen(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Done
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardActions = KeyboardActions(onDone = { addCustom() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(addFocus)
                     )
                 }
             },
@@ -412,16 +432,7 @@ fun WaterScreen(
                 MbButton(
                     text = "Add",
                     enabled = !addingWater,
-                    onClick = {
-                        val ml = parseWaterInput(inputAmount, isImperial)
-                        val problem = waterInputError(inputAmount, ml, isImperial)
-                        if (ml == null || problem != null) {
-                            errorMessage = problem
-                            return@MbButton
-                        }
-                        addingWater = true
-                        viewModel.addWater(ml, onSaved = { showCustomAmountDialog = false }, onFailed = { addingWater = false })
-                    }
+                    onClick = addCustom
                 )
             },
             dismissButton = {
@@ -440,6 +451,18 @@ fun WaterScreen(
         var editInput by rememberSaveable(entry.id) { mutableStateOf(initialAmount) }
         var editErrorMessage by remember { mutableStateOf<String?>(null) }
         val unitLabel = if (isImperial) "fl oz" else "mL"
+        val editFocus = rememberSearchFocus()
+        // The Save button and the keyboard's Done both save through this
+        val saveEdit: () -> Unit = save@{
+            // Saving the dialog unchanged keeps the exact stored amount (BUG-050)
+            val ml = waterFromInput(editInput, entry.amountMl, isImperial)
+            val problem = waterInputError(editInput, ml, isImperial)
+            if (ml == null || problem != null) {
+                editErrorMessage = problem
+                return@save
+            }
+            viewModel.updateWaterEntry(entry.copy(amountMl = ml), onSaved = { entryToEdit = null })
+        }
 
         AlertDialog(
             onDismissRequest = { entryToEdit = null },
@@ -464,24 +487,15 @@ fun WaterScreen(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Done
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardActions = KeyboardActions(onDone = { saveEdit() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(editFocus)
                     )
                 }
             },
             confirmButton = {
-                MbButton(
-                    text = "Save",
-                    onClick = {
-                        // Saving the dialog unchanged keeps the exact stored amount (BUG-050)
-                        val ml = waterFromInput(editInput, entry.amountMl, isImperial)
-                        val problem = waterInputError(editInput, ml, isImperial)
-                        if (ml == null || problem != null) {
-                            editErrorMessage = problem
-                            return@MbButton
-                        }
-                        viewModel.updateWaterEntry(entry.copy(amountMl = ml), onSaved = { entryToEdit = null })
-                    }
-                )
+                MbButton(text = "Save", onClick = saveEdit)
             },
             dismissButton = {
                 TextButton(onClick = { entryToEdit = null }) {

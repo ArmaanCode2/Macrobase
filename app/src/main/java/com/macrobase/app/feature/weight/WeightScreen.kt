@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.core.designsystem.components.rememberSearchFocus
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
 import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
@@ -539,6 +542,21 @@ fun WeightScreen(
             mutableStateOf(prefillKg?.let { weightPrefillText(it, isImperial) } ?: "")
         }
         var errorMessage by remember { mutableStateOf<String?>(null) }
+        // The field takes focus as the dialog opens, so the keyboard needs no extra tap
+        val logFocus = rememberSearchFocus()
+        // The Save button and the keyboard's Done both save through this
+        val saveLog: () -> Unit = save@{
+            val kg = weightFromInput(inputWeight, prefillKg, isImperial)
+            if (kg == null || kg <= 0.0) {
+                errorMessage = "Please enter a valid positive number"
+                return@save
+            }
+            if (kg < 20.0 || kg > 500.0) {
+                errorMessage = "Weight must be between 20.0 kg and 500.0 kg"
+                return@save
+            }
+            viewModel.logWeight(uiState.selectedDate, kg, onSaved = { showLogDialog = false })
+        }
 
         AlertDialog(
             onDismissRequest = { showLogDialog = false },
@@ -560,26 +578,15 @@ fun WeightScreen(
                         suffix = unitLabel,
                         errorText = errorMessage,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardActions = KeyboardActions(onDone = { saveLog() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(logFocus)
                     )
                 }
             },
             confirmButton = {
-                MbButton(
-                    text = "Save",
-                    onClick = {
-                        val kg = weightFromInput(inputWeight, prefillKg, isImperial)
-                        if (kg == null || kg <= 0.0) {
-                            errorMessage = "Please enter a valid positive number"
-                            return@MbButton
-                        }
-                        if (kg < 20.0 || kg > 500.0) {
-                            errorMessage = "Weight must be between 20.0 kg and 500.0 kg"
-                            return@MbButton
-                        }
-                        viewModel.logWeight(uiState.selectedDate, kg, onSaved = { showLogDialog = false })
-                    }
-                )
+                MbButton(text = "Save", onClick = saveLog)
             },
             dismissButton = {
                 TextButton(onClick = { showLogDialog = false }) {
@@ -596,6 +603,20 @@ fun WeightScreen(
         val initVal = weightPrefillText(entry.weightKg, isImperial)
         var editInput by rememberSaveable(entry.id) { mutableStateOf(initVal) }
         var editError by remember { mutableStateOf<String?>(null) }
+        val editFocus = rememberSearchFocus()
+        // The Save button and the keyboard's Done both save through this
+        val saveEdit: () -> Unit = save@{
+            val kg = weightFromInput(editInput, entry.weightKg, isImperial)
+            if (kg == null || kg <= 0.0) {
+                editError = "Please enter a valid positive number"
+                return@save
+            }
+            if (kg < 20.0 || kg > 500.0) {
+                editError = "Weight must be between 20.0 kg and 500.0 kg"
+                return@save
+            }
+            viewModel.logWeight(entry.date, kg, onSaved = { entryToEdit = null })
+        }
 
         AlertDialog(
             onDismissRequest = { entryToEdit = null },
@@ -617,26 +638,15 @@ fun WeightScreen(
                         suffix = unitLabel,
                         errorText = editError,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardActions = KeyboardActions(onDone = { saveEdit() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(editFocus)
                     )
                 }
             },
             confirmButton = {
-                MbButton(
-                    text = "Save",
-                    onClick = {
-                        val kg = weightFromInput(editInput, entry.weightKg, isImperial)
-                        if (kg == null || kg <= 0.0) {
-                            editError = "Please enter a valid positive number"
-                            return@MbButton
-                        }
-                        if (kg < 20.0 || kg > 500.0) {
-                            editError = "Weight must be between 20.0 kg and 500.0 kg"
-                            return@MbButton
-                        }
-                        viewModel.logWeight(entry.date, kg, onSaved = { entryToEdit = null })
-                    }
-                )
+                MbButton(text = "Save", onClick = saveEdit)
             },
             dismissButton = {
                 TextButton(onClick = { entryToEdit = null }) {
