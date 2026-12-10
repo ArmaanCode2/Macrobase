@@ -27,7 +27,30 @@ class MbHaptics internal constructor(private val view: View) {
         }
         view.performHapticFeedback(tick)
     }
+
+    /** Something was done: a food logged, the basket committed, an entry deleted, a save. */
+    fun confirm() {
+        view.performHapticFeedback(confirmFeedback(Build.VERSION.SDK_INT))
+    }
+
+    /** Something was refused: a save that failed, a log that was blocked. */
+    fun reject() {
+        view.performHapticFeedback(rejectFeedback(Build.VERSION.SDK_INT))
+    }
+
+    /** One small step: a stepper, a day change, a chip picked, a chart point passed. */
+    fun tick() {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
 }
+
+/** The "done" feedback of Android 11 and later, a clock tick before that. */
+internal fun confirmFeedback(sdk: Int): Int =
+    if (sdk >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK
+
+/** The "refused" feedback of Android 11 and later, a long press's before that. */
+internal fun rejectFeedback(sdk: Int): Int =
+    if (sdk >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
 
 @Composable
 fun rememberMbHaptics(): MbHaptics {
