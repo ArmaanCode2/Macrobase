@@ -1,0 +1,165 @@
+package com.macrobase.app.core.designsystem.components
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.macrobase.app.core.designsystem.AppColors
+import com.macrobase.app.core.designsystem.AppTypography
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** How far a row must be dragged, as a share of its actions' width, for letting go to open it. */
+internal const val SWIPE_ROW_OPEN_FRACTION = 0.4f
+
+/** A sideways flick at least this fast opens or closes a row, however short it was. */
+internal val SwipeRowFlickSpeed: Dp = 400.dp
+
+/**
+ * Whether a row let go at [offsetPx] (0 closed, minus [actionsWidthPx] fully open), moving at
+ * [velocityPxPerSecond] (negative towards open), settles open. A flick decides by its direction;
+ * a slow release decides by how far the row was dragged.
+ */
+internal fun swipeSettlesOpen(
+    offsetPx: Float,
+    actionsWidthPx: Float,
+    velocityPxPerSecond: Float,
+    flickPxPerSecond: Float
+): Boolean = when {
+    actionsWidthPx <= 0f -> false
+    velocityPxPerSecond <= -flickPxPerSecond -> true
+    velocityPxPerSecond >= flickPxPerSecond -> false
+    else -> offsetPx < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION
+}
+
+/**
+ * A row that slides left over its [actions]. Dragging it past 40% of their width, or flicking it,
+ * opens it; the tick plays as the drag reaches that point. [revealed] is owned by the caller, so a
+ * list can keep one row open at a time and close it when it scrolls.
+ *
+ * [content] draws the row itself (its fill, outline and click) and is told whether it is open, so
+ * it can square its right corners against the actions. Its own tap should close an open row:
+ * `if (revealed) onRevealChange(false) else onClick()`.
+ */
+@Composable
+fun MbSwipeRow(
+    revealed: Boolean,
+    onRevealChange: (Boolean) -> Unit,
+    actionsWidth: Dp,
+    actions: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 16.dp,
+    content: @Composable (isOpen: Boolean) -> Unit
+) {
+    val density = LocalDensity.current
+    val actionsWidthPx = with(density) { actionsWidth.toPx() }
+    val flickPx = with(density) { SwipeRowFlickSpeed.toPx() }
+    val offsetX = remember { Animatable(if (revealed) -actionsWidthPx else 0f) }
+    val scope = rememberCoroutineScope()
+    val settle = remember { tween<Float>(durationMillis = MbMotion.SwipeMs, easing = MbMotion.Ease) }
+    val isOpen by remember { derivedStateOf { offsetX.value < 0f } }
+    val haptics = rememberMbHaptics()
+    val reveal by rememberUpdatedState(onRevealChange)
+    // Whether letting go now would open the row, so the tick plays once as a drag reaches that point
+    var pastOpen by remember { mutableStateOf(false) }
+
+    // The caller opened or closed the row (another row opened, the list scrolled, the row was tapped)
+    LaunchedEffect(revealed, actionsWidthPx) {
+        val target = if (revealed) -actionsWidthPx else 0f
+        if (abs(offsetX.value - target) > 0.5f) offsetX.animateTo(target, settle)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(cornerRadius))
+    ) {
+        // The actions take the row's own size, so the row is measured once, and are drawn only
+        // while the row is open or being dragged
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = if (offsetX.value < 0f) 1f else 0f }
+        ) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(actionsWidth)
+                    .fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        val moved = (offsetX.value + delta).coerceIn(-actionsWidthPx, 0f)
+                        scope.launch { offsetX.snapTo(moved) }
+                        val nowPastOpen = moved < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION
+                        if (nowPastOpen && !pastOpen) haptics.reachedOpen()
+                        pastOpen = nowPastOpen
+                    },
+                    onDragStarted = { pastOpen = offsetX.value < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION },
+                    onDragStopped = { velocity ->
+                        val open = swipeSettlesOpen(offsetX.value, actionsWidthPx, velocity, flickPx)
+                        // Carries the finger's speed into the settle, so a flick does not stall
+                        offsetX.animateTo(if (open) -actionsWidthPx else 0f, settle, initialVelocity = velocity)
+                        reveal(open)
+                    }
+                )
+        ) {
+            content(isOpen)
+        }
+    }
+}
+
+/** One action behind a swipe row: a filled block the height of the row, with its name. */
+@Composable
+fun RowScope.MbSwipeAction(text: String, fill: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .background(fill)
+            .mbClickable(pressedScale = 0.96f, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = text, style = AppTypography.Body1.copy(fontSize = 13.5.sp), color = AppColors.OnCopy, maxLines = 1)
+    }
+}

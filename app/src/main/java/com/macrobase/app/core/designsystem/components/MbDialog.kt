@@ -1,0 +1,116 @@
+package com.macrobase.app.core.designsystem.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.macrobase.app.core.designsystem.AppColors
+import com.macrobase.app.core.designsystem.AppShapes
+import com.macrobase.app.core.designsystem.AppTypography
+
+/**
+ * A dialog in the app's own look, for a decision that must interrupt: the sheet fill with the
+ * sheets' outline, a title, the content and a row of the app's buttons, the confirming one last.
+ * The content scrolls when it is taller than the screen allows.
+ *
+ * [dismissText] null leaves out the second button. [dismissOnBackPress] and
+ * [dismissOnClickOutside] false keep it open while something must finish, such as a restore.
+ */
+@Composable
+fun MbDialog(
+    onDismiss: () -> Unit,
+    title: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissText: String? = "Cancel",
+    confirmKind: MbButtonKind = MbButtonKind.Primary,
+    confirmEnabled: Boolean = true,
+    dismissOnBackPress: Boolean = true,
+    dismissOnClickOutside: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = dismissOnBackPress, dismissOnClickOutside = dismissOnClickOutside)
+    ) {
+        MbDialogSurface(
+            title = title,
+            confirmText = confirmText,
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+            modifier = modifier,
+            dismissText = dismissText,
+            confirmKind = confirmKind,
+            confirmEnabled = confirmEnabled,
+            content = content
+        )
+    }
+}
+
+/** The dialog's panel, apart from its window, so it can be shown in a preview. */
+@Composable
+internal fun MbDialogSurface(
+    title: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissText: String? = "Cancel",
+    confirmKind: MbButtonKind = MbButtonKind.Primary,
+    confirmEnabled: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = AppShapes.Dialog
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(AppColors.SheetFill)
+            .border(1.dp, AppColors.Edge2, shape)
+            .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)
+    ) {
+        Text(
+            text = title,
+            style = AppTypography.Header1,
+            color = AppColors.TextPrimary,
+            modifier = Modifier.semantics { heading() }
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            content = content
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (dismissText != null) {
+                MbButton(text = dismissText, onClick = onDismiss, kind = MbButtonKind.Secondary)
+            }
+            MbButton(text = confirmText, onClick = onConfirm, kind = confirmKind, enabled = confirmEnabled)
+        }
+    }
+}
