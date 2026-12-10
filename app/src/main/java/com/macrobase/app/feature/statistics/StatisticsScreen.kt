@@ -77,6 +77,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.core.config.CalendarPerformanceConfig
+import com.macrobase.app.core.config.NutritionStandardConfig
 import com.macrobase.app.core.config.PatternsConfig
 import com.macrobase.app.core.designsystem.AppColors
 import com.macrobase.app.core.designsystem.AppShapes
@@ -1119,7 +1120,7 @@ private fun MacroAveragesTab(
             MbPanel(modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "${stats.averageCalories.roundToInt()}",
+                        text = statsWholeNumber(stats.averageCalories),
                         style = AppTypography.BigStat,
                         color = AppColors.TextPrimary,
                         modifier = Modifier.alignByBaseline()
@@ -1132,6 +1133,16 @@ private fun MacroAveragesTab(
                             .padding(start = 8.dp)
                     )
                 }
+                // The average against the target of those same days
+                if (stats.targetCalories > 0.0) {
+                    Text(
+                        text = "Target ${statsWholeNumber(stats.targetCalories)} kcal, " +
+                            averageAgainstTargetText(stats.averageCalories, stats.targetCalories),
+                        style = StatsNoteStyle,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1139,19 +1150,22 @@ private fun MacroAveragesTab(
                 ) {
                     MacroAverageValue(
                         name = "Protein",
-                        value = "${String.format(Locale.US, "%.1f", stats.averageProteinGrams)}g",
+                        value = "${stats.averageProteinGrams.roundToInt()} g",
+                        note = averageTargetGramsText(stats.targetCalories, stats.targetProteinPercent, NutritionStandardConfig.CALORIES_PER_GRAM_PROTEIN),
                         color = AppColors.MacroProtein,
                         modifier = Modifier.weight(1f)
                     )
                     MacroAverageValue(
                         name = "Carbs",
-                        value = "${String.format(Locale.US, "%.1f", stats.averageCarbsGrams)}g",
+                        value = "${stats.averageCarbsGrams.roundToInt()} g",
+                        note = averageTargetGramsText(stats.targetCalories, stats.targetCarbsPercent, NutritionStandardConfig.CALORIES_PER_GRAM_CARB),
                         color = AppColors.MacroCarbs,
                         modifier = Modifier.weight(1f)
                     )
                     MacroAverageValue(
                         name = "Fat",
-                        value = "${String.format(Locale.US, "%.1f", stats.averageFatGrams)}g",
+                        value = "${stats.averageFatGrams.roundToInt()} g",
+                        note = averageTargetGramsText(stats.targetCalories, stats.targetFatPercent, NutritionStandardConfig.CALORIES_PER_GRAM_FAT),
                         color = AppColors.MacroFat,
                         modifier = Modifier.weight(1f)
                     )
@@ -1210,9 +1224,32 @@ private fun MacroAveragesTab(
     }
 }
 
-/** A macro's daily average: a colour dot and the name over the grams. */
+/** A whole number with a thousands separator, rounded: 1999.8 reads "2,000". */
+internal fun statsWholeNumber(value: Double): String = String.format(Locale.US, "%,d", value.roundToInt())
+
+/** An average against its target in whole kcal: "60 under", "120 over" or "on target". */
+internal fun averageAgainstTargetText(averageCalories: Double, targetCalories: Double): String {
+    val difference = averageCalories.roundToInt() - targetCalories.roundToInt()
+    return when {
+        difference == 0 -> "on target"
+        difference < 0 -> "${String.format(Locale.US, "%,d", -difference)} under"
+        else -> "${String.format(Locale.US, "%,d", difference)} over"
+    }
+}
+
+/**
+ * "of 125 g": the grams of a macro that [targetCalories] allows at [targetPercent] of the calories,
+ * or null without a target. It is the average of the counted days' own gram goals, because the
+ * repository weights each day's split by its calorie goal.
+ */
+internal fun averageTargetGramsText(targetCalories: Double, targetPercent: Double, caloriesPerGram: Double): String? {
+    if (targetCalories <= 0.0 || targetPercent <= 0.0 || caloriesPerGram <= 0.0) return null
+    return "of ${(targetCalories * (targetPercent / 100.0) / caloriesPerGram).roundToInt()} g"
+}
+
+/** A macro's daily average: a colour dot and the name over the grams, then the target grams. */
 @Composable
-private fun MacroAverageValue(name: String, value: String, color: Color, modifier: Modifier = Modifier) {
+private fun MacroAverageValue(name: String, value: String, color: Color, modifier: Modifier = Modifier, note: String? = null) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1227,6 +1264,9 @@ private fun MacroAverageValue(name: String, value: String, color: Color, modifie
             Text(text = name, style = AppTypography.Caption, color = AppColors.TextSecondary, maxLines = 1)
         }
         Text(text = value, style = AppTypography.Header3.copy(fontSize = 16.sp), color = AppColors.TextPrimary, maxLines = 1)
+        if (note != null) {
+            Text(text = note, style = AppTypography.Caption, color = AppColors.TextSecondary, maxLines = 1)
+        }
     }
 }
 
