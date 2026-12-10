@@ -764,9 +764,10 @@ fun WeightLineGraph(
         }
     }
 
-    val minW = remember(weights) { floor(weights.minOrNull() ?: 50.0) - 1.0 }
-    val maxW = remember(weights) { ceil(weights.maxOrNull() ?: 100.0) + 1.0 }
-    val rangeW = remember(minW, maxW) { (maxW - minW).coerceAtLeast(1.0) }
+    // The axis in the shown unit: round steps, so no two gridlines print the same number
+    val axis = remember(weights) { weightAxis(weights.minOrNull() ?: 50.0, weights.maxOrNull() ?: 100.0) }
+    val minW = axis.min
+    val rangeW = axis.range
 
     val textMeasurer = rememberTextMeasurer()
     val axisStyle = remember { AppTypography.Caption.copy(fontSize = 10.sp, lineHeight = 12.sp, color = AppColors.TextMuted) }
@@ -806,17 +807,19 @@ fun WeightLineGraph(
         val height = size.height
         val paddingLeft = 40.dp.toPx()
         val paddingBottom = 24.dp.toPx()
-        val paddingTop = 12.dp.toPx()
+        // Room above the top gridline for the unit
+        val paddingTop = 22.dp.toPx()
         val paddingRight = 16.dp.toPx()
 
         val plotHeight = height - paddingTop - paddingBottom
         val plotBottom = paddingTop + plotHeight
 
-        // 1. Gridlines with their weights, right-aligned left of the plot
-        val ySteps = 4
-        val stepWeight = rangeW / ySteps
+        // 1. The unit, then the gridlines with their weights, right-aligned left of the plot
+        val unitLabel = textMeasurer.measure(if (isImperial) "lb" else "kg", axisStyle)
+        drawText(textLayoutResult = unitLabel, topLeft = Offset(paddingLeft - 8.dp.toPx() - unitLabel.size.width, 0f))
+
+        val ySteps = axis.lines - 1
         for (i in 0..ySteps) {
-            val wVal = minW + i * stepWeight
             val yPos = paddingTop + plotHeight - (i.toFloat() / ySteps.toFloat()) * plotHeight
 
             drawLine(
@@ -826,7 +829,7 @@ fun WeightLineGraph(
                 strokeWidth = 1.dp.toPx()
             )
 
-            val label = textMeasurer.measure(String.format(Locale.US, "%.0f", wVal), axisStyle)
+            val label = textMeasurer.measure(axis.label(i), axisStyle)
             drawText(
                 textLayoutResult = label,
                 topLeft = Offset(paddingLeft - 8.dp.toPx() - label.size.width, yPos - label.size.height / 2f)
@@ -904,20 +907,18 @@ fun WeightLineGraph(
                 drawCircle(color = AppColors.ChartLine, radius = 4.dp.toPx(), center = pt, style = Stroke(width = 2.dp.toPx()))
             }
 
-            // 6. X-axis dates: up to 5 evenly spaced, kept inside the canvas
-            fun drawDateLabel(index: Int) {
-                val label = textMeasurer.measure(AppDates.dayOnly(entries[index].date), axisStyle)
+            // 6. X-axis dates: up to 5, evenly spaced over the days shown, kept inside the canvas
+            val firstDay = entries.first().date
+            val lastDay = entries.last().date
+            val plotWidth = width - paddingLeft - paddingRight
+            weightAxisDates(firstDay, lastDay).forEach { day ->
+                val label = textMeasurer.measure(AppDates.dayOnly(day), axisStyle)
+                val x = paddingLeft + WeightGraphHelper.dateFraction(day, firstDay, lastDay) * plotWidth
                 val maxLeft = (width - label.size.width).coerceAtLeast(0f)
-                val left = (pointOffsets[index].x - label.size.width / 2f).coerceIn(0f, maxLeft)
-                drawText(textLayoutResult = label, topLeft = Offset(left, height - label.size.height))
-            }
-
-            val step = (entries.size / 4).coerceAtLeast(1)
-            for (i in entries.indices step step) {
-                drawDateLabel(i)
-            }
-            if ((entries.size - 1) % step != 0) {
-                drawDateLabel(entries.lastIndex)
+                drawText(
+                    textLayoutResult = label,
+                    topLeft = Offset((x - label.size.width / 2f).coerceIn(0f, maxLeft), height - label.size.height)
+                )
             }
 
             // 7. Tooltip for the tapped point: a small rounded dark chip
@@ -971,7 +972,57 @@ fun WeightLineGraph(
     }
 }
 
+/** The weight chart's side axis: [lines] gridlines from [min] upward, [step] apart. */
+internal data class WeightAxis(val min: Double, val step: Double, val lines: Int) {
+    val max: Double get() = min + step * (lines - 1)
+    val range: Double get() = max - min
+
+    /** A gridline's weight: one decimal for steps under 1, so half steps never print the same number twice. */
+    fun label(line: Int): String = String.format(Locale.US, if (step < 1.0) "%.1f" else "%.0f", min + step * line)
+}
+
+private val WEIGHT_AXIS_STEPS = listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
+
+/**
+ * The axis for weights from [lowest] to [highest], in the unit shown: the smallest round step that
+ * covers them in at most five gridlines. A flat line gets a gridline below and above it.
+ */
+internal fun weightAxis(lowest: Double, highest: Double): WeightAxis {
+    val low = minOf(lowest, highest)
+    val high = maxOf(lowest, highest)
+    for (step in WEIGHT_AXIS_STEPS) {
+        var bottom = floor(low / step) * step
+        var top = ceil(high / step) * step
+        if (top - bottom < step * 2) {
+            // Too flat to read: one more step above, and one below when the line sits on the floor
+            top += step
+            if (bottom >= low && bottom >= step) bottom -= step
+        }
+        val steps = ((top - bottom) / step).roundToInt()
+        if (steps <= 4) return WeightAxis(bottom, step, steps + 1)
+    }
+    // Wider than any round step covers in five lines: four equal parts in hundreds
+    val step = ceil((high - low) / 4.0 / 100.0) * 100.0
+    return WeightAxis(floor(low / step) * step, step, 5)
+}
+
+/** Up to [maxLabels] days for the date axis, evenly spread from [first] to [last], each day once. */
+internal fun weightAxisDates(first: LocalDate, last: LocalDate, maxLabels: Int = 5): List<LocalDate> {
+    val span = last.toEpochDay() - first.toEpochDay()
+    if (span <= 0 || maxLabels < 2) return listOf(first)
+    return (0 until maxLabels)
+        .map { first.plusDays(((span * it).toDouble() / (maxLabels - 1)).roundToInt().toLong()) }
+        .distinct()
+}
+
 internal object WeightGraphHelper {
+    /** How far along the days from [first] to [last] a day sits, 0 to 1; the middle when they are one day. */
+    fun dateFraction(date: LocalDate, first: LocalDate, last: LocalDate): Float {
+        val span = last.toEpochDay() - first.toEpochDay()
+        if (span <= 0) return 0.5f
+        return ((date.toEpochDay() - first.toEpochDay()).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+    }
+
     fun calculatePointOffsets(
         entries: List<WeightEntry>,
         weights: List<Double>,
@@ -987,13 +1038,11 @@ internal object WeightGraphHelper {
         if (entries.isEmpty()) return emptyList()
         val plotWidth = width - paddingLeft - paddingRight
         val plotHeight = height - paddingTop - paddingBottom
-        val n = entries.size
+        // By date, from the first weigh-in to the last: a gap of a month is drawn wider than a day
+        val firstDay = entries.first().date
+        val lastDay = entries.last().date
         return entries.indices.map { i ->
-            val x = if (n > 1) {
-                paddingLeft + (i.toFloat() / (n - 1).toFloat()) * plotWidth
-            } else {
-                paddingLeft + plotWidth / 2f
-            }
+            val x = paddingLeft + dateFraction(entries[i].date, firstDay, lastDay) * plotWidth
             val w = weights[i]
             val y = paddingTop + plotHeight - ((w - minW) / rangeW).toFloat() * plotHeight
             Offset(x, y)
