@@ -743,7 +743,7 @@ fun FoodDetailScreen(
                     )
                     Spacer(modifier = Modifier.height(AppSpacing.lg))
                     PrimaryButton(
-                        text = "Back to Search",
+                        text = "Back to search",
                         onClick = onNavigateBack
                     )
                 }

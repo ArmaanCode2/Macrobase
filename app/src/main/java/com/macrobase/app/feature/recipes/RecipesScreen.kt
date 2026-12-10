@@ -450,9 +450,9 @@ fun RecipesScreen(
         } else if (uiState.recipes.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Default.RestaurantMenu,
-                title = "My Recipes",
+                title = "My recipes",
                 subtitle = "Build multi-ingredient recipes with automatic per-serving nutrition calculation.",
-                actionButtonText = "+ Create New Recipe",
+                actionButtonText = "+ Create new recipe",
                 onActionClick = onCreateClick,
                 modifier = Modifier.padding(top = AppSpacing.xl)
             )
@@ -622,7 +622,7 @@ private fun LogRecipeSheet(
         MbTextField(
             value = servingsCount,
             onValueChange = { servingsCount = it },
-            label = "Number of Servings",
+            label = "Number of servings",
             errorText = if (servings == null) QUANTITY_INPUT_ERROR else null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth()
@@ -697,8 +697,8 @@ fun RecipeCard(
                 minHeight = 40.dp
             )
             Spacer(modifier = Modifier.weight(1f))
-            MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit Recipe", onClick = onEditClick, size = 40.dp, iconSize = 18.dp)
-            MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete Recipe", onClick = onDeleteClick, size = 40.dp, iconSize = 18.dp)
+            MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit recipe", onClick = onEditClick, size = 40.dp, iconSize = 18.dp)
+            MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete recipe", onClick = onDeleteClick, size = 40.dp, iconSize = 18.dp)
         }
     }
 }
@@ -760,13 +760,13 @@ fun EditRecipeScreen(
             .verticalScroll(scrollState)
             .padding(horizontal = AppSpacing.screenMargin, vertical = AppSpacing.sm)
     ) {
-        Text(text = if (recipeId > 0L) "Edit Recipe" else "Create Recipe", style = AppTypography.Header1)
+        Text(text = if (recipeId > 0L) "Edit recipe" else "Create recipe", style = AppTypography.Header1)
         Spacer(modifier = Modifier.height(AppSpacing.lg))
 
         MbTextField(
             value = name,
             onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
-            label = "Recipe Name *",
+            label = "Recipe name *",
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(AppSpacing.md))
@@ -774,7 +774,7 @@ fun EditRecipeScreen(
         MbTextField(
             value = servingsProduced,
             onValueChange = { text -> viewModel.updateForm { it.copy(servingsProduced = text) } },
-            label = "Servings Produced *",
+            label = "Servings produced *",
             errorText = if (servingsCount == null) SERVINGS_INPUT_ERROR else null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth()
@@ -826,7 +826,7 @@ fun EditRecipeScreen(
         ) {
             Text(text = "Ingredients (${ingredients.size})", style = AppTypography.Header2)
             MbButton(
-                text = "+ Add Ingredient",
+                text = "+ Add ingredient",
                 onClick = { viewModel.openIngredientPicker() },
                 minHeight = 40.dp
             )
@@ -840,7 +840,7 @@ fun EditRecipeScreen(
                     // Recipes saved by older versions kept only their per-serving totals
                     "This recipe's ingredient list was not saved by an older version, so it shows its stored totals. Add all of its ingredients again; saving replaces those totals."
                 } else {
-                    "No ingredients added yet. Tap '+ Add Ingredient' above."
+                    "No ingredients added yet. Tap '+ Add ingredient' above."
                 }
                 Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextSecondary)
             }
@@ -869,7 +869,7 @@ fun EditRecipeScreen(
         Spacer(modifier = Modifier.height(AppSpacing.xl))
 
         PrimaryButton(
-            text = if (recipeId > 0L) "Update Recipe" else "Save Recipe",
+            text = if (recipeId > 0L) "Update recipe" else "Save recipe",
             enabled = isFormValid,
             onClick = {
                 viewModel.saveRecipe(tempRecipe, onComplete = onSaveSuccess)
@@ -883,7 +883,7 @@ fun EditRecipeScreen(
     picker?.let { current ->
         AlertDialog(
             onDismissRequest = { viewModel.closeIngredientPicker() },
-            title = { Text(text = "Add Ingredient", style = AppTypography.Header1) },
+            title = { Text(text = "Add ingredient", style = AppTypography.Header1) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     val chosen = current.food
@@ -951,7 +951,7 @@ fun EditRecipeScreen(
             confirmButton = {
                 if (current.food != null) {
                     MbButton(
-                        text = "Add to Recipe",
+                        text = "Add to recipe",
                         enabled = current.ingredient() != null,
                         onClick = { viewModel.addPickedIngredient() }
                     )

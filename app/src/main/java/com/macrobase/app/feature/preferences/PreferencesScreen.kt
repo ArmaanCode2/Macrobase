@@ -679,7 +679,7 @@ fun PreferencesScreen(
 
         // Next-Day Evaluation Schedule notice, with the pending change and its cancel (BUG-031)
         NoticePanel(icon = Ph.Info.light, tint = AppColors.Primary) {
-            Text(text = "Next-Day Evaluation Schedule", style = AppTypography.Header3, color = AppColors.TextPrimary)
+            Text(text = "Next-day evaluation schedule", style = AppTypography.Header3, color = AppColors.TextPrimary)
             Text(
                 text = "Note: Changing your strategy or maintenance calories takes effect starting tomorrow. Today's rating will be evaluated under your current strategy.",
                 style = NoteStyle,

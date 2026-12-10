@@ -310,7 +310,7 @@ fun NutritionLabelScannerScreen(
                 }
 
                 Text(
-                    text = "Nutrition Scanner",
+                    text = "Nutrition scanner",
                     style = AppTypography.Header2,
                     color = Color.White
                 )
@@ -457,7 +457,7 @@ fun NutritionLabelScannerScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.CameraAlt,
-                            contentDescription = "Capture Label",
+                            contentDescription = "Capture label",
                             tint = AppColors.PrimaryDark,
                             modifier = Modifier.size(32.dp)
                         )
@@ -529,7 +529,7 @@ fun NutritionLabelScannerScreen(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "Analyzing Nutrition Label",
+                        text = "Analyzing nutrition label",
                         style = AppTypography.Header2,
                         color = Color.White
                     )
@@ -585,7 +585,7 @@ fun NutritionLabelScannerScreen(
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.lg))
                         MbButton(
-                            text = "Retake Photo",
+                            text = "Retake photo",
                             onClick = { viewModel.dismissQualityError() },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -614,7 +614,7 @@ fun NutritionLabelScannerScreen(
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         Text(
-                            text = "No Readable Text Detected",
+                            text = "No readable text detected",
                             style = AppTypography.Header2,
                             color = AppColors.TextPrimary
                         )
@@ -634,13 +634,13 @@ fun NutritionLabelScannerScreen(
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.lg))
                         MbButton(
-                            text = "Retake Photo",
+                            text = "Retake photo",
                             onClick = { viewModel.retryCapture() },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         MbButton(
-                            text = "Return to Manual Entry",
+                            text = "Return to manual entry",
                             onClick = onNavigateBack,
                             kind = MbButtonKind.Secondary,
                             modifier = Modifier.fillMaxWidth()
@@ -670,7 +670,7 @@ fun NutritionLabelScannerScreen(
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         Text(
-                            text = "Nutrition Info Not Found",
+                            text = "Nutrition info not found",
                             style = AppTypography.Header2,
                             color = AppColors.TextPrimary
                         )
@@ -690,13 +690,13 @@ fun NutritionLabelScannerScreen(
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.lg))
                         MbButton(
-                            text = "Retake Photo",
+                            text = "Retake photo",
                             onClick = { viewModel.retryCapture() },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         MbButton(
-                            text = "Return to Manual Entry",
+                            text = "Return to manual entry",
                             onClick = onNavigateBack,
                             kind = MbButtonKind.Secondary,
                             modifier = Modifier.fillMaxWidth()
@@ -740,7 +740,7 @@ fun NutritionLabelScannerScreen(
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         Text(
-                            text = "Recognition Error",
+                            text = "Recognition error",
                             style = AppTypography.Header2,
                             color = AppColors.TextPrimary
                         )
@@ -753,13 +753,13 @@ fun NutritionLabelScannerScreen(
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.lg))
                         MbButton(
-                            text = "Try Again",
+                            text = "Try again",
                             onClick = { viewModel.retryCapture() },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         MbButton(
-                            text = "Return to Manual Entry",
+                            text = "Return to manual entry",
                             onClick = onNavigateBack,
                             kind = MbButtonKind.Secondary,
                             modifier = Modifier.fillMaxWidth()
@@ -897,7 +897,7 @@ fun CameraPermissionDeniedContent(
             )
 
             Text(
-                text = "Camera Permission Required",
+                text = "Camera permission required",
                 style = AppTypography.Header1,
                 color = AppColors.TextPrimary
             )
@@ -916,7 +916,7 @@ fun CameraPermissionDeniedContent(
             Spacer(modifier = Modifier.height(AppSpacing.sm))
 
             MbButton(
-                text = if (opensSettings) "Open Settings" else "Grant Camera Permission",
+                text = if (opensSettings) "Open settings" else "Grant camera permission",
                 onClick = onRequestPermission,
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth()
@@ -933,7 +933,7 @@ fun CameraPermissionDeniedContent(
             }
 
             MbButton(
-                text = "Return to Manual Form",
+                text = "Return to manual form",
                 onClick = onNavigateBack,
                 enabled = enabled,
                 kind = MbButtonKind.Secondary,
@@ -1010,7 +1010,7 @@ fun NutritionLabelReviewModal(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Nutrition Facts Review",
+                    text = "Nutrition facts review",
                     style = AppTypography.Header2,
                     color = AppColors.TextPrimary
                 )
@@ -1307,7 +1307,7 @@ fun NutritionLabelReviewModal(
                 Spacer(modifier = Modifier.height(AppSpacing.md))
 
                 MbButton(
-                    text = "Apply to Custom Food",
+                    text = "Apply to custom food",
                     onClick = {
                         val basis = selectedBasis ?: return@MbButton
                         onApply(withRangeWarnings(draft.withOutputBasis(basis)))
@@ -1319,7 +1319,7 @@ fun NutritionLabelReviewModal(
                 Spacer(modifier = Modifier.height(AppSpacing.xs))
 
                 MbButton(
-                    text = "Retake Photo",
+                    text = "Retake photo",
                     onClick = onRetake,
                     kind = MbButtonKind.Secondary,
                     modifier = Modifier.fillMaxWidth()

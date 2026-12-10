@@ -562,14 +562,14 @@ fun CalendarPerformanceSummary(
     ) {
         CalendarSummaryTile(
             label = "Days missed",
-            value = "$daysMissed days",
+            value = "${daysMissed} ${if (daysMissed == 1) "day" else "days"}",
             valueColor = if (daysMissed > 0) AppColors.TextPrimary else AppColors.AccentStrong,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
         )
         CalendarSummaryTile(
-            label = "% days of green",
+            label = "Days on target",
             value = "$greenPercentage%",
             valueColor = AppColors.AccentStrong,
             modifier = Modifier

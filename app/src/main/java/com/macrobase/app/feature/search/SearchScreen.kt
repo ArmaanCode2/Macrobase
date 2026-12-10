@@ -159,7 +159,7 @@ class SearchViewModel(
                             isInitialLoading = false
                         )
                     }
-                    // A custom food made from "No Foods Found" shows in the results it was made for (BUG-025)
+                    // A custom food made from "No foods found" shows in the results it was made for (BUG-025)
                     val query = _uiState.value.searchQuery
                     if (query.isNotBlank()) onQueryChange(query)
                 }
@@ -267,9 +267,9 @@ fun SearchScreen(
                         SearchSectionHeading("Custom foods")
                         EmptyStateCard(
                             icon = Icons.Default.Search,
-                            title = "No Custom Foods",
+                            title = "No custom foods",
                             subtitle = "You haven't created any custom foods yet. Type above to search the offline database or create a new custom food.",
-                            actionButtonText = "+ Create Custom Food",
+                            actionButtonText = "+ Create custom food",
                             onActionClick = onCreateCustomFood,
                             modifier = Modifier.padding(top = AppSpacing.md)
                         )
@@ -296,9 +296,9 @@ fun SearchScreen(
             com.macrobase.app.domain.model.state.SearchContentState.NO_SEARCH_RESULTS -> {
                 EmptyStateCard(
                     icon = Icons.Default.Search,
-                    title = "No Foods Found",
+                    title = "No foods found",
                     subtitle = "We couldn't find matching items in the offline database.",
-                    actionButtonText = "+ Create Custom Food",
+                    actionButtonText = "+ Create custom food",
                     onActionClick = onCreateCustomFood,
                     modifier = Modifier.padding(top = AppSpacing.xl)
                 )
@@ -306,9 +306,9 @@ fun SearchScreen(
             com.macrobase.app.domain.model.state.SearchContentState.ERROR -> {
                 EmptyStateCard(
                     icon = Icons.Default.Search,
-                    title = "Search Error",
+                    title = "Search error",
                     subtitle = uiState.errorMessage ?: "Failed to perform search.",
-                    actionButtonText = "+ Create Custom Food",
+                    actionButtonText = "+ Create custom food",
                     onActionClick = onCreateCustomFood,
                     modifier = Modifier.padding(top = AppSpacing.xl)
                 )

@@ -540,7 +540,7 @@ fun WeightScreen(
 
         AlertDialog(
             onDismissRequest = { showLogDialog = false },
-            title = { Text("Log Body Weight", style = AppTypography.Header1) },
+            title = { Text("Log body weight", style = AppTypography.Header1) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
@@ -597,7 +597,7 @@ fun WeightScreen(
 
         AlertDialog(
             onDismissRequest = { entryToEdit = null },
-            title = { Text("Edit Weight Log", style = AppTypography.Header1) },
+            title = { Text("Edit weight log", style = AppTypography.Header1) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
@@ -659,7 +659,7 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
     ) {
         MbIconButton(
             icon = Ph.CaretLeft.light,
-            contentDescription = "Previous Day",
+            contentDescription = "Previous day",
             onClick = onPrevious,
             tint = AppColors.TextPrimary
         )
@@ -670,7 +670,7 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
         )
         MbIconButton(
             icon = Ph.CaretRight.light,
-            contentDescription = "Next Day",
+            contentDescription = "Next day",
             onClick = onNext,
             tint = AppColors.TextPrimary
         )

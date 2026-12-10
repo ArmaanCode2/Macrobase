@@ -1040,10 +1040,10 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, on
                 Text("Nothing logged yet today.", style = AppTypography.Body2, color = AppColors.TextSecondary)
             } else if (cell.caloriesLogged <= 0.0) {
                 Text("No food logged on this day.", style = AppTypography.Body2, color = AppColors.TextSecondary)
-                Text("Daily goal: ${cell.dailyGoalCalories.roundToInt()} kcal", style = AppTypography.Caption, color = AppColors.TextMuted)
+                Text("Daily target: ${statsWholeNumber(cell.dailyGoalCalories)} kcal", style = AppTypography.Caption, color = AppColors.TextMuted)
             } else {
-                Text("Calories logged: ${cell.caloriesLogged.roundToInt()} kcal", style = AppTypography.Body1, color = AppColors.TextPrimary)
-                Text("Daily target: ${cell.dailyGoalCalories.roundToInt()} kcal", style = AppTypography.Body2, color = AppColors.TextSecondary)
+                Text("Calories logged: ${statsWholeNumber(cell.caloriesLogged)} kcal", style = AppTypography.Body1, color = AppColors.TextPrimary)
+                Text("Daily target: ${statsWholeNumber(cell.dailyGoalCalories)} kcal", style = AppTypography.Body2, color = AppColors.TextSecondary)
                 Row(
                     modifier = Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1056,7 +1056,7 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, on
                             .clip(RoundedCornerShape(3.dp))
                             .background(CalendarPerformanceConfig.getColorForCategory(cell.category))
                     )
-                    Text("Adherence: ${cell.percentageOfGoal}% of goal", style = AppTypography.Body2, color = AppColors.TextPrimary)
+                    Text("${cell.percentageOfGoal}% of your target", style = AppTypography.Body2, color = AppColors.TextPrimary)
                 }
             }
         }
@@ -1207,7 +1207,7 @@ private fun MacroAveragesTab(
                         targetPercent = stats.targetProteinPercent
                     )
                     MacroComparisonRow(
-                        name = "Carbohydrates",
+                        name = "Carbs",
                         color = AppColors.MacroCarbs,
                         actualPercent = stats.actualCarbsPercent,
                         targetPercent = stats.targetCarbsPercent

@@ -369,7 +369,7 @@ fun ImportExportScreen(
                 BusyRow(label = "Creating backup archive...")
             } else {
                 MbButton(
-                    text = "Export Backup File",
+                    text = "Export backup file",
                     icon = Ph.Export.regular,
                     onClick = {
                         val defaultName = "${PortabilityConfig.BACKUP_ZIP_FILENAME_PREFIX}${LocalDate.now()}.zip"
@@ -392,7 +392,7 @@ fun ImportExportScreen(
                 BusyRow(label = label)
             } else {
                 MbButton(
-                    text = "Select Backup File to Restore",
+                    text = "Select backup file to restore",
                     kind = MbButtonKind.Secondary,
                     icon = Ph.Database.light,
                     onClick = {
@@ -425,29 +425,29 @@ fun ImportExportScreen(
     uiState.previewData?.let { preview ->
         AlertDialog(
             onDismissRequest = { viewModel.dismissPreview() },
-            title = { Text(text = "Backup Archive Preview", style = AppTypography.Header1) },
+            title = { Text(text = "Backup archive preview", style = AppTypography.Header1) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(text = "Created: ${preview.exportedAt}", style = AppTypography.Caption, color = AppColors.TextSecondary)
                     Text(text = "App Version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
                     Spacer(modifier = Modifier.height(AppSpacing.lg))
-                    Text(text = "Archive Contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
+                    Text(text = "Archive contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
                     Spacer(modifier = Modifier.height(6.dp))
 
                     CountList(
                         rows = listOf(
-                            "Diary Entries" to preview.counts.diaryEntries,
-                            "Custom Foods" to preview.counts.customFoods,
+                            "Diary entries" to preview.counts.diaryEntries,
+                            "Custom foods" to preview.counts.customFoods,
                             "Recipes" to preview.counts.recipes,
-                            "Weight Entries" to preview.counts.weightEntries,
-                            "Water Logs" to preview.counts.waterEntries,
-                            "Goals Configuration" to preview.counts.goals,
-                            "Profile Preferences" to preview.counts.preferences
+                            "Weight entries" to preview.counts.weightEntries,
+                            "Water logs" to preview.counts.waterEntries,
+                            "Goals configuration" to preview.counts.goals,
+                            "Profile preferences" to preview.counts.preferences
                         )
                     )
 
                     Spacer(modifier = Modifier.height(AppSpacing.lg))
-                    Text(text = "Select Restore Mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
+                    Text(text = "Select restore mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
                 }
             },
             confirmButton = {
@@ -456,12 +456,12 @@ fun ImportExportScreen(
                     verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
                 ) {
                     MbButton(
-                        text = "Merge with Existing Data",
+                        text = "Merge with existing data",
                         onClick = { viewModel.onSelectImportMode(ImportMode.MERGE) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     MbButton(
-                        text = "Overwrite Entire Database",
+                        text = "Overwrite entire database",
                         kind = MbButtonKind.Danger,
                         onClick = { viewModel.onSelectImportMode(ImportMode.OVERWRITE) },
                         modifier = Modifier.fillMaxWidth()
@@ -484,7 +484,7 @@ fun ImportExportScreen(
         AlertDialog(
             onDismissRequest = { viewModel.dismissOverwriteConfirmation() },
             icon = { MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 36.dp, tint = AppColors.Error) },
-            title = { Text(text = "Confirm Database Overwrite", style = AppTypography.Header1) },
+            title = { Text(text = "Confirm database overwrite", style = AppTypography.Header1) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
@@ -506,7 +506,7 @@ fun ImportExportScreen(
             },
             confirmButton = {
                 MbButton(
-                    text = "Overwrite Database",
+                    text = "Overwrite database",
                     kind = MbButtonKind.Danger,
                     onClick = { viewModel.confirmOverwriteImport() }
                 )
@@ -565,7 +565,7 @@ fun ImportExportScreen(
                 MbIcon(icon = icon, contentDescription = null, size = 36.dp, tint = tint)
             },
             title = {
-                val title = if (result.isSuccess) "Restore Complete" else "Restore Failed"
+                val title = if (result.isSuccess) "Restore complete" else "Restore failed"
                 Text(text = title, style = AppTypography.Header1)
             },
             text = {
@@ -579,10 +579,10 @@ fun ImportExportScreen(
                         Spacer(modifier = Modifier.height(AppSpacing.lg))
                         CountList(
                             rows = listOf(
-                                "Records Imported" to result.recordsImported,
-                                "Records Updated" to result.recordsUpdated,
-                                "Records Skipped" to result.recordsSkipped,
-                                "Conflicts Resolved" to result.conflictsResolved
+                                "Records imported" to result.recordsImported,
+                                "Records updated" to result.recordsUpdated,
+                                "Records skipped" to result.recordsSkipped,
+                                "Conflicts resolved" to result.conflictsResolved
                             )
                         )
                     }

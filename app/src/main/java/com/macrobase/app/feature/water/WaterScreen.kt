@@ -379,7 +379,7 @@ fun WaterScreen(
 
         AlertDialog(
             onDismissRequest = { showCustomAmountDialog = false },
-            title = { Text(text = "Add Custom Water Amount", style = AppTypography.Header1) },
+            title = { Text(text = "Add custom water amount", style = AppTypography.Header1) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
@@ -439,7 +439,7 @@ fun WaterScreen(
 
         AlertDialog(
             onDismissRequest = { entryToEdit = null },
-            title = { Text(text = "Edit Water Entry", style = AppTypography.Header1) },
+            title = { Text(text = "Edit water entry", style = AppTypography.Header1) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                     Text(
@@ -502,7 +502,7 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
     ) {
         MbIconButton(
             icon = Ph.CaretLeft.light,
-            contentDescription = "Previous Day",
+            contentDescription = "Previous day",
             onClick = onPrevious,
             tint = AppColors.TextPrimary
         )
@@ -513,7 +513,7 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
         )
         MbIconButton(
             icon = Ph.CaretRight.light,
-            contentDescription = "Next Day",
+            contentDescription = "Next day",
             onClick = onNext,
             tint = AppColors.TextPrimary
         )

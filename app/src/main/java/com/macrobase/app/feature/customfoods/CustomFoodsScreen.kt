@@ -326,16 +326,16 @@ fun CustomFoodsScreen(
         } else if (uiState.allCustomFoods.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Default.Fastfood,
-                title = "No Custom Foods",
+                title = "No custom foods",
                 subtitle = "Create and save your custom ingredients or foods to easily search and log them anytime.",
-                actionButtonText = "+ Create Custom Food",
+                actionButtonText = "+ Create custom food",
                 onActionClick = onCreateClick,
                 modifier = Modifier.padding(top = AppSpacing.xl)
             )
         } else if (uiState.filteredFoods.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Default.Search,
-                title = "No Matches Found",
+                title = "No matches found",
                 subtitle = "No custom foods match '${uiState.searchQuery}'.",
                 modifier = Modifier.padding(top = AppSpacing.xl)
             )
@@ -467,8 +467,8 @@ fun CustomFoodRow(
         showChevron = false,
         modifier = modifier
     ) {
-        MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit Custom Food", onClick = onEdit, size = 40.dp, iconSize = 18.dp)
-        MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete Custom Food", onClick = onDelete, size = 40.dp, iconSize = 18.dp)
+        MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit custom food", onClick = onEdit, size = 40.dp, iconSize = 18.dp)
+        MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete custom food", onClick = onDelete, size = 40.dp, iconSize = 18.dp)
     }
 }
 
@@ -562,13 +562,13 @@ fun EditCustomFoodScreen(
             .verticalScroll(scrollState)
             .padding(horizontal = AppSpacing.screenMargin, vertical = AppSpacing.sm)
     ) {
-        Text(text = if (isEditing) "Edit Custom Food" else "Create Custom Food", style = AppTypography.Header1)
+        Text(text = if (isEditing) "Edit custom food" else "Create custom food", style = AppTypography.Header1)
         Spacer(modifier = Modifier.height(AppSpacing.lg))
 
         // Optional on-device scanner option (for new foods)
         if (!isEditing) {
             MbButton(
-                text = "Scan Nutrition Label",
+                text = "Scan nutrition label",
                 onClick = onScanLabelClick,
                 kind = MbButtonKind.Secondary,
                 icon = Ph.Scan.light,
@@ -644,7 +644,7 @@ fun EditCustomFoodScreen(
             MbTextField(
                 value = form.name,
                 onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
-                label = "Food Name *",
+                label = "Food name *",
                 modifier = Modifier.fillMaxWidth()
             )
             MbTextField(
@@ -660,7 +660,7 @@ fun EditCustomFoodScreen(
                 MbTextField(
                     value = form.servingSize,
                     onValueChange = { text -> viewModel.updateForm { it.copy(servingSize = text) } },
-                    label = "Serving Size *",
+                    label = "Serving size *",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     errorText = servingSizeInput.error,
                     modifier = Modifier.weight(1f)
@@ -675,7 +675,7 @@ fun EditCustomFoodScreen(
                 MbTextField(
                     value = form.customUnitName,
                     onValueChange = { text -> viewModel.updateForm { it.copy(customUnitName = text) } },
-                    label = "Custom Unit Name * (e.g. roti, slice, bowl, scoop)",
+                    label = "Custom unit name * (e.g. roti, slice, bowl, scoop)",
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -729,7 +729,7 @@ fun EditCustomFoodScreen(
             MbTextField(
                 value = form.saturatedFat,
                 onValueChange = { text -> viewModel.updateForm { it.copy(saturatedFat = text) } },
-                label = "Saturated Fat (g)",
+                label = "Saturated fat (g)",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 errorText = saturatedFatInput.error,
                 modifier = Modifier.fillMaxWidth()
@@ -737,7 +737,7 @@ fun EditCustomFoodScreen(
             MbTextField(
                 value = form.fiber,
                 onValueChange = { text -> viewModel.updateForm { it.copy(fiber = text) } },
-                label = "Dietary Fiber (g)",
+                label = "Dietary fiber (g)",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 errorText = fiberInput.error,
                 modifier = Modifier.fillMaxWidth()
@@ -745,7 +745,7 @@ fun EditCustomFoodScreen(
             MbTextField(
                 value = form.sugar,
                 onValueChange = { text -> viewModel.updateForm { it.copy(sugar = text) } },
-                label = "Total Sugars (g)",
+                label = "Total sugars (g)",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 errorText = sugarInput.error,
                 modifier = Modifier.fillMaxWidth()
@@ -788,7 +788,7 @@ fun EditCustomFoodScreen(
         Spacer(modifier = Modifier.height(AppSpacing.xl))
 
         PrimaryButton(
-            text = if (isEditing) "Update Custom Food" else "Save Custom Food",
+            text = if (isEditing) "Update custom food" else "Save custom food",
             enabled = isFormValid,
             onClick = {
                 viewModel.saveCustomFood(
@@ -821,7 +821,7 @@ fun EditCustomFoodScreen(
         if (isEditing) {
             Spacer(modifier = Modifier.height(AppSpacing.md))
             MbButton(
-                text = "Delete Custom Food",
+                text = "Delete custom food",
                 onClick = { existingFood?.let { viewModel.pendingDelete.ask(it.id, it.name) } },
                 kind = MbButtonKind.Danger,
                 icon = Ph.Trash.light,
@@ -866,7 +866,7 @@ private fun ServingUnitPicker(selected: ServingUnit, onSelect: (ServingUnit) -> 
                     .clip(AppShapes.InputBox)
                     .background(AppColors.FieldFill)
                     .border(1.dp, AppColors.FieldBorder, AppShapes.InputBox)
-                    .mbClickable(pressedScale = 0.98f, onClickLabel = "Select Unit") { unitExpanded = true }
+                    .mbClickable(pressedScale = 0.98f, onClickLabel = "Select unit") { unitExpanded = true }
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
