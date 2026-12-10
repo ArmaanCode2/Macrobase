@@ -34,6 +34,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -214,8 +217,9 @@ fun WaterScreen(
         )
     }
 
-    var showCustomAmountDialog by remember { mutableStateOf(false) }
-    var entryToEdit by remember { mutableStateOf<WaterEntry?>(null) }
+    // The open dialogs and what is typed in them are kept across a rotation
+    var showCustomAmountDialog by rememberSaveable { mutableStateOf(false) }
+    var entryToEdit by rememberSaveable(stateSaver = WaterEntrySaver) { mutableStateOf<WaterEntry?>(null) }
 
     val animatedProgress by animateFloatAsState(
         targetValue = uiState.progressRatio,
@@ -371,7 +375,7 @@ fun WaterScreen(
 
     // 5. Custom Amount Dialog
     if (showCustomAmountDialog) {
-        var inputAmount by remember { mutableStateOf("") }
+        var inputAmount by rememberSaveable { mutableStateOf("") }
         var errorMessage by remember { mutableStateOf<String?>(null) }
         // Set while the log saves: the dialog stays open, and a second tap must not add a second log
         var addingWater by remember { mutableStateOf(false) }
@@ -433,7 +437,7 @@ fun WaterScreen(
     // 6. Edit Entry Dialog
     entryToEdit?.let { entry ->
         val initialAmount = waterPrefillText(entry.amountMl, isImperial)
-        var editInput by remember { mutableStateOf(initialAmount) }
+        var editInput by rememberSaveable(entry.id) { mutableStateOf(initialAmount) }
         var editErrorMessage by remember { mutableStateOf<String?>(null) }
         val unitLabel = if (isImperial) "fl oz" else "mL"
 
@@ -576,6 +580,24 @@ private fun QuickAddChip(text: String, @DrawableRes icon: Int, onClickLabel: Str
         Text(text = text, style = AppTypography.Chip, color = AppColors.ChipInk, maxLines = 1)
     }
 }
+
+/**
+ * Keeps the water log being edited across a rotation: its fields as plain values, or nothing when
+ * no log is open.
+ */
+internal val WaterEntrySaver: Saver<WaterEntry?, Any> = listSaver(
+    save = { entry ->
+        if (entry == null) emptyList() else listOf(entry.id, entry.date.toEpochDay(), entry.amountMl, entry.loggedAt.toEpochMilli())
+    },
+    restore = { saved ->
+        WaterEntry(
+            id = saved[0] as Long,
+            date = LocalDate.ofEpochDay(saved[1] as Long),
+            amountMl = saved[2] as Double,
+            loggedAt = java.time.Instant.ofEpochMilli(saved[3] as Long)
+        )
+    }
+)
 
 /**
  * A water amount for an editable field. Metric shows the exact stored mL; imperial shows fl oz to

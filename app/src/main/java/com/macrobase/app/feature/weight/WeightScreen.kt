@@ -30,6 +30,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -337,7 +339,8 @@ fun WeightScreen(
         )
     }
 
-    var showLogDialog by remember { mutableStateOf(false) }
+    // The open dialogs and what is typed in them are kept across a rotation
+    var showLogDialog by rememberSaveable { mutableStateOf(false) }
 
     // "Log weight" from Home or the "+" sheet opens the dialog once; coming back to this screen
     // later must not open it again
@@ -348,7 +351,7 @@ fun WeightScreen(
             showLogDialog = true
         }
     }
-    var entryToEdit by remember { mutableStateOf<WeightEntry?>(null) }
+    var entryToEdit by rememberSaveable(stateSaver = WeightEntrySaver) { mutableStateOf<WeightEntry?>(null) }
     var rangeEndToPick by remember { mutableStateOf<RangeEnd?>(null) }
 
     val scrollState = rememberScrollState()
@@ -533,7 +536,7 @@ fun WeightScreen(
     // 8. Log Weight Dialog
     if (showLogDialog) {
         val prefillKg = remember { uiState.selectedDateWeight?.weightKg }
-        var inputWeight by remember {
+        var inputWeight by rememberSaveable {
             mutableStateOf(prefillKg?.let { weightPrefillText(it, isImperial) } ?: "")
         }
         var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -592,7 +595,7 @@ fun WeightScreen(
     // 9. Edit Weight Dialog
     entryToEdit?.let { entry ->
         val initVal = weightPrefillText(entry.weightKg, isImperial)
-        var editInput by remember { mutableStateOf(initVal) }
+        var editInput by rememberSaveable(entry.id) { mutableStateOf(initVal) }
         var editError by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
@@ -1068,6 +1071,29 @@ internal fun formatWeightValue(kg: Double?, isImperial: Boolean): String {
     val unit = if (isImperial) "lb" else "kg"
     return "${String.format(Locale.US, "%.1f", v)} $unit"
 }
+
+/**
+ * Keeps the weigh-in being edited across a rotation: its fields as plain values, or nothing when
+ * no entry is open.
+ */
+internal val WeightEntrySaver: Saver<WeightEntry?, Any> = listSaver(
+    save = { entry ->
+        if (entry == null) {
+            emptyList()
+        } else {
+            listOf(entry.id, entry.date.toEpochDay(), entry.weightKg, entry.loggedAt.toEpochMilli(), entry.note != null, entry.note ?: "")
+        }
+    },
+    restore = { saved ->
+        WeightEntry(
+            id = saved[0] as Long,
+            date = LocalDate.ofEpochDay(saved[1] as Long),
+            weightKg = saved[2] as Double,
+            loggedAt = java.time.Instant.ofEpochMilli(saved[3] as Long),
+            note = if (saved[4] as Boolean) saved[5] as String else null
+        )
+    }
+)
 
 /** How a change in weight reads against the goal weight. */
 internal enum class WeightChangeTone { TOWARD_GOAL, AWAY_FROM_GOAL, NEUTRAL }
