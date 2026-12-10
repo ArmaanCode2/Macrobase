@@ -410,8 +410,11 @@ fun WeightScreen(
         val deltaDisplay = formatWeightDelta(deltaVal, isImperial)
         val percentDisplay = uiState.metrics.percentageChange?.let { "(${String.format(Locale.US, "%.1f", abs(it))}%)" } ?: ""
 
+        // Coloured by whether it moves towards the goal weight, so a gain is not red for someone bulking
         val changeColor = if (deltaVal != null) {
-            if (deltaVal <= 0.0) AppColors.Success else AppColors.Error
+            weightChangeColor(
+                weightChangeTone(uiState.metrics.startWeightKg, uiState.metrics.currentWeightKg, uiState.metrics.targetWeightKg)
+            )
         } else AppColors.TextSecondary
 
         Row(
@@ -1064,6 +1067,32 @@ internal fun formatWeightValue(kg: Double?, isImperial: Boolean): String {
     val v = if (isImperial) UnitConversions.kgToLbs(kg) else kg
     val unit = if (isImperial) "lb" else "kg"
     return "${String.format(Locale.US, "%.1f", v)} $unit"
+}
+
+/** How a change in weight reads against the goal weight. */
+internal enum class WeightChangeTone { TOWARD_GOAL, AWAY_FROM_GOAL, NEUTRAL }
+
+/**
+ * Whether going from [startKg] to [currentKg] moved towards [targetKg]. A gain is progress for
+ * someone bulking and a loss for someone cutting, so with no goal weight, or no change in the
+ * distance to it, the change is neutral and the app does not guess.
+ */
+internal fun weightChangeTone(startKg: Double?, currentKg: Double?, targetKg: Double?): WeightChangeTone {
+    if (startKg == null || currentKg == null || targetKg == null || targetKg <= 0.0) return WeightChangeTone.NEUTRAL
+    val before = abs(startKg - targetKg)
+    val after = abs(currentKg - targetKg)
+    return when {
+        after < before -> WeightChangeTone.TOWARD_GOAL
+        after > before -> WeightChangeTone.AWAY_FROM_GOAL
+        else -> WeightChangeTone.NEUTRAL
+    }
+}
+
+/** The Change tile's colour: green towards the goal weight, red away from it, plain otherwise. */
+internal fun weightChangeColor(tone: WeightChangeTone): Color = when (tone) {
+    WeightChangeTone.TOWARD_GOAL -> AppColors.Success
+    WeightChangeTone.AWAY_FROM_GOAL -> AppColors.Error
+    WeightChangeTone.NEUTRAL -> AppColors.TextPrimary
 }
 
 internal fun formatWeightDelta(deltaKg: Double?, isImperial: Boolean): String {

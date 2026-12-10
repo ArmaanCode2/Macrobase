@@ -113,6 +113,8 @@ import com.macrobase.app.feature.calendar.CalendarViewModel
 import com.macrobase.app.feature.calendar.FoodLoggingCalendar
 import com.macrobase.app.feature.weight.WeightGraphHelper
 import com.macrobase.app.feature.weight.WeightLineGraph
+import com.macrobase.app.feature.weight.weightChangeColor
+import com.macrobase.app.feature.weight.weightChangeTone
 import com.macrobase.app.feature.weight.weightIntervalChipLabel
 import com.macrobase.app.feature.weight.WeightTimeInterval
 import com.macrobase.app.feature.weight.dateRange
@@ -169,6 +171,8 @@ data class StatisticsUiState(
     val weightToDate: LocalDate = LocalDate.now(),
     val weightStats: WeightStatistics? = null,
     val unitSystem: UnitSystem = UnitSystem.METRIC,
+    /** The goal weight from the profile, or null when none is set. */
+    val targetWeightKg: Double? = null,
     // Consistency Section
     val consistencyInterval: ConsistencyInterval = ConsistencyInterval.DAYS_30,
     val consistencyStats: ConsistencyStatistics? = null,
@@ -247,6 +251,7 @@ class StatisticsViewModel(
                 weightToDate = p.weightTo,
                 weightStats = weightStats,
                 unitSystem = prefs.unitSystem,
+                targetWeightKg = prefs.targetWeightKg,
                 consistencyInterval = p.cInt,
                 consistencyStats = consistencyStats,
                 macroInterval = p.mInt,
@@ -553,8 +558,9 @@ private fun WeightStatsTab(
         val deltaDisplay = formatWeightDelta(deltaVal, isImperial)
         val percentDisplay = stats?.percentageChange?.let { "(${String.format(Locale.US, "%.1f", abs(it))}%)" } ?: ""
 
+        // Coloured by whether it moves towards the goal weight, as on the Weight screen
         val changeColor = if (deltaVal != null) {
-            if (deltaVal <= 0.0) AppColors.Success else AppColors.ProgressOver
+            weightChangeColor(weightChangeTone(stats?.initialWeightKg, stats?.latestWeightKg, uiState.targetWeightKg))
         } else AppColors.TextSecondary
 
         Row(
