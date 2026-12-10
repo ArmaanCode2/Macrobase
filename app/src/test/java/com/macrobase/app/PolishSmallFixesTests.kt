@@ -1,22 +1,15 @@
 package com.macrobase.app
 
-import androidx.compose.runtime.saveable.SaverScope
 import com.macrobase.app.core.designsystem.AppColors
-import com.macrobase.app.domain.model.WaterEntry
-import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.feature.statistics.averageAgainstTargetText
 import com.macrobase.app.feature.statistics.averageTargetGramsText
 import com.macrobase.app.feature.statistics.statsWholeNumber
-import com.macrobase.app.feature.water.WaterEntrySaver
 import com.macrobase.app.feature.weight.WeightChangeTone
-import com.macrobase.app.feature.weight.WeightEntrySaver
 import com.macrobase.app.feature.weight.weightChangeColor
 import com.macrobase.app.feature.weight.weightChangeTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.time.Instant
-import java.time.LocalDate
 
 /** Polish phase 1: small display fixes on Stats, Weight and the trackers. */
 class PolishSmallFixesTests {
@@ -72,27 +65,15 @@ class PolishSmallFixesTests {
         assertNull(averageTargetGramsText(targetCalories = 0.0, targetPercent = 25.0, caloriesPerGram = 4.0))
     }
 
-    // A dialog open on an entry comes back on the same entry after a rotation
+    // "0.0 kg" in green read as progress
     @Test
-    fun theWeighInBeingEditedSurvivesARotation() {
-        val scope = SaverScope { true }
-        val entry = WeightEntry(id = 7, date = LocalDate.of(2026, 12, 9), weightKg = 80.4, note = "after gym", loggedAt = Instant.ofEpochMilli(1_765_000_000_000))
-        val saved = with(WeightEntrySaver) { scope.save(entry) }
-
-        assertEquals(entry, WeightEntrySaver.restore(saved!!))
-        // No note stays no note, not an empty one
-        val plain = entry.copy(note = null)
-        assertEquals(plain, WeightEntrySaver.restore(with(WeightEntrySaver) { scope.save(plain) }!!))
-        // No dialog open: nothing is saved, so none opens after the rotation
-        assertNull(with(WeightEntrySaver) { scope.save(null) })
+    fun aChangeTooSmallToShowIsNotColoured() {
+        assertEquals(WeightChangeTone.NEUTRAL, weightChangeTone(startKg = 80.04, currentKg = 80.0, targetKg = 75.0))
+        assertEquals(WeightChangeTone.TOWARD_GOAL, weightChangeTone(startKg = 80.1, currentKg = 80.0, targetKg = 75.0))
     }
 
     @Test
-    fun theWaterLogBeingEditedSurvivesARotation() {
-        val scope = SaverScope { true }
-        val entry = WaterEntry(id = 3, date = LocalDate.of(2026, 12, 9), amountMl = 250.0, loggedAt = Instant.ofEpochMilli(1_765_000_000_000))
-
-        assertEquals(entry, WaterEntrySaver.restore(with(WaterEntrySaver) { scope.save(entry) }!!))
-        assertNull(with(WaterEntrySaver) { scope.save(null) })
+    fun passingTheGoalAndEndingFurtherFromItReadsAsAway() {
+        assertEquals(WeightChangeTone.AWAY_FROM_GOAL, weightChangeTone(startKg = 82.0, currentKg = 77.9, targetKg = 80.0))
     }
 }

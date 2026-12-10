@@ -83,7 +83,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -428,9 +427,7 @@ fun RecipesScreen(
     logDate: LocalDate? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    // The id of the recipe whose log sheet is open, kept across a rotation; the recipe comes from the list
-    var recipeToLogId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val recipeToLog = uiState.recipes.firstOrNull { it.id == recipeToLogId }
+    var recipeToLog by remember { mutableStateOf<Recipe?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -483,7 +480,7 @@ fun RecipesScreen(
                 items(uiState.recipes, key = { it.id }) { recipe ->
                     RecipeCard(
                         recipe = recipe,
-                        onLogClick = { recipeToLogId = recipe.id },
+                        onLogClick = { recipeToLog = recipe },
                         onEditClick = { onEditClick(recipe.id) },
                         onDeleteClick = { viewModel.pendingDelete.ask(recipe.id, recipe.name) }
                     )
@@ -524,13 +521,13 @@ fun RecipesScreen(
             viewModel = viewModel,
             logMeal = logMeal,
             logDate = logDate,
-            onDismiss = { recipeToLogId = null },
+            onDismiss = { recipeToLog = null },
             onLogged = {
-                recipeToLogId = null
+                recipeToLog = null
                 onLogSuccess()
             },
             onAddedToBasket = { recipeName ->
-                recipeToLogId = null
+                recipeToLog = null
                 snackbarScope.launch { snackbarHostState.showSnackbar("$recipeName added to basket") }
             }
         )
@@ -553,9 +550,8 @@ private fun LogRecipeSheet(
     onLogged: () -> Unit,
     onAddedToBasket: (String) -> Unit
 ) {
-    // The meal and the servings typed are kept across a rotation
-    var selectedMeal by rememberSaveable { mutableStateOf(logMeal ?: mealForTime(LocalTime.now())) }
-    var servingsCount by rememberSaveable { mutableStateOf("1") }
+    var selectedMeal by remember { mutableStateOf(logMeal ?: mealForTime(LocalTime.now())) }
+    var servingsCount by remember { mutableStateOf("1") }
     var submitted by remember { mutableStateOf(false) }
     var logError by remember { mutableStateOf<String?>(null) }
     val servings = parsePositiveQuantity(servingsCount)
@@ -664,7 +660,8 @@ fun RecipeCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${recipe.servingsProduced} servings \u2022 ${recipe.ingredients.size} ingredients",
+                    text = "${recipe.servingsProduced} ${if (recipe.servingsProduced == 1) "serving" else "servings"} \u2022 " +
+                        "${recipe.ingredients.size} ${if (recipe.ingredients.size == 1) "ingredient" else "ingredients"}",
                     style = AppTypography.Body2.copy(fontSize = 13.sp),
                     color = AppColors.TextSecondary
                 )

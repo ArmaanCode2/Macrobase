@@ -34,8 +34,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -281,6 +279,17 @@ class WeightViewModel(
     /** The weigh-in a delete button asked about, by its day. */
     val pendingDelete = PendingDelete<LocalDate>()
 
+    /**
+     * The dialogs open on this screen. Held here and not in saved state: a rotation keeps them, a
+     * save that ends after one still closes them, and an app the system restarted comes back with
+     * none open, so a weight typed for one day is never saved to the day it restarted on.
+     */
+    val logDialogOpen = mutableStateOf(false)
+    val entryBeingEdited = mutableStateOf<WeightEntry?>(null)
+
+    /** Names this ViewModel's lifetime: text typed in a dialog is restored only while it lives. */
+    val dialogSession: String = java.util.UUID.randomUUID().toString()
+
     fun confirmDelete() {
         pendingDelete.confirm()?.let { deleteWeight(it) }
     }
@@ -341,8 +350,9 @@ fun WeightScreen(
         )
     }
 
-    // The open dialogs and what is typed in them are kept across a rotation
-    var showLogDialog by rememberSaveable { mutableStateOf(false) }
+    // The open dialogs are kept across a rotation by the ViewModel; what is typed in them is saved
+    // for as long as that ViewModel lives
+    var showLogDialog by viewModel.logDialogOpen
 
     // "Log weight" from Home or the "+" sheet opens the dialog once; coming back to this screen
     // later must not open it again
@@ -353,7 +363,7 @@ fun WeightScreen(
             showLogDialog = true
         }
     }
-    var entryToEdit by rememberSaveable(stateSaver = WeightEntrySaver) { mutableStateOf<WeightEntry?>(null) }
+    var entryToEdit by viewModel.entryBeingEdited
     var rangeEndToPick by remember { mutableStateOf<RangeEnd?>(null) }
 
     val scrollState = rememberScrollState()
@@ -538,7 +548,7 @@ fun WeightScreen(
     // 8. Log Weight Dialog
     if (showLogDialog) {
         val prefillKg = remember { uiState.selectedDateWeight?.weightKg }
-        var inputWeight by rememberSaveable {
+        var inputWeight by rememberSaveable(key = "weight-log-${viewModel.dialogSession}") {
             mutableStateOf(prefillKg?.let { weightPrefillText(it, isImperial) } ?: "")
         }
         var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -601,7 +611,7 @@ fun WeightScreen(
     // 9. Edit Weight Dialog
     entryToEdit?.let { entry ->
         val initVal = weightPrefillText(entry.weightKg, isImperial)
-        var editInput by rememberSaveable(entry.id) { mutableStateOf(initVal) }
+        var editInput by rememberSaveable(key = "weight-edit-${viewModel.dialogSession}-${entry.id}") { mutableStateOf(initVal) }
         var editError by remember { mutableStateOf<String?>(null) }
         val editFocus = rememberSearchFocus()
         // The Save button and the keyboard's Done both save through this
@@ -1128,39 +1138,19 @@ internal fun formatWeightValue(kg: Double?, isImperial: Boolean): String {
     return "${String.format(Locale.US, "%.1f", v)} $unit"
 }
 
-/**
- * Keeps the weigh-in being edited across a rotation: its fields as plain values, or nothing when
- * no entry is open.
- */
-internal val WeightEntrySaver: Saver<WeightEntry?, Any> = listSaver(
-    save = { entry ->
-        if (entry == null) {
-            emptyList()
-        } else {
-            listOf(entry.id, entry.date.toEpochDay(), entry.weightKg, entry.loggedAt.toEpochMilli(), entry.note != null, entry.note ?: "")
-        }
-    },
-    restore = { saved ->
-        WeightEntry(
-            id = saved[0] as Long,
-            date = LocalDate.ofEpochDay(saved[1] as Long),
-            weightKg = saved[2] as Double,
-            loggedAt = java.time.Instant.ofEpochMilli(saved[3] as Long),
-            note = if (saved[4] as Boolean) saved[5] as String else null
-        )
-    }
-)
-
 /** How a change in weight reads against the goal weight. */
 internal enum class WeightChangeTone { TOWARD_GOAL, AWAY_FROM_GOAL, NEUTRAL }
 
 /**
  * Whether going from [startKg] to [currentKg] moved towards [targetKg]. A gain is progress for
  * someone bulking and a loss for someone cutting, so with no goal weight, or no change in the
- * distance to it, the change is neutral and the app does not guess.
+ * distance to it, the change is neutral and the app does not guess. Only the distance counts: a
+ * change that passes the goal and ends further from it on the other side reads as away from it.
  */
 internal fun weightChangeTone(startKg: Double?, currentKg: Double?, targetKg: Double?): WeightChangeTone {
     if (startKg == null || currentKg == null || targetKg == null || targetKg <= 0.0) return WeightChangeTone.NEUTRAL
+    // A change that prints as 0.0 is no change
+    if (abs(currentKg - startKg) < 0.05) return WeightChangeTone.NEUTRAL
     val before = abs(startKg - targetKg)
     val after = abs(currentKg - targetKg)
     return when {

@@ -405,7 +405,7 @@ fun ImportExportScreen(
 
         // Schema & Compatibility Footer
         Text(
-            text = "Backup Format: ${PortabilityConfig.BACKUP_FORMAT_NAME} (Schema v${PortabilityConfig.DATABASE_SCHEMA_VERSION})",
+            text = "Backup format: ${PortabilityConfig.BACKUP_FORMAT_NAME} (Schema v${PortabilityConfig.DATABASE_SCHEMA_VERSION})",
             style = AppTypography.Caption,
             color = AppColors.TextMuted,
             textAlign = TextAlign.Center,
@@ -429,7 +429,7 @@ fun ImportExportScreen(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(text = "Created: ${preview.exportedAt}", style = AppTypography.Caption, color = AppColors.TextSecondary)
-                    Text(text = "App Version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
+                    Text(text = "App version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
                     Spacer(modifier = Modifier.height(AppSpacing.lg))
                     Text(text = "Archive contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
                     Spacer(modifier = Modifier.height(6.dp))

@@ -119,7 +119,7 @@ private fun PatternsContent(report: PatternsReport, finishedDaysOnly: Boolean) {
     val dayKind = if (finishedDaysOnly) "finished" else "logged"
     StatsSectionHeading(text = "What stands out")
     Text(
-        text = "From the ${PatternsConfig.WINDOW_DAYS} days up to yesterday: ${report.countedDays} $dayKind days",
+        text = "From the ${PatternsConfig.WINDOW_DAYS} days up to yesterday: ${report.countedDays} $dayKind ${if (report.countedDays == 1) "day" else "days"}",
         style = StatsNoteStyle,
         color = AppColors.TextSecondary,
         modifier = Modifier.padding(top = 4.dp)

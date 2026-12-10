@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import androidx.compose.foundation.ScrollState
 import com.macrobase.app.core.util.AppDates
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.macrobase.app.core.designsystem.components.rememberAccessibilityOn
@@ -53,7 +54,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -751,7 +751,7 @@ private fun NutritionConsistencyTab(
                     modifier = Modifier.alignByBaseline()
                 )
                 Text(
-                    text = "$loggedCount of $totalEligible days logged",
+                    text = "$loggedCount of $totalEligible ${if (totalEligible == 1) "day" else "days"}",
                     style = AppTypography.HeroUnit,
                     modifier = Modifier
                         .alignByBaseline()
@@ -847,17 +847,16 @@ private fun ConsistencyHeatmap(
     val cellPx = with(density) { cellSize.roundToPx() }
     val gapPx = with(density) { gap.roundToPx() }
 
-    // Opens scrolled to the newest weeks, where today is, and again when the range changes: a
-    // scroll position past the end settles on the end once the row is measured
-    val scrollState = key(weeks.size) { rememberScrollState(initial = Int.MAX_VALUE) }
+    // Opens scrolled to the newest weeks, where today is, and again when the range changes or the
+    // phone turns: a scroll position past the end settles on the end once the weeks are measured.
+    // Not saved, so it is never restored to a place measured for another width
+    val scrollState = remember(weeks.size, cellSize) { ScrollState(initial = Int.MAX_VALUE) }
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(scrollState),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top
     ) {
-        // Day of week column
+        // Day of week column: outside the scroll, so the rows stay named however far the weeks scroll
         Column(
             verticalArrangement = Arrangement.spacedBy(gap),
             modifier = Modifier.padding(end = 6.dp)
@@ -878,8 +877,12 @@ private fun ConsistencyHeatmap(
         }
 
         if (weeks.isEmpty()) return@Row
-        // Week columns, each followed by a gap
-        Box {
+        // Week columns, each followed by a gap; they scroll sideways in the room beside the labels
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(scrollState)
+        ) {
             Canvas(
                 modifier = Modifier
                     .size(
@@ -1015,9 +1018,16 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, on
                     onClick = {
                         if (!opening) {
                             opening = true
-                            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                                onDismiss()
-                                onOpenDay()
+                            // Only once the sheet has slid away: a slide that is interrupted (Back, a
+                            // drag, a rotation) opens nothing
+                            scope.launch {
+                                try {
+                                    sheetState.hide()
+                                    onDismiss()
+                                    onOpenDay()
+                                } finally {
+                                    opening = false
+                                }
                             }
                         }
                     },
@@ -1107,7 +1117,7 @@ private fun MacroAveragesTab(
             // 1. Average daily intake
             StatsSectionHeading(text = "Daily intake averages")
             Text(
-                text = "Based on ${stats.loggedDaysCount} $dayKind days; today counts once it ends",
+                text = "Based on ${stats.loggedDaysCount} $dayKind ${if (stats.loggedDaysCount == 1) "day" else "days"}; today counts once it ends",
                 style = StatsNoteStyle,
                 color = AppColors.TextSecondary,
                 modifier = Modifier.padding(top = 4.dp)

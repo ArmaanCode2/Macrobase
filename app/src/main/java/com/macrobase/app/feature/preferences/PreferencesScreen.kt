@@ -973,7 +973,7 @@ fun PreferencesScreen(
 
         // The version line the side drawer used to show
         Text(
-            text = "Offline Nutrition Tracker v${com.macrobase.app.BuildConfig.VERSION_NAME}",
+            text = "Offline nutrition tracker v${com.macrobase.app.BuildConfig.VERSION_NAME}",
             style = AppTypography.Caption,
             color = AppColors.TextMuted,
             textAlign = TextAlign.Center,

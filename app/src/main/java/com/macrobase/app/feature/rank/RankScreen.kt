@@ -251,11 +251,11 @@ private fun RankImageHeader(
             RankPicture(
                 id = drawableRes,
                 contentDescription = rankTier.displayName,
+                // The pictures differ in shape: each stands on the frame's floor, with no gap under
+                // it, so a bust's cut edge meets the frame and no picture floats in the middle
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(4.dp),
-                // The pictures differ in shape: each stands on the frame's floor, so a bust's cut
-                // edge meets the frame and no picture floats in the middle
+                    .padding(start = 4.dp, top = 4.dp, end = 4.dp),
                 alignment = Alignment.BottomCenter
             )
         } else {
