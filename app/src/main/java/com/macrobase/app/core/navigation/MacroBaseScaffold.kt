@@ -177,15 +177,6 @@ fun MacroBaseScaffold(
             // NavHost, so it is asked first; Home and Foods keep the NavHost's own Back.
             BackHandler(enabled = routeBase in TabsKeptOnBack) { navController.backToHomeKeepingTab() }
 
-            // Above the dock on a tab, above the system bar and the keyboard elsewhere
-            MbMessageHost(
-                messages = messages,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .imePadding()
-                    .padding(bottom = if (isTabRoot && !imeVisible) dockInset else navBarBottom + 16.dp)
-            )
-
             if (isTabRoot && !imeVisible) {
                 Dock(
                     tabIndex = tabIndex,
@@ -196,6 +187,23 @@ fun MacroBaseScaffold(
                     onFab = { showAddSheet = true }
                 )
             }
+
+            // Drawn after the dock, so the dock's fade is never over it. Above the dock on a tab;
+            // above the keyboard while it is up (its inset already holds the system bar); above
+            // the system bar elsewhere
+            MbMessageHost(
+                messages = messages,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .imePadding()
+                    .padding(
+                        bottom = when {
+                            imeVisible -> 16.dp
+                            isTabRoot -> dockInset
+                            else -> navBarBottom + 16.dp
+                        }
+                    )
+            )
         }
 
         if (showAddSheet && homeViewModel != null) {

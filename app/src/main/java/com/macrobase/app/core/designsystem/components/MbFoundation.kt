@@ -58,7 +58,7 @@ object MbMotion {
     /** A pinned header's band fading in once content scrolls under it. */
     const val HeaderBandMs = 200
 
-    /** A message, a row or an error line leaving: a way out is quicker than the way in. */
+    /** For the new pieces' ways out (a message leaving): quicker than any way in. */
     const val ExitMs = 140
 }
 

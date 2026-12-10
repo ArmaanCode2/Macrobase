@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -65,14 +66,26 @@ class MbMessages {
     var current: MbMessage? by mutableStateOf(null)
         private set
 
-    fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+    /** Shows a message and returns its id, so the screen that posted it can [dismiss] it on leaving. */
+    fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null): Long {
         lastId += 1
         current = MbMessage(lastId, text, actionLabel, onAction)
+        return lastId
     }
 
     /** Hides [id]'s message; a newer one that replaced it stays. */
     fun dismiss(id: Long) {
         if (current?.id == id) current = null
+    }
+
+    /**
+     * Runs [id]'s action and hides the message. It runs once: the pill stays on screen while it
+     * fades, and a second tap in that time finds the message gone and does nothing.
+     */
+    fun act(id: Long) {
+        val message = current?.takeIf { it.id == id } ?: return
+        current = null
+        message.onAction?.invoke()
     }
 }
 
@@ -87,13 +100,26 @@ val LocalMbMessages = staticCompositionLocalOf { MbMessages() }
 @Composable
 fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
     val current = messages.current
-    // The message last shown stays drawn while it fades out
+    val accessibility = LocalAccessibilityManager.current
+    // The message last shown stays drawn while it fades out, and is let go once it has
     var last by remember { mutableStateOf<MbMessage?>(null) }
     LaunchedEffect(current?.id) {
         if (current != null) {
             last = current
-            delay(messageDurationMs(current.text, hasAction = current.actionLabel != null))
+            val hasAction = current.actionLabel != null
+            val time = messageDurationMs(current.text, hasAction)
+            // Longer when the phone asks for it (a screen reader, Switch Access), as a snackbar does
+            delay(
+                accessibility?.calculateRecommendedTimeoutMillis(
+                    originalTimeoutMillis = time,
+                    containsText = true,
+                    containsControls = hasAction
+                ) ?: time
+            )
             messages.dismiss(current.id)
+        } else {
+            delay(MbMotion.ExitMs.toLong())
+            last = null
         }
     }
     val shown = current ?: last
@@ -103,26 +129,38 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
         modifier = modifier,
         enter = fadeIn(tween(MbMotion.LabelMs, easing = MbMotion.Ease)) +
             slideInVertically(tween(MbMotion.LabelMs, easing = MbMotion.Ease)) { it / 2 },
-        exit = fadeOut(tween(MbMotion.ExitMs))
+        exit = fadeOut(tween(MbMotion.ExitMs, easing = MbMotion.Ease))
     ) {
-        if (shown != null) MbMessagePill(message = shown, onAction = {
-            shown.onAction?.invoke()
-            messages.dismiss(shown.id)
-        })
+        if (shown != null) {
+            MbMessagePill(
+                message = shown,
+                onAction = { messages.act(shown.id) },
+                onDismiss = { messages.dismiss(shown.id) }
+            )
+        }
     }
 }
 
-/** The pill itself: the toast colours, an outline, the text and its action. */
+/**
+ * The pill itself: the toast colours, an outline, the text and its action. A tap on the pill
+ * dismisses it and never reaches what is underneath.
+ */
 @Composable
-internal fun MbMessagePill(message: MbMessage, onAction: () -> Unit, modifier: Modifier = Modifier) {
+internal fun MbMessagePill(
+    message: MbMessage,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDismiss: () -> Unit = {}
+) {
     val shape = AppShapes.Button
     Row(
         modifier = modifier
             .padding(horizontal = 16.dp)
-            .defaultMinSize(minHeight = 44.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .clip(shape)
             .background(AppColors.ToastFill)
             .border(1.dp, AppColors.Edge2, shape)
+            .mbClickable(pressedScale = 1f, role = null, onClickLabel = "Dismiss", onClick = onDismiss)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(start = 18.dp, end = if (message.actionLabel != null) 6.dp else 18.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -147,7 +185,7 @@ internal fun MbMessagePill(message: MbMessage, onAction: () -> Unit, modifier: M
                 modifier = Modifier
                     .clip(shape)
                     .mbClickable(pressedScale = 0.96f, onClick = onAction)
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .padding(horizontal = 12.dp, vertical = 14.dp)
             )
         }
     }

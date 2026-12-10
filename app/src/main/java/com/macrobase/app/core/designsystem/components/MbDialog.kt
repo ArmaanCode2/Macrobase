@@ -5,7 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -32,7 +35,8 @@ import com.macrobase.app.core.designsystem.AppTypography
  * The content scrolls when it is taller than the screen allows.
  *
  * [dismissText] null leaves out the second button. [dismissOnBackPress] and
- * [dismissOnClickOutside] false keep it open while something must finish, such as a restore.
+ * [dismissOnClickOutside] false keep it open while something must finish. Two buttons too wide to
+ * sit side by side stack, the confirming one last.
  */
 @Composable
 fun MbDialog(
@@ -67,6 +71,7 @@ fun MbDialog(
 }
 
 /** The dialog's panel, apart from its window, so it can be shown in a preview. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MbDialogSurface(
     title: String,
@@ -82,10 +87,12 @@ internal fun MbDialogSurface(
     val shape = AppShapes.Dialog
     Column(
         modifier = modifier
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
             .clip(shape)
             .background(AppColors.SheetFill)
             .border(1.dp, AppColors.Edge2, shape)
+            .semantics { paneTitle = title }
             .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)
     ) {
         Text(
@@ -102,10 +109,11 @@ internal fun MbDialogSurface(
             content = content
         )
         Spacer(modifier = Modifier.height(20.dp))
-        Row(
+        // A flow, so labels too long to share a line at a large font size stack instead of being cut
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (dismissText != null) {
                 MbButton(text = dismissText, onClick = onDismiss, kind = MbButtonKind.Secondary)

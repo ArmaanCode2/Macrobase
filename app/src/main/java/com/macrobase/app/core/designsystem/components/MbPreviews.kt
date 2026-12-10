@@ -207,7 +207,7 @@ private fun MbSwipeRowPreview() = PreviewCanvas {
             MbSwipeAction(text = "Delete", fill = AppColors.DangerFill, onClick = {})
             MbSwipeAction(text = "Copy", fill = AppColors.CopyFill, onClick = {})
         }
-    ) {
+    ) { _, _ ->
         Row(
             modifier = Modifier
                 .fillMaxWidth()

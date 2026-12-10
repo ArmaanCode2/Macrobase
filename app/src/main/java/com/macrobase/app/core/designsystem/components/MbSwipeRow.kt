@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,9 +69,14 @@ internal fun swipeSettlesOpen(
  * opens it; the tick plays as the drag reaches that point. [revealed] is owned by the caller, so a
  * list can keep one row open at a time and close it when it scrolls.
  *
- * [content] draws the row itself (its fill, outline and click) and is told whether it is open, so
- * it can square its right corners against the actions. Its own tap should close an open row:
- * `if (revealed) onRevealChange(false) else onClick()`.
+ * [content] draws the row itself (its fill, outline and click). It is told whether the row is open
+ * at all, even part-way, so it can square its right corners against the actions, and is given
+ * `close`, which slides the row shut. Its own tap should close a row that is open or still
+ * settling: `if (isOpen) close() else onClick()`.
+ *
+ * The actions stay on the right and the row slides left in every layout direction, so it always
+ * moves with the finger. In a list, give each row its own key (`items(key = ...)` does), so one
+ * row's position is never shown on another.
  */
 @Composable
 fun MbSwipeRow(
@@ -80,7 +86,7 @@ fun MbSwipeRow(
     actions: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 16.dp,
-    content: @Composable (isOpen: Boolean) -> Unit
+    content: @Composable (isOpen: Boolean, close: () -> Unit) -> Unit
 ) {
     val density = LocalDensity.current
     val actionsWidthPx = with(density) { actionsWidth.toPx() }
@@ -114,7 +120,7 @@ fun MbSwipeRow(
         ) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(AbsoluteAlignment.CenterRight)
                     .width(actionsWidth)
                     .fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -125,26 +131,34 @@ fun MbSwipeRow(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .absoluteOffset { IntOffset(offsetX.value.roundToInt(), 0) }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     state = rememberDraggableState { delta ->
-                        val moved = (offsetX.value + delta).coerceIn(-actionsWidthPx, 0f)
-                        scope.launch { offsetX.snapTo(moved) }
-                        val nowPastOpen = moved < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION
-                        if (nowPastOpen && !pastOpen) haptics.reachedOpen()
-                        pastOpen = nowPastOpen
+                        // Read where the row is when the move is applied, so no move is lost
+                        scope.launch {
+                            val moved = (offsetX.value + delta).coerceIn(-actionsWidthPx, 0f)
+                            offsetX.snapTo(moved)
+                            val nowPastOpen = moved < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION
+                            if (nowPastOpen && !pastOpen) haptics.reachedOpen()
+                            pastOpen = nowPastOpen
+                        }
                     },
                     onDragStarted = { pastOpen = offsetX.value < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION },
                     onDragStopped = { velocity ->
                         val open = swipeSettlesOpen(offsetX.value, actionsWidthPx, velocity, flickPx)
-                        // Carries the finger's speed into the settle, so a flick does not stall
-                        offsetX.animateTo(if (open) -actionsWidthPx else 0f, settle, initialVelocity = velocity)
+                        // Told first, so another open row starts closing as this one settles
                         reveal(open)
+                        offsetX.animateTo(if (open) -actionsWidthPx else 0f, settle)
                     }
                 )
         ) {
-            content(isOpen)
+            content(isOpen) {
+                scope.launch {
+                    reveal(false)
+                    offsetX.animateTo(0f, settle)
+                }
+            }
         }
     }
 }

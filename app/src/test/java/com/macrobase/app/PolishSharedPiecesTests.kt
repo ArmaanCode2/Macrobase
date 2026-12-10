@@ -9,6 +9,8 @@ import com.macrobase.app.core.designsystem.components.countingValue
 import com.macrobase.app.core.designsystem.components.messageDurationMs
 import com.macrobase.app.core.designsystem.components.nearestIndexByX
 import com.macrobase.app.core.designsystem.components.rejectFeedback
+import com.macrobase.app.core.designsystem.components.ScrubMove
+import com.macrobase.app.core.designsystem.components.scrubMove
 import com.macrobase.app.core.designsystem.components.swipeSettlesOpen
 import com.macrobase.app.core.designsystem.components.wholeNumberText
 import org.junit.Assert.assertEquals
@@ -16,6 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** Polish phase 3: the decisions inside the new shared pieces, before any screen uses them. */
 class PolishSharedPiecesTests {
@@ -52,6 +55,35 @@ class PolishSharedPiecesTests {
         assertNull(messages.current)
     }
 
+    // "Entry deleted / Undo" stays on screen while it fades, and a fast second tap ran Undo again
+    @Test
+    fun aMessagesActionRunsOnceHoweverOftenItIsTapped() {
+        val messages = MbMessages()
+        var undone = 0
+        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }
+
+        messages.act(id)
+        messages.act(id)
+        assertEquals(1, undone)
+        assertNull(messages.current)
+    }
+
+    @Test
+    fun aScreenCanWithdrawItsOwnMessageAndAnOldActionDoesNothing() {
+        val messages = MbMessages()
+        var undone = 0
+        val first = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }
+        val second = messages.show("Logged to Lunch")
+
+        // The first message was replaced: its Undo is gone with it
+        messages.act(first)
+        assertEquals(0, undone)
+        assertEquals("Logged to Lunch", messages.current?.text)
+
+        messages.dismiss(second)
+        assertNull(messages.current)
+    }
+
     // ----- Vibrations
 
     @Test
@@ -68,6 +100,20 @@ class PolishSharedPiecesTests {
     }
 
     // ----- Timings
+
+    private fun source(path: String): String =
+        listOf(File("src/main/java/com/macrobase/app/$path"), File("app/src/main/java/com/macrobase/app/$path"))
+            .first { it.isFile }.readText()
+
+    // The names are for timings the screens already use: if one of those changes, its name must too
+    @Test
+    fun theTimingNamesMatchTheTimingsInUse() {
+        val nav = source("core/navigation/NavGraph.kt")
+        assertTrue(nav.contains("fadeIn(tween(${MbMotion.TabEnterMs}, easing = MbMotion.Ease)) + slideInVertically"))
+        assertTrue(nav.contains("fadeIn(tween(${MbMotion.PushEnterMs}, easing = MbMotion.Ease)) + slideInHorizontally"))
+        assertTrue(nav.contains("fadeIn(tween(${MbMotion.PopEnterMs}, easing = MbMotion.Ease)) + slideInHorizontally"))
+        assertTrue(source("core/designsystem/components/MbHeader.kt").contains("animationSpec = tween(${MbMotion.HeaderBandMs})"))
+    }
 
     @Test
     fun aWayOutIsQuickerThanEveryWayIn() {
@@ -127,6 +173,13 @@ class PolishSharedPiecesTests {
         assertEquals("776", wholeNumberText(775.5))
     }
 
+    // A share worked out as 0 / 0 must not crash the screen that shows it
+    @Test
+    fun aNumberThatIsNotANumberShowsADash() {
+        assertEquals("-", wholeNumberText(Double.NaN))
+        assertEquals("-", wholeNumberText(Double.POSITIVE_INFINITY))
+    }
+
     // ----- The chart scrub
 
     @Test
@@ -140,5 +193,16 @@ class PolishSharedPiecesTests {
         // Anywhere up or down the chart: only x counts, so no touch misses
         assertEquals(2, nearestIndexByX(5000f, xs))
         assertNull(nearestIndexByX(10f, emptyList()))
+    }
+
+    // A page scroll that started on the chart picked a point and left its tooltip up
+    @Test
+    fun onlyASidewaysDragScrubsAndAnUpOrDownDragIsLeftToThePage() {
+        assertEquals(ScrubMove.UNDECIDED, scrubMove(movedX = 3f, movedY = 4f, slop = 8f))
+        assertEquals(ScrubMove.SIDEWAYS, scrubMove(movedX = -12f, movedY = 4f, slop = 8f))
+        assertEquals(ScrubMove.UP_OR_DOWN, scrubMove(movedX = 4f, movedY = 12f, slop = 8f))
+        // Past the slop both ways: the larger movement decides
+        assertEquals(ScrubMove.UP_OR_DOWN, scrubMove(movedX = 10f, movedY = -20f, slop = 8f))
+        assertEquals(ScrubMove.SIDEWAYS, scrubMove(movedX = 20f, movedY = 10f, slop = 8f))
     }
 }
