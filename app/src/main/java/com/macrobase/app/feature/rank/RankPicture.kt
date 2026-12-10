@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -56,7 +57,9 @@ private object RankPictureCache {
 internal fun RankPicture(
     @DrawableRes id: Int,
     contentDescription: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Where the picture sits when its shape leaves room in the bounds. */
+    alignment: Alignment = Alignment.Center
 ) {
     val resources = LocalContext.current.resources
     var bitmap by remember { mutableStateOf(RankPictureCache.get(id)) }
@@ -70,7 +73,13 @@ internal fun RankPicture(
         }
     ) {
         bitmap?.let {
-            Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = alignment,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

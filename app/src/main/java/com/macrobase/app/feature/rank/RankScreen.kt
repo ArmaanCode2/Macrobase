@@ -252,7 +252,10 @@ private fun RankImageHeader(
                 contentDescription = rankTier.displayName,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(4.dp)
+                    .padding(4.dp),
+                // The pictures differ in shape: each stands on the frame's floor, so a bust's cut
+                // edge meets the frame and no picture floats in the middle
+                alignment = Alignment.BottomCenter
             )
         } else {
             // Safe fallback placeholder
