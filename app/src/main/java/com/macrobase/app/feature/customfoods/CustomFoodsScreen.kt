@@ -1,5 +1,10 @@
 package com.macrobase.app.feature.customfoods
 
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
 import com.macrobase.app.core.designsystem.components.MbDelayedProgress
@@ -641,16 +646,20 @@ fun EditCustomFoodScreen(
         }
 
         FormSection("Required information") {
+            // The keyboard's Next walks down the form field by field; the last field has Done
+            val formFocus = LocalFocusManager.current
             MbTextField(
                 value = form.name,
                 onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
                 label = "Food name *",
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth()
             )
             MbTextField(
                 value = form.brand,
                 onValueChange = { text -> viewModel.updateForm { it.copy(brand = text) } },
                 label = "Brand / Origin (Optional)",
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth()
             )
             Row(
@@ -661,7 +670,9 @@ fun EditCustomFoodScreen(
                     value = form.servingSize,
                     onValueChange = { text -> viewModel.updateForm { it.copy(servingSize = text) } },
                     label = "Serving size *",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    // Down to the next field, past the unit picker beside this one
+                    keyboardActions = KeyboardActions(onNext = { formFocus.moveFocus(FocusDirection.Down) }),
                     errorText = servingSizeInput.error,
                     modifier = Modifier.weight(1f)
                 )
@@ -676,6 +687,7 @@ fun EditCustomFoodScreen(
                     value = form.customUnitName,
                     onValueChange = { text -> viewModel.updateForm { it.copy(customUnitName = text) } },
                     label = "Custom unit name * (e.g. roti, slice, bowl, scoop)",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -683,7 +695,7 @@ fun EditCustomFoodScreen(
                 value = form.calories,
                 onValueChange = { text -> viewModel.updateForm { it.copy(calories = text) } },
                 label = "Calories (kcal) *",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = caloriesInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -695,7 +707,7 @@ fun EditCustomFoodScreen(
                 onValueChange = { text -> viewModel.updateForm { it.copy(protein = text) } },
                 label = "Protein (g)",
                 helpText = blankMacroHelp(form.protein),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = proteinInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -704,7 +716,7 @@ fun EditCustomFoodScreen(
                 onValueChange = { text -> viewModel.updateForm { it.copy(carbs = text) } },
                 label = "Carbohydrates (g)",
                 helpText = blankMacroHelp(form.carbs),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = carbsInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -713,7 +725,7 @@ fun EditCustomFoodScreen(
                 onValueChange = { text -> viewModel.updateForm { it.copy(fat = text) } },
                 label = "Fat (g)",
                 helpText = blankMacroHelp(form.fat),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = fatInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -730,7 +742,7 @@ fun EditCustomFoodScreen(
                 value = form.saturatedFat,
                 onValueChange = { text -> viewModel.updateForm { it.copy(saturatedFat = text) } },
                 label = "Saturated fat (g)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = saturatedFatInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -738,7 +750,7 @@ fun EditCustomFoodScreen(
                 value = form.fiber,
                 onValueChange = { text -> viewModel.updateForm { it.copy(fiber = text) } },
                 label = "Dietary fiber (g)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = fiberInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -746,7 +758,7 @@ fun EditCustomFoodScreen(
                 value = form.sugar,
                 onValueChange = { text -> viewModel.updateForm { it.copy(sugar = text) } },
                 label = "Total sugars (g)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = sugarInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -754,7 +766,7 @@ fun EditCustomFoodScreen(
                 value = form.sodium,
                 onValueChange = { text -> viewModel.updateForm { it.copy(sodium = text) } },
                 label = "Sodium (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = sodiumInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -763,7 +775,7 @@ fun EditCustomFoodScreen(
                 value = form.potassium,
                 onValueChange = { text -> viewModel.updateForm { it.copy(potassium = text) } },
                 label = "Potassium (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = potassiumInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -771,7 +783,7 @@ fun EditCustomFoodScreen(
                 value = form.calcium,
                 onValueChange = { text -> viewModel.updateForm { it.copy(calcium = text) } },
                 label = "Calcium (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                 errorText = calciumInput.error,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -779,7 +791,7 @@ fun EditCustomFoodScreen(
                 value = form.iron,
                 onValueChange = { text -> viewModel.updateForm { it.copy(iron = text) } },
                 label = "Iron (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                 errorText = ironInput.error,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.recipes
 
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
 import com.macrobase.app.core.designsystem.components.MbDelayedProgress
@@ -628,7 +630,7 @@ private fun LogRecipeSheet(
             onValueChange = { servingsCount = it },
             label = "Number of servings",
             errorText = if (servings == null) QUANTITY_INPUT_ERROR else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )
         logError?.let { error ->
@@ -771,6 +773,7 @@ fun EditRecipeScreen(
             value = name,
             onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
             label = "Recipe name *",
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(AppSpacing.md))
@@ -780,7 +783,7 @@ fun EditRecipeScreen(
             onValueChange = { text -> viewModel.updateForm { it.copy(servingsProduced = text) } },
             label = "Servings produced *",
             errorText = if (servingsCount == null) SERVINGS_INPUT_ERROR else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -930,7 +933,7 @@ fun EditRecipeScreen(
                             onValueChange = { viewModel.onIngredientQuantity(it) },
                             label = "Quantity",
                             errorText = if (current.quantity == null) QUANTITY_INPUT_ERROR else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                             modifier = Modifier.fillMaxWidth()
                         )
                         // The amount in grams, so 250 typed against "100 g" reads as 25000 g (BUG-019)
