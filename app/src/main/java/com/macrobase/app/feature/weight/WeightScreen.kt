@@ -296,7 +296,7 @@ class WeightViewModel(
  */
 /** Saving replaces the entry of the day on screen, so the button names that day (BUG-028). */
 internal fun weightButtonLabel(hasEntry: Boolean, date: LocalDate, today: LocalDate): String =
-    if (hasEntry) "Edit ${basketDateLabel(date, today)}" else "Log Weight"
+    if (hasEntry) "Edit ${basketDateLabel(date, today)}" else "Log weight"
 
 internal fun weightIntervalChipLabel(interval: WeightTimeInterval): String =
     interval.label.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) }

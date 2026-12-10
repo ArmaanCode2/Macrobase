@@ -35,7 +35,7 @@ class DesignStatsTests {
         assertEquals("1 Year", WeightTimeInterval.ONE_YEAR.label)
 
         assertEquals(listOf("30 days", "90 days", "6 months", "1 year"), ConsistencyInterval.entries.map { it.label })
-        assertEquals(listOf("7-day", "30-day", "90-day"), MacroInterval.entries.map { it.label })
+        assertEquals(listOf("7 days", "30 days", "90 days"), MacroInterval.entries.map { it.label })
         assertEquals(listOf("30 days", "90 days", "This season", "All"), RankHistoryInterval.entries.map { it.label })
     }
 

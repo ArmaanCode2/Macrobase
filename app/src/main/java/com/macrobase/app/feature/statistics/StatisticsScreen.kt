@@ -161,9 +161,9 @@ enum class ConsistencyInterval(val label: String) {
 }
 
 enum class MacroInterval(val label: String, val days: Long) {
-    DAYS_7("7-day", 7),
-    DAYS_30("30-day", 30),
-    DAYS_90("90-day", 90)
+    DAYS_7("7 days", 7),
+    DAYS_30("30 days", 30),
+    DAYS_90("90 days", 90)
 }
 
 data class StatisticsUiState(
@@ -816,7 +816,7 @@ internal fun heatmapCellLabel(cell: HeatmapCellData): String {
         // Today, nothing logged yet: not counted as a missed day (BUG-032)
         cell.caloriesLogged <= 0.0 && !cell.isEligible -> "nothing logged yet"
         cell.caloriesLogged <= 0.0 -> "no food logged"
-        else -> "${cell.caloriesLogged.roundToInt()} kcal, ${cell.percentageOfGoal}% of goal"
+        else -> "${cell.caloriesLogged.roundToInt()} kcal, ${cell.percentageOfGoal}% of target"
     }
     return "${cell.date.format(HeatmapDayFormat)}: $status"
 }
@@ -1189,7 +1189,7 @@ private fun MacroAveragesTab(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text(text = "Target goal ratio", style = AppTypography.Body2, color = AppColors.TextSecondary)
+                Text(text = "Target ratio", style = AppTypography.Body2, color = AppColors.TextSecondary)
                 Spacer(modifier = Modifier.height(6.dp))
                 MacroSplitBar(
                     proteinPercent = stats.targetProteinPercent,

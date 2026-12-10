@@ -952,7 +952,8 @@ fun FoodDetailScreen(
                                 )
                             }
                             MbButton(
-                                text = "Keep in basket",
+                                // A food already in the basket is kept there; a new one is added to it
+                                text = if (isBasketEdit) "Keep in basket" else "Add to basket",
                                 kind = MbButtonKind.Secondary,
                                 enabled = canSave,
                                 onClick = { viewModel.keepInBasket { onNavigateBack() } }

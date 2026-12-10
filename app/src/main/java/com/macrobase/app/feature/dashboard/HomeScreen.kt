@@ -1276,7 +1276,7 @@ private fun WaterQuickCard(
 private fun DailySummarySheet(summary: DailyNutritionSummary, onDismiss: () -> Unit) {
     MbSheet(onDismiss = onDismiss, title = "Daily nutrition") {
         Text(
-            text = "Intake: ${summary.totalCaloriesIntake.roundToInt()} / ${summary.calorieGoal.roundToInt()} kcal",
+            text = "Intake: ${formatKcal(summary.totalCaloriesIntake)} / ${formatKcal(summary.calorieGoal)} kcal",
             style = AppTypography.Header3,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
         )

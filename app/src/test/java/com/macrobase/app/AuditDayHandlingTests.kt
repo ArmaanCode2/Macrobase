@@ -431,7 +431,7 @@ class WeightButtonLabelTests {
 
     @Test
     fun aDayWithNoEntryIsLogged() {
-        assertEquals("Log Weight", weightButtonLabel(hasEntry = false, date = today, today = today))
-        assertEquals("Log Weight", weightButtonLabel(hasEntry = false, date = today.minusDays(3), today = today))
+        assertEquals("Log weight", weightButtonLabel(hasEntry = false, date = today, today = today))
+        assertEquals("Log weight", weightButtonLabel(hasEntry = false, date = today.minusDays(3), today = today))
     }
 }

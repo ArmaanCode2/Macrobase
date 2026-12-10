@@ -89,7 +89,7 @@ class LighterScreensTests {
         )
         val logged = heatmapCellLabel(day(1899.6))
         assertTrue(logged, logged.contains("12"))
-        assertTrue(logged, logged.endsWith(": 1900 kcal, 95% of goal"))
+        assertTrue(logged, logged.endsWith(": 1900 kcal, 95% of target"))
         assertTrue(heatmapCellLabel(day(0.0)).endsWith(": no food logged"))
         assertTrue(heatmapCellLabel(day(0.0, eligible = false)).endsWith(": nothing logged yet"))
         assertTrue(heatmapCellLabel(day(0.0, eligible = false, future = true)).endsWith(": still to come"))
