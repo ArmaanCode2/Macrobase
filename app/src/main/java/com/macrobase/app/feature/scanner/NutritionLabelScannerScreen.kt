@@ -279,8 +279,8 @@ fun NutritionLabelScannerScreen(
                 }
             }
 
-            // Debug Spatial Grid & Token Overlay
-            if (isDebugMode) {
+            // Debug Spatial Grid & Token Overlay: debug builds only, a released app never shows it
+            if (com.macrobase.app.BuildConfig.DEBUG && isDebugMode) {
                 ScannerDebugOverlay(
                     debugData = uiState.draft?.debugData,
                     modifier = Modifier.fillMaxSize()
@@ -333,8 +333,8 @@ fun NutritionLabelScannerScreen(
                         )
                     }
 
-                    // Debug Mode Toggle
-                    IconButton(
+                    // Debug Mode Toggle: debug builds only, a released app never shows it
+                    if (com.macrobase.app.BuildConfig.DEBUG) IconButton(
                         onClick = { isDebugMode = !isDebugMode },
                         enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
                         modifier = Modifier
