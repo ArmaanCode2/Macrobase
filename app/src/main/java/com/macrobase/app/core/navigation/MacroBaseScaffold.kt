@@ -1,5 +1,9 @@
 package com.macrobase.app.core.navigation
 
+import androidx.compose.foundation.layout.imePadding
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
+import com.macrobase.app.core.designsystem.components.MbMessageHost
+import com.macrobase.app.core.designsystem.components.MbMessages
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -109,9 +113,13 @@ fun MacroBaseScaffold(
     // Its route has no arguments, so a second tap reuses the Basket on top (BUG-023)
     val openBasket: () -> Unit = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } }
 
+    // The app's one-line confirmations, shown above the dock on every screen
+    val messages = remember { MbMessages() }
+
     CompositionLocalProvider(
         LocalScaffoldChrome provides chrome,
-        LocalDockInset provides dockInset
+        LocalDockInset provides dockInset,
+        LocalMbMessages provides messages
     ) {
         Box(modifier = modifier.fillMaxSize().background(AppColors.Background)) {
             // Home's saves and copies also run from the "+" sheet on any tab, so their message shows on every tab (BUG-022)
@@ -168,6 +176,15 @@ fun MacroBaseScaffold(
             // Back from Stats, Rank or Profile keeps the tab, as the Home tab does. Composed after the
             // NavHost, so it is asked first; Home and Foods keep the NavHost's own Back.
             BackHandler(enabled = routeBase in TabsKeptOnBack) { navController.backToHomeKeepingTab() }
+
+            // Above the dock on a tab, above the system bar and the keyboard elsewhere
+            MbMessageHost(
+                messages = messages,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .imePadding()
+                    .padding(bottom = if (isTabRoot && !imeVisible) dockInset else navBarBottom + 16.dp)
+            )
 
             if (isTabRoot && !imeVisible) {
                 Dock(
