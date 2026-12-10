@@ -1145,7 +1145,8 @@ private fun MacroAveragesTab(
                     Text(
                         text = "Target ${statsWholeNumber(stats.targetCalories)} kcal, " +
                             averageAgainstTargetText(stats.averageCalories, stats.targetCalories),
-                        style = StatsNoteStyle,
+                        // The macro labels' style, so the panel gains no text style of its own
+                        style = AppTypography.Caption,
                         color = AppColors.TextSecondary,
                         modifier = Modifier.padding(top = 4.dp)
                     )

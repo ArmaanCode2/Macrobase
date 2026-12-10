@@ -15,6 +15,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 class PolishHapticsTests {
 
+    // On Android 14, the version every such test here runs on; what older phones play is checked
+    // on the functions that choose it (PolishSharedPiecesTests)
     @Test
     @Config(sdk = [34])
     fun confirmRejectAndTickPlayTheSystemsOwnFeedback() {
@@ -31,17 +33,4 @@ class PolishHapticsTests {
         assertEquals(HapticFeedbackConstants.CLOCK_TICK, shadowOf(view).lastHapticFeedbackPerformed())
     }
 
-    // Android 8 to 10 have no confirm or reject feedback
-    @Test
-    @Config(sdk = [28])
-    fun anOlderPhonePlaysTheNearestFeedbackItHas() {
-        val view = View(RuntimeEnvironment.getApplication())
-        val haptics = MbHaptics(view)
-
-        haptics.confirm()
-        assertEquals(HapticFeedbackConstants.CLOCK_TICK, shadowOf(view).lastHapticFeedbackPerformed())
-
-        haptics.reject()
-        assertEquals(HapticFeedbackConstants.LONG_PRESS, shadowOf(view).lastHapticFeedbackPerformed())
-    }
 }
