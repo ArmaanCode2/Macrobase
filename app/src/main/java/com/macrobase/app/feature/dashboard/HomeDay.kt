@@ -85,6 +85,31 @@ internal fun homeShownNext(shown: HomeShown, current: HomeDay, selectedDate: Loc
 }
 
 /**
+ * How far the calories panel follows a sideways drag of [dragX] pixels: a third of the way, and
+ * never past [capPx] to either side. It shows the swipe is being read before it has gone far
+ * enough to count ([daySwipeStep]).
+ */
+internal fun daySwipePull(dragX: Float, capPx: Float): Float {
+    val cap = capPx.coerceAtLeast(0f)
+    return (dragX / 3f).coerceIn(-cap, cap)
+}
+
+/**
+ * The side a new day comes in from: 1 from the right (a later day, as a swipe to the left brings
+ * it), -1 from the left (an earlier day), 0 when nothing slides. Nothing slides with animations
+ * removed in the system, on the first day to load, or when the day is the same.
+ */
+internal fun daySlideSide(from: HomeCountKey, to: HomeCountKey, reducedMotion: Boolean): Int = when {
+    reducedMotion || !from.loaded || !to.loaded -> 0
+    to.date.isAfter(from.date) -> 1
+    to.date.isBefore(from.date) -> -1
+    else -> 0
+}
+
+/** How far a day slides in, of the [widthPx] it is shown in: about a sixth. */
+internal fun daySlideDistance(widthPx: Int): Int = widthPx / 6
+
+/**
  * Whether the calorie bar's fill shows at once and does not glide: a day over its target is red
  * and full from the moment it is over.
  */

@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.designsystem.components.MbSwipeAction
+import com.macrobase.app.core.designsystem.components.MbSwipeRow
+import androidx.compose.runtime.snapshotFlow
 import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import com.macrobase.app.core.navigation.ReportPinnedBottomBar
 import androidx.compose.ui.layout.onSizeChanged
@@ -10,13 +13,10 @@ import com.macrobase.app.feature.detail.QuantityStepper
 import com.macrobase.app.feature.detail.MacroTiles
 import com.macrobase.app.core.navigation.ReportContentScrolled
 import com.macrobase.app.core.designsystem.components.rememberIsScrolled
-import com.macrobase.app.core.designsystem.components.MbMotion
 import com.macrobase.app.core.designsystem.components.MbButtonKind
 import com.macrobase.app.core.designsystem.components.MbButton
 import com.macrobase.app.core.designsystem.components.MbConfirmDialog
 import com.macrobase.app.core.designsystem.components.MbIconCircle
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.CircleShape
@@ -32,26 +32,19 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -84,20 +77,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.macrobase.app.core.designsystem.AppColors
@@ -109,7 +99,6 @@ import com.macrobase.app.core.designsystem.components.PrimaryButton
 import com.macrobase.app.domain.model.MealType
 import com.macrobase.app.domain.model.Serving
 import com.macrobase.app.domain.model.basket.BasketItem
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
@@ -189,6 +178,12 @@ fun BasketScreen(
         } else {
             val scrollState = rememberScrollState()
             ReportContentScrolled(scrollState.rememberIsScrolled())
+            // A row left open closes when the basket scrolls, as it does when another row opens
+            LaunchedEffect(scrollState, viewModel) {
+                snapshotFlow { scrollState.isScrollInProgress }.collect { scrolling ->
+                    if (scrolling) viewModel.setRevealedItem(null)
+                }
+            }
             val today = LocalDate.now()
 
             Box(modifier = Modifier.weight(1f)) {
@@ -371,17 +366,6 @@ fun BasketItemRow(
     /** The item's own day and meal, shown when the basket is mixed (BUG-039). */
     whenLabel: String? = null
 ) {
-    val density = LocalDensity.current
-    val deleteActionWidth = 80.dp
-    val deleteActionWidthPx = with(density) { deleteActionWidth.toPx() }
-    val offsetX = remember(item.id) { Animatable(if (isRevealed) -deleteActionWidthPx else 0f) }
-    val coroutineScope = rememberCoroutineScope()
-    val snapSpec = tween<Float>(durationMillis = MbMotion.SwipeMs, easing = MbMotion.Ease)
-    val isOpen by remember { derivedStateOf { offsetX.value < 0f } }
-    val haptics = rememberMbHaptics()
-    // Whether letting go now would open the row, so the tick plays once as a swipe reaches that point
-    var swipePastOpen by remember { mutableStateOf(false) }
-
     var showServingMenu by remember { mutableStateOf(false) }
     // Exact quantity (0.25 stays "0.25"); the typed text is only replaced when the quantity
     // changes from outside this field, so partial input like "0.0" is never reset mid-typing
@@ -395,89 +379,34 @@ fun BasketItemRow(
         }
     }
 
-    LaunchedEffect(isRevealed) {
-        val target = if (isRevealed) -deleteActionWidthPx else 0f
-        if (kotlin.math.abs(offsetX.value - target) > 0.5f) {
-            offsetX.animateTo(target, animationSpec = snapSpec)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(16.dp))
-    ) {
-        // Delete under the row, shown only while it is open or being swiped
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(deleteActionWidth)
-                .fillMaxHeight()
-                .graphicsLayer { alpha = if (offsetX.value < 0f) 1f else 0f }
-                .background(AppColors.DangerFill)
-                .clickable {
-                    coroutineScope.launch {
-                        offsetX.snapTo(0f)
-                        onRevealChange(false)
-                        onDelete()
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
+    // The shared swipe row: dragging or flicking it left uncovers Delete
+    MbSwipeRow(
+        revealed = isRevealed,
+        onRevealChange = onRevealChange,
+        actionsWidth = 80.dp,
+        actions = {
+            MbSwipeAction(
                 text = "Delete",
-                style = AppTypography.Body1.copy(fontSize = 13.5.sp),
-                color = AppColors.OnCopy
+                fill = AppColors.DangerFill,
+                onClick = {
+                    onRevealChange(false)
+                    onDelete()
+                }
             )
-        }
-
-        // Swipable Foreground Row
+        },
+        modifier = modifier
+    ) { isOpen, close ->
+        // The item: an opaque row that slides left over Delete, its right corners squared against it
         val rowShape = if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                 .clip(rowShape)
                 .background(AppColors.RowTile)
                 .border(1.dp, AppColors.Edge, rowShape)
-                .pointerInput(item.id) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { swipePastOpen = offsetX.value < -deleteActionWidthPx * 0.4f },
-                        onDragEnd = {
-                            coroutineScope.launch {
-                                if (offsetX.value < -deleteActionWidthPx * 0.4f) {
-                                    offsetX.animateTo(-deleteActionWidthPx, animationSpec = snapSpec)
-                                    onRevealChange(true)
-                                } else {
-                                    offsetX.animateTo(0f, animationSpec = snapSpec)
-                                    onRevealChange(false)
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            coroutineScope.launch {
-                                offsetX.animateTo(if (isRevealed) -deleteActionWidthPx else 0f, animationSpec = snapSpec)
-                            }
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            coroutineScope.launch {
-                                val newOffset = (offsetX.value + dragAmount).coerceIn(-deleteActionWidthPx, 0f)
-                                offsetX.snapTo(newOffset)
-                                val pastOpen = newOffset < -deleteActionWidthPx * 0.4f
-                                if (pastOpen && !swipePastOpen) haptics.reachedOpen()
-                                swipePastOpen = pastOpen
-                            }
-                        }
-                    )
-                }
+                // A tap on a row that is open or still settling closes it
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                    if (isRevealed || offsetX.value < -10f) {
-                        coroutineScope.launch {
-                            offsetX.animateTo(0f, animationSpec = snapSpec)
-                            onRevealChange(false)
-                        }
-                    }
+                    if (isOpen) close()
                 }
                 .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
         ) {

@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.designsystem.components.MbSwipeAction
+import com.macrobase.app.core.designsystem.components.MbSwipeRow
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.AnimatedContent
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -165,9 +169,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import com.macrobase.app.core.config.CalendarPerformanceConfig
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import com.macrobase.app.core.navigation.LogContext
 import com.macrobase.app.domain.model.MealConfiguration
@@ -630,6 +632,10 @@ fun HomeScreen(
     val revealedEntryId by viewModel.revealedEntryId.collectAsState()
     val dayFinished by viewModel.isDayFinished.collectAsState()
     val haptics = rememberMbHaptics()
+    val reducedMotion = rememberReducedMotion()
+    val scope = rememberCoroutineScope()
+    // How far the calories panel has followed a sideways swipe, in pixels
+    val panelPull = remember { Animatable(0f) }
     // A day marked "Done logging" is felt once its mark is saved
     LaunchedEffect(viewModel) {
         viewModel.dayMarkedDone.collect { haptics.confirm() }
@@ -648,6 +654,12 @@ fun HomeScreen(
     // rebuilt as it scrolls back into view, and when Home comes back to the day it drew last
     val ringsShown = remember { mutableStateOf(returnsToItsDay) }
     val listState = rememberLazyListState()
+    // A food row left open closes when the page scrolls, as it does when another row opens
+    LaunchedEffect(listState, viewModel) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) viewModel.setRevealedEntry(null)
+        }
+    }
     val pageScrolled = remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -678,12 +690,16 @@ fun HomeScreen(
                     modifier = Modifier
                         .padding(top = AppSpacing.sectionGap)
                         // A sideways swipe steps a day, as a swipe on the calendar steps a month
-                        .pointerInput(viewModel) {
+                        .pointerInput(viewModel, reducedMotion) {
                             val threshold = DaySwipeThreshold.toPx()
+                            val pullCap = DaySwipePullCap.toPx()
                             var dragX = 0f
                             detectHorizontalDragGestures(
                                 onDragStart = { dragX = 0f },
-                                onDragCancel = { dragX = 0f },
+                                onDragCancel = {
+                                    dragX = 0f
+                                    scope.launch { panelPull.animateTo(0f, DaySwipeSettle) }
+                                },
                                 onDragEnd = {
                                     val step = daySwipeStep(dragX, threshold)
                                     when (step) {
@@ -693,14 +709,22 @@ fun HomeScreen(
                                     // The day stepped to is felt; a swipe too short to count is not
                                     if (step != 0) haptics.tick()
                                     dragX = 0f
+                                    scope.launch { panelPull.animateTo(0f, DaySwipeSettle) }
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     dragX += dragAmount
                                     // Taken from the page once the swipe is clearly sideways
                                     if (abs(dragX) > 10f) change.consume()
+                                    // The panel follows the finger a little; with animations removed it stays put
+                                    if (!reducedMotion) {
+                                        val pull = daySwipePull(dragX, pullCap)
+                                        scope.launch { panelPull.snapTo(pull) }
+                                    }
                                 }
                             )
                         }
+                        // Moved by its layer, after the gesture is read, so the pull redraws the panel and lays out nothing
+                        .graphicsLayer { translationX = panelPull.value }
                 )
                 SideEffect { ringsShown.value = true }
             }
@@ -724,18 +748,27 @@ fun HomeScreen(
                         size = 40.dp,
                         iconSize = 18.dp
                     )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = homeDayLabel(selectedDate, viewModel.today()),
-                            style = AppTypography.Header1,
-                            color = AppColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .mbClickable(pressedScale = 0.97f, onClickLabel = "Choose a day") { showDatePicker = true }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
+                    // The day's name comes in from the side its day is on, with the calories panel's day
+                    AnimatedContent(
+                        targetState = countKey,
+                        modifier = Modifier.weight(1f),
+                        transitionSpec = { daySlide(daySlideSide(initialState, targetState, reducedMotion)) },
+                        contentKey = { it.date },
+                        label = "dayName"
+                    ) { shownKey ->
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = homeDayLabel(shownKey.date, viewModel.today()),
+                                style = AppTypography.Header1,
+                                color = AppColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .mbClickable(pressedScale = 0.97f, onClickLabel = "Choose a day") { showDatePicker = true }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                     MbIconButton(
                         icon = Ph.CaretRight.light,
@@ -956,6 +989,12 @@ private val HeaderRowHeight = 48.dp
 /** How far a swipe on the calories panel must go to step a day: the calendar's month swipe distance. */
 private val DaySwipeThreshold = 48.dp
 
+/** The furthest the calories panel follows the finger during that swipe. */
+private val DaySwipePullCap = 32.dp
+
+/** The panel going back to its place once the finger lifts. */
+private val DaySwipeSettle = tween<Float>(MbMotion.SwipeMs, easing = MbMotion.Ease)
+
 /**
  * A sideways swipe on the calories panel, as the calendar's month swipe: 1 shows the next day
  * (swiped left), -1 the day before (swiped right), 0 when it is too short to count.
@@ -1022,7 +1061,9 @@ private fun AvatarRing(firstName: String, onClick: () -> Unit) {
 
 /**
  * The calories panel: "eaten / target kcal", the calorie bar, the three macro rings, and the search
- * bar with the scan button. The corner button opens the daily summary.
+ * bar with the scan button. The corner button opens the daily summary. When the day changes, the
+ * day's own part (the totals, the bar and the rings) comes in from the side the new day is on; the
+ * search bar and the corner button stay where they are.
  */
 @Composable
 private fun CaloriesPanel(
@@ -1033,46 +1074,19 @@ private fun CaloriesPanel(
     modifier: Modifier = Modifier,
     ringsFillIn: Boolean = true
 ) {
-    val summary = day.summary
-    // The day and its loaded flag, read from the same state as the totals: a new day shows at once
-    val countKey = homeCountKey(day)
-    val (proteinTarget, carbTarget, fatTarget) = macroTargetGrams(summary)
+    val reducedMotion = rememberReducedMotion()
     MbPanel(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(end = 48.dp)) {
-                    // Counts to a new total as the rings glide to theirs
-                    MbAnimatedNumber(
-                        value = summary.totalCaloriesIntake,
-                        style = AppTypography.Hero,
-                        color = AppColors.TextPrimary,
-                        modifier = Modifier.alignByBaseline(),
-                        resetKey = countKey,
-                        format = ::formatKcal
-                    )
-                    Text(
-                        text = "/ ${formatKcal(summary.calorieGoal)} kcal",
-                        style = AppTypography.HeroUnit,
-                        modifier = Modifier
-                            .alignByBaseline()
-                            .padding(start = 8.dp)
-                    )
-                }
-                CalorieBar(
-                    eaten = summary.totalCaloriesIntake,
-                    goal = summary.calorieGoal,
-                    modifier = Modifier.padding(top = 14.dp),
-                    resetKey = countKey
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MbMacroRing(label = "Protein", eatenGrams = summary.totalProteinGrams, targetGrams = proteinTarget, color = AppColors.MacroProtein, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
-                    MbMacroRing(label = "Carbs", eatenGrams = summary.totalCarbsGrams, targetGrams = carbTarget, color = AppColors.MacroCarbs, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
-                    MbMacroRing(label = "Fat", eatenGrams = summary.totalFatGrams, targetGrams = fatTarget, color = AppColors.MacroFat, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
+                // Keyed on the summary's own date: the day slides only when the totals it shows are that day's
+                AnimatedContent(
+                    targetState = day,
+                    transitionSpec = { daySlide(daySlideSide(homeCountKey(initialState), homeCountKey(targetState), reducedMotion)) },
+                    contentKey = { it.summary.date },
+                    label = "caloriesDay"
+                ) { shownDay ->
+                    // Only this lambda's day is read inside, so a day on its way out keeps its own numbers
+                    CaloriesOfDay(day = shownDay, ringsFillIn = ringsFillIn)
                 }
                 MbSearchPill(
                     placeholder = "Search foods to log\u2026",
@@ -1095,6 +1109,51 @@ private fun CaloriesPanel(
                 iconSize = 18.dp,
                 outlined = true
             )
+        }
+    }
+}
+
+/** One day's part of the calories panel: "eaten / target kcal", the calorie bar and the three macro rings. */
+@Composable
+private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean) {
+    val summary = day.summary
+    // The day and its loaded flag, read from the same state as the totals: a new day shows at once
+    val countKey = homeCountKey(day)
+    val (proteinTarget, carbTarget, fatTarget) = macroTargetGrams(summary)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.padding(end = 48.dp)) {
+            // Counts to a new total as the rings glide to theirs
+            MbAnimatedNumber(
+                value = summary.totalCaloriesIntake,
+                style = AppTypography.Hero,
+                color = AppColors.TextPrimary,
+                modifier = Modifier.alignByBaseline(),
+                resetKey = countKey,
+                format = ::formatKcal
+            )
+            Text(
+                text = "/ ${formatKcal(summary.calorieGoal)} kcal",
+                style = AppTypography.HeroUnit,
+                modifier = Modifier
+                    .alignByBaseline()
+                    .padding(start = 8.dp)
+            )
+        }
+        CalorieBar(
+            eaten = summary.totalCaloriesIntake,
+            goal = summary.calorieGoal,
+            modifier = Modifier.padding(top = 14.dp),
+            resetKey = countKey
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MbMacroRing(label = "Protein", eatenGrams = summary.totalProteinGrams, targetGrams = proteinTarget, color = AppColors.MacroProtein, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
+            MbMacroRing(label = "Carbs", eatenGrams = summary.totalCarbsGrams, targetGrams = carbTarget, color = AppColors.MacroCarbs, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
+            MbMacroRing(label = "Fat", eatenGrams = summary.totalFatGrams, targetGrams = fatTarget, color = AppColors.MacroFat, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
         }
     }
 }
@@ -1155,9 +1214,6 @@ private fun CalorieBar(eaten: Double, goal: Double, modifier: Modifier = Modifie
         )
     }
 }
-
-/** How far a food row must be swiped for letting go to open it. */
-private const val SWIPE_OPEN_FRACTION = 0.4f
 
 /** A meal's name, its add and info buttons, and its total. */
 @Composable
@@ -1247,6 +1303,10 @@ private fun EmptyMealTile(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * A logged food on Home, on the shared swipe row: dragging or flicking it left uncovers Delete and
+ * Copy, and a tap on a row that is open or still settling closes it instead of opening the food.
+ */
 @Composable
 fun DashboardFoodItemRow(
     entry: DiaryEntry,
@@ -1257,129 +1317,44 @@ fun DashboardFoodItemRow(
     onCopy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current
-    val actionWidth = 140.dp
-    val actionWidthPx = with(density) { actionWidth.toPx() }
-    val offsetX = remember(entry.id) { Animatable(if (isRevealed) -actionWidthPx else 0f) }
-    val coroutineScope = rememberCoroutineScope()
-    val snapSpec = tween<Float>(durationMillis = MbMotion.SwipeMs, easing = MbMotion.Ease)
-    val isOpen by remember { derivedStateOf { offsetX.value < 0f } }
     val rowInteraction = remember { MutableInteractionSource() }
     val rowPressed by rowInteraction.collectIsPressedAsState()
-    val haptics = rememberMbHaptics()
-    // Whether letting go now would open the row, so the tick plays once as a swipe reaches that point
-    var swipePastOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isRevealed) {
-        val target = if (isRevealed) -actionWidthPx else 0f
-        if (kotlin.math.abs(offsetX.value - target) > 0.5f) {
-            offsetX.animateTo(target, animationSpec = snapSpec)
-        }
-    }
-
-    Box(
+    MbSwipeRow(
+        revealed = isRevealed,
+        onRevealChange = onRevealChange,
+        actionsWidth = 140.dp,
+        actions = {
+            MbSwipeAction(
+                text = "Delete",
+                fill = AppColors.DangerFill,
+                onClick = {
+                    onRevealChange(false)
+                    onDelete()
+                }
+            )
+            MbSwipeAction(
+                text = "Copy",
+                fill = AppColors.CopyFill,
+                onClick = {
+                    onRevealChange(false)
+                    onCopy()
+                }
+            )
+        },
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-    ) {
-        // Delete and Copy under the row, shown only while it is open or being swiped. They take the
-        // row's own size, so the row is measured once (no intrinsic pass)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = if (offsetX.value < 0f) 1f else 0f }
-        ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(actionWidth)
-                .fillMaxHeight(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(AppColors.DangerFill)
-                    .clickable {
-                        coroutineScope.launch {
-                            offsetX.snapTo(0f)
-                            onRevealChange(false)
-                            onDelete()
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = "Delete", style = AppTypography.Body1.copy(fontSize = 13.5.sp), color = AppColors.OnCopy)
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(AppColors.CopyFill)
-                    .clickable {
-                        coroutineScope.launch {
-                            offsetX.animateTo(0f, animationSpec = tween(150))
-                            onRevealChange(false)
-                            onCopy()
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = "Copy", style = AppTypography.Body1.copy(fontSize = 13.5.sp), color = AppColors.OnCopy)
-            }
-        }
-        }
-
-        // The food: an opaque row that slides left over its actions
+    ) { isOpen, close ->
+        // The food: an opaque row that slides left over its actions, its right corners squared against them
         val rowShape = if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                 .defaultMinSize(minHeight = 58.dp)
                 .clip(rowShape)
                 .background(if (rowPressed) Color(0xFF0E140F) else AppColors.RowTile)
                 .border(1.dp, AppColors.Edge, rowShape)
-                .pointerInput(entry.id) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { swipePastOpen = offsetX.value < -actionWidthPx * SWIPE_OPEN_FRACTION },
-                        onDragEnd = {
-                            coroutineScope.launch {
-                                if (offsetX.value < -actionWidthPx * SWIPE_OPEN_FRACTION) {
-                                    offsetX.animateTo(-actionWidthPx, animationSpec = snapSpec)
-                                    onRevealChange(true)
-                                } else {
-                                    offsetX.animateTo(0f, animationSpec = snapSpec)
-                                    onRevealChange(false)
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            coroutineScope.launch {
-                                offsetX.animateTo(if (isRevealed) -actionWidthPx else 0f, animationSpec = snapSpec)
-                            }
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            coroutineScope.launch {
-                                val newOffset = (offsetX.value + dragAmount).coerceIn(-actionWidthPx, 0f)
-                                offsetX.snapTo(newOffset)
-                                val pastOpen = newOffset < -actionWidthPx * SWIPE_OPEN_FRACTION
-                                if (pastOpen && !swipePastOpen) haptics.reachedOpen()
-                                swipePastOpen = pastOpen
-                            }
-                        }
-                    )
-                }
                 .clickable(interactionSource = rowInteraction, indication = null) {
-                    if (isRevealed || offsetX.value < -10f) {
-                        coroutineScope.launch {
-                            offsetX.animateTo(0f, animationSpec = snapSpec)
-                            onRevealChange(false)
-                        }
-                    } else {
-                        onClick()
-                    }
+                    if (isOpen) close() else onClick()
                 }
                 .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,

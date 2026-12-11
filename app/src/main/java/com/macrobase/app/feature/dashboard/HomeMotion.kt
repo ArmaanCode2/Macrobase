@@ -1,5 +1,13 @@
 package com.macrobase.app.feature.dashboard
 
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
@@ -36,6 +44,28 @@ internal fun LazyItemScope.homeRowMotion(animate: Boolean): Modifier =
     } else {
         Modifier
     }
+
+/**
+ * A day replacing another on Home: the new one fades in while sliding a sixth of its width from
+ * [side] (1 the right, -1 the left), and the old one leaves the other way, more quickly. With
+ * [side] 0 the new day is simply there.
+ */
+internal fun daySlide(side: Int): ContentTransform {
+    val enter = if (side == 0) {
+        EnterTransition.None
+    } else {
+        fadeIn(tween(MbMotion.TabEnterMs, easing = MbMotion.Ease)) +
+            slideInHorizontally(tween(MbMotion.TabEnterMs, easing = MbMotion.Ease)) { width -> side * daySlideDistance(width) }
+    }
+    val exit = if (side == 0) {
+        ExitTransition.None
+    } else {
+        fadeOut(tween(MbMotion.ExitMs, easing = MbMotion.Ease)) +
+            slideOutHorizontally(tween(MbMotion.ExitMs, easing = MbMotion.Ease)) { width -> -side * daySlideDistance(width) }
+    }
+    // Not clipped to its own box: a sliding day is cut by the panel's edge, not by the panel's padding
+    return ContentTransform(targetContentEnter = enter, initialContentExit = exit, sizeTransform = SizeTransform(clip = false))
+}
 
 /**
  * The day Home draws, one step of [homeShownNext] a frame behind the diary. The frame in between
