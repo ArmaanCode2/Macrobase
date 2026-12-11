@@ -51,6 +51,18 @@ internal fun profileSaveNotice(saveError: String?, hasPendingChanges: Boolean, s
  */
 internal fun profileSaveBarBottom(imeVisible: Boolean, dockInset: Dp): Dp = if (imeVisible) 0.dp else dockInset
 
+/** The fade over the form at the top of the bar, as Food Detail's and the Basket's pinned bars have. */
+internal val ProfileSaveBarFade = 16.dp
+
+/**
+ * How much of the bottom of the screen's area the scrolling form leaves to the Save bar: the space
+ * under the bar ([saveBarBottom]) and the bar itself ([saveBarHeight]), but not the bar's fade,
+ * which lies over the form's last 16 dp. The form's scroll area ends there, so a field the
+ * keyboard brings into view is never behind the bar, and no row is hidden under it.
+ */
+internal fun profileFormBottomInset(saveBarBottom: Dp, saveBarHeight: Dp): Dp =
+    (saveBarBottom + saveBarHeight - ProfileSaveBarFade).coerceAtLeast(0.dp)
+
 /** The text of the "nothing saved yet" line. */
 internal const val PROFILE_UNSAVED_TEXT = "Unsaved changes"
 
@@ -75,14 +87,14 @@ internal fun ProfileSaveBar(
     modifier: Modifier = Modifier
 ) {
     // The fade is the bar's top padding and no taller, however much space is under the bar
-    val fadePx = with(LocalDensity.current) { SaveBarFade.toPx() }
+    val fadePx = with(LocalDensity.current) { ProfileSaveBarFade.toPx() }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(0f to Color.Transparent, 1f to AppColors.Background, startY = 0f, endY = fadePx))
             .padding(bottom = bottomInset)
             .onSizeChanged { onHeightPx(it.height) }
-            .padding(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, top = SaveBarFade, bottom = 12.dp)
+            .padding(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, top = ProfileSaveBarFade, bottom = 12.dp)
     ) {
         when (notice) {
             ProfileSaveNotice.NONE -> Unit
@@ -112,9 +124,6 @@ internal fun ProfileSaveBar(
         )
     }
 }
-
-/** The fade over the form at the top of the bar, as Food Detail's and the Basket's pinned bars have. */
-private val SaveBarFade = 16.dp
 
 /** The bar's one line: a small icon and its text, read out when it changes. */
 @Composable

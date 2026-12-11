@@ -17,6 +17,7 @@ import com.macrobase.app.feature.preferences.PROFILE_UNSAVED_TEXT
 import com.macrobase.app.feature.preferences.PreferenceField
 import com.macrobase.app.feature.preferences.PreferencesViewModel
 import com.macrobase.app.feature.preferences.ProfileSaveNotice
+import com.macrobase.app.feature.preferences.profileFormBottomInset
 import com.macrobase.app.feature.preferences.profileSaveBarBottom
 import com.macrobase.app.feature.preferences.profileSaveNotice
 import kotlinx.coroutines.Dispatchers
@@ -265,6 +266,19 @@ class ProfileLayoutTests {
         assertEquals(0.dp, profileSaveBarBottom(imeVisible = false, dockInset = 0.dp))
     }
 
+    // Everything under the bar's 16 dp fade is the bar's: the form scrolls only above it
+    @Test
+    fun theFormEndsAtTheSaveBar() {
+        // On the tab: the dock, then the bar (76 dp with its fade)
+        assertEquals(192.dp + 60.dp, profileFormBottomInset(saveBarBottom = 192.dp, saveBarHeight = 76.dp))
+        // Above the keyboard there is only the bar; taller with its notice line
+        assertEquals(60.dp, profileFormBottomInset(saveBarBottom = 0.dp, saveBarHeight = 76.dp))
+        assertEquals(88.dp, profileFormBottomInset(saveBarBottom = 0.dp, saveBarHeight = 104.dp))
+        // Before the bar has been measured, never a negative inset
+        assertEquals(0.dp, profileFormBottomInset(saveBarBottom = 0.dp, saveBarHeight = 0.dp))
+        assertEquals(176.dp, profileFormBottomInset(saveBarBottom = 192.dp, saveBarHeight = 0.dp))
+    }
+
     @Test
     fun aMessageSitsAboveABarPinnedOverTheDock() {
         assertEquals(
@@ -348,7 +362,12 @@ class ProfileLayoutTests {
         assertTrue(screen.contains("saveEnabled = form.isLoaded && !form.isSaving && check.isValid,"))
         assertTrue(screen.contains("onSave = { viewModel.save() },"))
         // After the scrolling column has closed, at the bottom of the box around both
-        assertTrue(screen.indexOf("ProfileSaveBar(") > screen.indexOf("Spacer(modifier = Modifier.height(saveBarBottom + saveBarHeight))"))
+        assertTrue(screen.indexOf("ProfileSaveBar(") > screen.indexOf("Spacer(modifier = Modifier.height(ProfileSaveBarFade))"))
+        // The form's scroll area ends at the bar, so a focused field is never brought into view behind it
+        assertTrue(
+            Regex("""\.padding\(bottom = profileFormBottomInset\(saveBarBottom, saveBarHeight\)\)\s+\.verticalScroll\(scrollState\)""")
+                .containsMatchIn(screen)
+        )
         assertTrue(screen.contains("modifier = Modifier.align(Alignment.BottomCenter)"))
         assertTrue(screen.contains(".imePadding()"))
         assertTrue(screen.contains("ReportPinnedBottomBar(saveBarHeight, ridesKeyboard = true)"))

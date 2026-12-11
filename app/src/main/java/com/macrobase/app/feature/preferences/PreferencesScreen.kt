@@ -725,6 +725,9 @@ fun PreferencesScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                // The form's scroll area ends at the Save bar: a field the keyboard brings into
+                // view stops above the bar, and nothing can be tapped through it
+                .padding(bottom = profileFormBottomInset(saveBarBottom, saveBarHeight))
                 .verticalScroll(scrollState)
                 .padding(horizontal = AppSpacing.screenMargin)
                 .padding(top = AppSpacing.sm)
@@ -1019,8 +1022,8 @@ fun PreferencesScreen(
                     .fillMaxWidth()
                     .padding(top = AppSpacing.sm)
             )
-            // Clears the pinned Save bar and what is under it (the dock, or nothing above the keyboard)
-            Spacer(modifier = Modifier.height(saveBarBottom + saveBarHeight))
+            // Clears the Save bar's fade, which lies over the end of the form
+            Spacer(modifier = Modifier.height(ProfileSaveBarFade))
         }
 
         // Save, pinned: reachable from every field without scrolling to the end of the form
