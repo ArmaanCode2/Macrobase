@@ -1,5 +1,11 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.feature.dashboard.homeRowMotion
+import com.macrobase.app.core.designsystem.components.rememberReducedMotion
+import com.macrobase.app.core.designsystem.components.rememberMbListShown
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
 import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import com.macrobase.app.core.designsystem.components.MbDialog
 import com.macrobase.app.core.designsystem.components.rememberSearchFocus
@@ -14,7 +20,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,9 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -338,6 +341,17 @@ internal fun weightLogsTitle(count: Int, loaded: Boolean): String = if (loaded) 
 internal fun weightLogsEmptyText(count: Int, loaded: Boolean): String? =
     if (loaded && count == 0) "No weight logs for this interval." else null
 
+/**
+ * Whether [to] is still the list [from] had on screen: the same loaded range. Only then is a
+ * change one weigh-in coming or going, which the rows show by fading and sliding. Another range
+ * (a chip, a custom day, midnight) and the first range to load swap the whole list, rows still.
+ */
+internal fun weightListIsTheSame(from: WeightUiState, to: WeightUiState): Boolean =
+    from.isLoaded && to.isLoaded && from.fromDate == to.fromDate && from.toDate == to.toDate
+
+/** A weigh-in's key in the list: its day. Saving a day's weight again replaces the row under a new id, the day stays. */
+internal fun weightLogKey(entry: WeightEntry): String = "entry-${entry.date.toEpochDay()}"
+
 /** The height of the weight graph, and of its placeholder while the weigh-ins load. */
 private val WeightGraphHeight = 200.dp
 
@@ -395,174 +409,211 @@ fun WeightScreen(
     var entryToEdit by viewModel.entryBeingEdited
     var rangeEndToPick by remember { mutableStateOf<RangeEnd?>(null) }
 
-    val scrollState = rememberScrollState()
-    ReportContentScrolled(scrollState.rememberIsScrolled())
+    // What the page draws: the ViewModel's state, a frame behind. One weigh-in coming or going in
+    // the range on screen makes the rows fade and slide; another range, and the first one to
+    // load, are swapped in one piece with the rows still
+    val shown = rememberMbListShown(uiState, settled = WeightUiState::isLoaded, sameList = ::weightListIsTheSame)
+    val page = shown.content
+    // With animations removed in the system nothing moves: every change shows at once
+    val reducedMotion = rememberReducedMotion()
+    val rowsAnimate = shown.rowsAnimate && !reducedMotion
+    val pageIsImperial = page.unitSystem == UnitSystem.IMPERIAL
+    // Newest first
+    val logs = remember(page.entries) { page.entries.reversed() }
+
+    val listState = rememberLazyListState()
+    ReportContentScrolled(listState.rememberIsScrolled())
     val margin = Modifier.padding(horizontal = AppSpacing.screenMargin)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        state = listState
     ) {
         // 1. Date ribbon
-        TrackerDateRibbon(
-            label = AppDates.weekdayAndDay(uiState.selectedDate, uiState.today),
-            onPrevious = { viewModel.onPreviousDay() },
-            onNext = { viewModel.onNextDay() },
-            modifier = margin
-        )
+        item(key = "ribbon", contentType = "ribbon") {
+            TrackerDateRibbon(
+                label = AppDates.weekdayAndDay(page.selectedDate, page.today),
+                onPrevious = { viewModel.onPreviousDay() },
+                onNext = { viewModel.onNextDay() },
+                modifier = margin
+            )
+        }
 
         // 2. Interval chips, scrolling sideways from edge to edge
-        MbChipRow(
-            modifier = Modifier.padding(top = 4.dp),
-            contentPadding = PaddingValues(horizontal = AppSpacing.screenMargin)
-        ) {
-            WeightTimeInterval.entries.forEach { interval ->
-                MbChip(
-                    text = weightIntervalChipLabel(interval),
-                    selected = uiState.selectedInterval == interval,
-                    onClick = { viewModel.onSelectInterval(interval) }
-                )
-            }
-        }
-
-        // 3. From / To: picking either day sets a custom range
-        Row(
-            modifier = margin
-                .fillMaxWidth()
-                .padding(top = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            RangeDateButton(
-                text = "From ${AppDates.day(uiState.fromDate, uiState.today)}",
-                highlighted = uiState.selectedInterval == WeightTimeInterval.CUSTOM,
-                onClick = { rangeEndToPick = RangeEnd.FROM },
-                modifier = Modifier.weight(1f)
-            )
-            RangeDateButton(
-                text = "To ${AppDates.day(uiState.toDate, uiState.today)}",
-                highlighted = uiState.selectedInterval == WeightTimeInterval.CUSTOM,
-                onClick = { rangeEndToPick = RangeEnd.TO },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // 4. Start / Current / Change
-        val startDisplay = formatWeightValue(uiState.metrics.startWeightKg, isImperial)
-        val currentDisplay = formatWeightValue(uiState.metrics.currentWeightKg, isImperial)
-        val deltaVal = uiState.metrics.deltaWeightKg
-        val deltaDisplay = formatWeightDelta(deltaVal, isImperial)
-        val percentDisplay = uiState.metrics.percentageChange?.let { "(${String.format(Locale.US, "%.1f", abs(it))}%)" } ?: ""
-
-        // Coloured by whether it moves towards the goal weight, so a gain is not red for someone bulking
-        val changeColor = if (deltaVal != null) {
-            weightChangeColor(
-                weightChangeTone(uiState.metrics.startWeightKg, uiState.metrics.currentWeightKg, uiState.metrics.targetWeightKg)
-            )
-        } else AppColors.TextSecondary
-
-        Row(
-            modifier = margin
-                .fillMaxWidth()
-                .padding(top = 14.dp)
-                .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            WeightStatTile(label = "Start", value = startDisplay, modifier = Modifier.weight(1f).fillMaxHeight())
-            WeightStatTile(label = "Current", value = currentDisplay, modifier = Modifier.weight(1f).fillMaxHeight())
-            WeightStatTile(
-                label = "Change $percentDisplay".trimEnd(),
-                value = deltaDisplay,
-                valueColor = changeColor,
-                modifier = Modifier.weight(1f).fillMaxHeight()
-            )
-        }
-
-        // 5. Graph or empty state
-        MbPanel(
-            modifier = margin
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
-        ) {
-            when (weightGraphPanel(uiState.isLoaded, uiState.entries.size)) {
-                // The graph's own height, so the panel does not grow when the weigh-ins arrive
-                WeightGraphPanel.LOADING -> MbDelayedProgress(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(WeightGraphHeight)
-                )
-                WeightGraphPanel.GRAPH -> WeightLineGraph(
-                    entries = uiState.entries,
-                    isImperial = isImperial,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(WeightGraphHeight)
-                )
-                WeightGraphPanel.NEEDS_MORE -> Text(
-                    text = "Log at least 2 weight entries to generate progress graph",
-                    style = AppTypography.Body2,
-                    color = AppColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 30.dp)
-                )
-            }
-        }
-
-        // 6. Log or edit the selected day
-        val hasSelectedDateWeight = uiState.selectedDateWeight != null
-        MbButton(
-            text = weightButtonLabel(hasSelectedDateWeight, uiState.selectedDate, uiState.today),
-            // Midnight fires nothing on an open screen, so the dialog opens on the day it will save to
-            onClick = {
-                viewModel.refreshDay()
-                showLogDialog = true
-            },
-            icon = if (hasSelectedDateWeight) Ph.PencilSimple.regular else Ph.Plus.regular,
-            modifier = margin
-                .fillMaxWidth()
-                .padding(top = 14.dp)
-        )
-
-        // 7. Weight Entries List
-        TrackerSection(title = weightLogsTitle(uiState.entries.size, uiState.isLoaded), modifier = margin) {
-            val emptyText = weightLogsEmptyText(uiState.entries.size, uiState.isLoaded)
-            if (emptyText != null) {
-                Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextMuted)
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
-                    uiState.entries.reversed().forEach { entry ->
-                        val displayWeight = formatWeightValue(entry.weightKg, isImperial)
-                        val displayDate = AppDates.weekdayAndDay(entry.date, uiState.today)
-
-                        MbRowTile(
-                            title = displayWeight,
-                            subtitle = displayDate,
-                            icon = Ph.Scales.light,
-                            trailing = {
-                                MbIconButton(
-                                    icon = Ph.PencilSimple.light,
-                                    contentDescription = "Edit $displayWeight on $displayDate",
-                                    onClick = { entryToEdit = entry },
-                                    iconSize = 19.dp
-                                )
-                                MbIconButton(
-                                    icon = Ph.Trash.light,
-                                    contentDescription = "Delete $displayWeight on $displayDate",
-                                    onClick = { viewModel.pendingDelete.ask(entry.date, "$displayWeight on $displayDate") },
-                                    iconSize = 19.dp,
-                                    tint = AppColors.Error
-                                )
-                            }
-                        )
-                    }
+        item(key = "intervals", contentType = "intervals") {
+            MbChipRow(
+                modifier = Modifier.padding(top = 4.dp),
+                contentPadding = PaddingValues(horizontal = AppSpacing.screenMargin)
+            ) {
+                WeightTimeInterval.entries.forEach { interval ->
+                    MbChip(
+                        text = weightIntervalChipLabel(interval),
+                        selected = page.selectedInterval == interval,
+                        onClick = { viewModel.onSelectInterval(interval) }
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(AppSpacing.xxl))
+        // 3. From / To: picking either day sets a custom range
+        item(key = "range", contentType = "range") {
+            Row(
+                modifier = margin
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                RangeDateButton(
+                    text = "From ${AppDates.day(page.fromDate, page.today)}",
+                    highlighted = page.selectedInterval == WeightTimeInterval.CUSTOM,
+                    onClick = { rangeEndToPick = RangeEnd.FROM },
+                    modifier = Modifier.weight(1f)
+                )
+                RangeDateButton(
+                    text = "To ${AppDates.day(page.toDate, page.today)}",
+                    highlighted = page.selectedInterval == WeightTimeInterval.CUSTOM,
+                    onClick = { rangeEndToPick = RangeEnd.TO },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 4. Start / Current / Change
+        item(key = "stats", contentType = "stats") {
+            val startDisplay = formatWeightValue(page.metrics.startWeightKg, pageIsImperial)
+            val currentDisplay = formatWeightValue(page.metrics.currentWeightKg, pageIsImperial)
+            val deltaVal = page.metrics.deltaWeightKg
+            val deltaDisplay = formatWeightDelta(deltaVal, pageIsImperial)
+            val percentDisplay = page.metrics.percentageChange?.let { "(${String.format(Locale.US, "%.1f", abs(it))}%)" } ?: ""
+
+            // Coloured by whether it moves towards the goal weight, so a gain is not red for someone bulking
+            val changeColor = if (deltaVal != null) {
+                weightChangeColor(
+                    weightChangeTone(page.metrics.startWeightKg, page.metrics.currentWeightKg, page.metrics.targetWeightKg)
+                )
+            } else AppColors.TextSecondary
+
+            Row(
+                modifier = margin
+                    .fillMaxWidth()
+                    .padding(top = 14.dp)
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                WeightStatTile(label = "Start", value = startDisplay, modifier = Modifier.weight(1f).fillMaxHeight())
+                WeightStatTile(label = "Current", value = currentDisplay, modifier = Modifier.weight(1f).fillMaxHeight())
+                WeightStatTile(
+                    label = "Change $percentDisplay".trimEnd(),
+                    value = deltaDisplay,
+                    valueColor = changeColor,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            }
+        }
+
+        // 5. Graph or empty state
+        item(key = "graph", contentType = "graph") {
+            MbPanel(
+                modifier = margin
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
+            ) {
+                when (weightGraphPanel(page.isLoaded, page.entries.size)) {
+                    // The graph's own height, so the panel does not grow when the weigh-ins arrive
+                    WeightGraphPanel.LOADING -> MbDelayedProgress(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(WeightGraphHeight)
+                    )
+                    WeightGraphPanel.GRAPH -> WeightLineGraph(
+                        entries = page.entries,
+                        isImperial = pageIsImperial,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(WeightGraphHeight)
+                    )
+                    WeightGraphPanel.NEEDS_MORE -> Text(
+                        text = "Log at least 2 weight entries to generate progress graph",
+                        style = AppTypography.Body2,
+                        color = AppColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 30.dp)
+                    )
+                }
+            }
+        }
+
+        // 6. Log or edit the selected day
+        item(key = "log", contentType = "log") {
+            val hasSelectedDateWeight = page.selectedDateWeight != null
+            MbButton(
+                text = weightButtonLabel(hasSelectedDateWeight, page.selectedDate, page.today),
+                // Midnight fires nothing on an open screen, so the dialog opens on the day it will save to
+                onClick = {
+                    viewModel.refreshDay()
+                    showLogDialog = true
+                },
+                icon = if (hasSelectedDateWeight) Ph.PencilSimple.regular else Ph.Plus.regular,
+                modifier = margin
+                    .fillMaxWidth()
+                    .padding(top = 14.dp)
+            )
+        }
+
+        // 7. Weight Entries List: one row a weigh-in, each a list item of its own, so a weigh-in
+        // logged or deleted fades in or out and the rows under it slide to their new place
+        item(key = "logsTitle", contentType = "logsTitle") {
+            TrackerSectionTitle(title = weightLogsTitle(page.entries.size, page.isLoaded), modifier = margin)
+        }
+        val emptyText = weightLogsEmptyText(page.entries.size, page.isLoaded)
+        if (emptyText != null) {
+            item(key = "noLogs", contentType = "noLogs") {
+                Text(
+                    text = emptyText,
+                    style = AppTypography.Body2,
+                    color = AppColors.TextMuted,
+                    modifier = homeRowMotion(rowsAnimate).then(margin)
+                )
+            }
+        } else {
+            // Keyed by the day: a day holds one weigh-in, and saving it again stores a new row
+            // under a new id, which would play as one row leaving and another arriving
+            itemsIndexed(logs, key = { _, entry -> weightLogKey(entry) }, contentType = { _, _ -> "entry" }) { position, entry ->
+                val displayWeight = formatWeightValue(entry.weightKg, pageIsImperial)
+                val displayDate = AppDates.weekdayAndDay(entry.date, page.today)
+
+                MbRowTile(
+                    title = displayWeight,
+                    subtitle = displayDate,
+                    icon = Ph.Scales.light,
+                    modifier = homeRowMotion(rowsAnimate)
+                        .then(margin)
+                        .padding(top = if (position == 0) 0.dp else AppSpacing.rowGap),
+                    trailing = {
+                        MbIconButton(
+                            icon = Ph.PencilSimple.light,
+                            contentDescription = "Edit $displayWeight on $displayDate",
+                            onClick = { entryToEdit = entry },
+                            iconSize = 19.dp
+                        )
+                        MbIconButton(
+                            icon = Ph.Trash.light,
+                            contentDescription = "Delete $displayWeight on $displayDate",
+                            onClick = { viewModel.pendingDelete.ask(entry.date, "$displayWeight on $displayDate") },
+                            iconSize = 19.dp,
+                            tint = AppColors.Error
+                        )
+                    }
+                )
+            }
+        }
+
+        item(key = "end", contentType = "end") {
+            Spacer(modifier = Modifier.height(AppSpacing.xxl))
+        }
     }
 
     // From / To date picker: same days allowed as before; the picked day sets the custom range
@@ -716,20 +767,17 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
     }
 }
 
-/** A titled block of the tracker ("Weight logs (N)"), 22 dp below the one above. */
+/** The heading of a block of the tracker ("Weight logs (N)"), 22 dp below the one above; its rows follow as list items. */
 @Composable
-private fun TrackerSection(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier = modifier.fillMaxWidth().padding(top = AppSpacing.sectionGap)) {
-        Text(
-            text = title,
-            style = AppTypography.Header2,
-            color = AppColors.TextPrimary,
-            modifier = Modifier
-                .padding(bottom = 10.dp)
-                .semantics { heading() }
-        )
-        content()
-    }
+private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier) {
+    Text(
+        text = title,
+        style = AppTypography.Header2,
+        color = AppColors.TextPrimary,
+        modifier = modifier
+            .padding(top = AppSpacing.sectionGap, bottom = 10.dp)
+            .semantics { heading() }
+    )
 }
 
 /** One of the Start / Current / Change tiles: a small panel with a caption and the value. */

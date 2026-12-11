@@ -1,5 +1,11 @@
 package com.macrobase.app.feature.water
 
+import com.macrobase.app.feature.dashboard.homeRowMotion
+import com.macrobase.app.core.designsystem.components.rememberReducedMotion
+import com.macrobase.app.core.designsystem.components.rememberMbListShown
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
 import com.macrobase.app.core.designsystem.components.MbDialog
 import com.macrobase.app.core.designsystem.components.rememberSearchFocus
 import androidx.compose.ui.focus.focusRequester
@@ -27,10 +33,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -234,20 +238,30 @@ fun WaterScreen(
     // The edit dialog is kept across a rotation by the ViewModel
     var entryToEdit by viewModel.entryBeingEdited
 
+    // What the page draws: the ViewModel's state, a frame behind. One log coming or going on the
+    // day on screen makes the rows fade and slide; another day, and the first one to load, are
+    // swapped in one piece with the rows still
+    val shown = rememberMbListShown(uiState, settled = WaterUiState::isLoaded, sameList = ::waterListIsTheSame)
+    val page = shown.content
+    // With animations removed in the system nothing moves: every change shows at once
+    val reducedMotion = rememberReducedMotion()
+    val rowsAnimate = shown.rowsAnimate && !reducedMotion
+
     val animatedProgress by animateFloatAsState(
-        targetValue = uiState.progressRatio,
+        targetValue = page.progressRatio,
         animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
         label = "WaterProgressBarAnimation"
     )
 
     val isImperial = uiState.unitSystem == UnitSystem.IMPERIAL
+    val pageIsImperial = page.unitSystem == UnitSystem.IMPERIAL
 
     // The hero shows the number large and the goal (with its unit) small after it; dashes until
     // the day's figures have arrived
-    val hero = waterHeroText(uiState)
+    val hero = waterHeroText(page)
 
     // The three quick amounts; the chip's "+" icon stands for the "+" of "+250 mL"
-    val quickAddList = if (isImperial) {
+    val quickAddList = if (pageIsImperial) {
         listOf(
             "8 oz" to UnitConversions.flOzToMl(8.0),
             "16 oz" to UnitConversions.flOzToMl(16.0),
@@ -261,117 +275,132 @@ fun WaterScreen(
         )
     }
 
-    val scrollState = rememberScrollState()
-    ReportContentScrolled(scrollState.rememberIsScrolled())
+    val listState = rememberLazyListState()
+    ReportContentScrolled(listState.rememberIsScrolled())
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = AppSpacing.screenMargin)
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(horizontal = AppSpacing.screenMargin)
     ) {
         // 1. Date ribbon
-        TrackerDateRibbon(
-            label = AppDates.weekdayAndDay(uiState.selectedDate),
-            onPrevious = { viewModel.onPreviousDay() },
-            onNext = { viewModel.onNextDay() }
-        )
+        item(key = "ribbon", contentType = "ribbon") {
+            TrackerDateRibbon(
+                label = AppDates.weekdayAndDay(page.selectedDate),
+                onPrevious = { viewModel.onPreviousDay() },
+                onNext = { viewModel.onNextDay() }
+            )
+        }
 
         // 2. Hero: intake against the goal
-        MbPanel(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp)
-                .semantics(mergeDescendants = true) {},
-            contentPadding = PaddingValues(18.dp)
-        ) {
-            Row(verticalAlignment = Alignment.Bottom) {
+        item(key = "hero", contentType = "hero") {
+            MbPanel(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .semantics(mergeDescendants = true) {},
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = hero.total,
+                        style = AppTypography.BigStat,
+                        color = AppColors.TextPrimary,
+                        modifier = Modifier.alignByBaseline()
+                    )
+                    Text(
+                        text = " / ${hero.goal}",
+                        style = AppTypography.HeroUnit,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.alignByBaseline()
+                    )
+                }
                 Text(
-                    text = hero.total,
-                    style = AppTypography.BigStat,
-                    color = AppColors.TextPrimary,
-                    modifier = Modifier.alignByBaseline()
-                )
-                Text(
-                    text = " / ${hero.goal}",
-                    style = AppTypography.HeroUnit,
+                    text = hero.share,
+                    style = AppTypography.Body2,
                     color = AppColors.TextSecondary,
-                    modifier = Modifier.alignByBaseline()
+                    modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
                 )
+                WaterProgressBar(progress = animatedProgress)
             }
-            Text(
-                text = hero.share,
-                style = AppTypography.Body2,
-                color = AppColors.TextSecondary,
-                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
-            )
-            WaterProgressBar(progress = animatedProgress)
         }
 
         // 3. Quick add
-        TrackerSection(title = "Quick add") {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                quickAddList.forEach { (label, ml) ->
+        item(key = "quickAdd", contentType = "quickAdd") {
+            TrackerSection(title = "Quick add") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickAddList.forEach { (label, ml) ->
+                        QuickAddChip(
+                            text = label,
+                            icon = Ph.Plus.light,
+                            onClickLabel = "Add $label",
+                            onClick = { viewModel.addWater(ml) }
+                        )
+                    }
                     QuickAddChip(
-                        text = label,
-                        icon = Ph.Plus.light,
-                        onClickLabel = "Add $label",
-                        onClick = { viewModel.addWater(ml) }
+                        text = "Custom",
+                        icon = Ph.PencilSimple.light,
+                        onClickLabel = "Add a custom amount",
+                        onClick = { showCustomAmountDialog = true }
                     )
                 }
-                QuickAddChip(
-                    text = "Custom",
-                    icon = Ph.PencilSimple.light,
-                    onClickLabel = "Add a custom amount",
-                    onClick = { showCustomAmountDialog = true }
+            }
+        }
+
+        // 4. The day's logs: one row a log, each a list item of its own, so a log added or
+        // deleted fades in or out and the rows under it slide to their new place
+        item(key = "logsTitle", contentType = "logsTitle") {
+            TrackerSectionTitle(title = waterLogsTitle(page.entries.size, page.isLoaded))
+        }
+        val emptyText = waterLogsEmptyText(page.entries.size, page.isLoaded)
+        if (emptyText != null) {
+            item(key = "noLogs", contentType = "noLogs") {
+                Text(
+                    text = emptyText,
+                    style = AppTypography.Body2,
+                    color = AppColors.TextMuted,
+                    modifier = homeRowMotion(rowsAnimate)
+                )
+            }
+        } else {
+            itemsIndexed(page.entries, key = { _, entry -> waterLogKey(entry) }, contentType = { _, _ -> "entry" }) { position, entry ->
+                val entryTime = entry.loggedAt.atZone(ZoneId.systemDefault()).format(timeFormatter)
+                val entryAmountDisplay = if (pageIsImperial) {
+                    "${UnitConversions.mlToFlOz(entry.amountMl).roundToInt()} fl oz"
+                } else {
+                    "${entry.amountMl.roundToInt()} mL"
+                }
+
+                MbRowTile(
+                    title = entryAmountDisplay,
+                    subtitle = entryTime,
+                    icon = Ph.Drop.light,
+                    modifier = homeRowMotion(rowsAnimate).padding(top = if (position == 0) 0.dp else AppSpacing.rowGap),
+                    trailing = {
+                        MbIconButton(
+                            icon = Ph.PencilSimple.light,
+                            contentDescription = "Edit $entryAmountDisplay at $entryTime",
+                            onClick = { entryToEdit = entry },
+                            iconSize = 19.dp
+                        )
+                        MbIconButton(
+                            icon = Ph.Trash.light,
+                            contentDescription = "Delete $entryAmountDisplay at $entryTime",
+                            onClick = { viewModel.pendingDelete.ask(entry.id, "$entryAmountDisplay at $entryTime") },
+                            iconSize = 19.dp,
+                            tint = AppColors.Error
+                        )
+                    }
                 )
             }
         }
 
-        // 4. The day's logs
-        TrackerSection(title = waterLogsTitle(uiState.entries.size, uiState.isLoaded)) {
-            val emptyText = waterLogsEmptyText(uiState.entries.size, uiState.isLoaded)
-            if (emptyText != null) {
-                Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextMuted)
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
-                    uiState.entries.forEach { entry ->
-                        val entryTime = entry.loggedAt.atZone(ZoneId.systemDefault()).format(timeFormatter)
-                        val entryAmountDisplay = if (isImperial) {
-                            "${UnitConversions.mlToFlOz(entry.amountMl).roundToInt()} fl oz"
-                        } else {
-                            "${entry.amountMl.roundToInt()} mL"
-                        }
-
-                        MbRowTile(
-                            title = entryAmountDisplay,
-                            subtitle = entryTime,
-                            icon = Ph.Drop.light,
-                            trailing = {
-                                MbIconButton(
-                                    icon = Ph.PencilSimple.light,
-                                    contentDescription = "Edit $entryAmountDisplay at $entryTime",
-                                    onClick = { entryToEdit = entry },
-                                    iconSize = 19.dp
-                                )
-                                MbIconButton(
-                                    icon = Ph.Trash.light,
-                                    contentDescription = "Delete $entryAmountDisplay at $entryTime",
-                                    onClick = { viewModel.pendingDelete.ask(entry.id, "$entryAmountDisplay at $entryTime") },
-                                    iconSize = 19.dp,
-                                    tint = AppColors.Error
-                                )
-                            }
-                        )
-                    }
-                }
-            }
+        item(key = "end", contentType = "end") {
+            Spacer(modifier = Modifier.height(AppSpacing.xxl))
         }
-
-        Spacer(modifier = Modifier.height(AppSpacing.xxl))
     }
 
     // 5. Custom Amount Dialog
@@ -515,7 +544,7 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
     }
 }
 
-/** A titled block of the tracker ("Quick add", "Water logs (N)"), 22 dp below the one above. */
+/** A titled block of the tracker ("Quick add"), 22 dp below the one above. */
 @Composable
 private fun TrackerSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = AppSpacing.sectionGap)) {
@@ -529,6 +558,19 @@ private fun TrackerSection(title: String, content: @Composable ColumnScope.() ->
         )
         content()
     }
+}
+
+/** The heading of the logs ("Water logs (N)"), 22 dp below the block above; its rows follow as list items. */
+@Composable
+private fun TrackerSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = AppTypography.Header2,
+        color = AppColors.TextPrimary,
+        modifier = Modifier
+            .padding(top = AppSpacing.sectionGap, bottom = 10.dp)
+            .semantics { heading() }
+    )
 }
 
 /** The rounded 8 dp bar in the water colour on the faint track. */
@@ -588,6 +630,17 @@ internal fun waterHeroText(state: WaterUiState): WaterHeroText {
         share = "${state.progressPercentage}% of your daily goal"
     )
 }
+
+/**
+ * Whether [to] is still the list [from] had on screen: the same loaded day. Only then is a change
+ * one log coming or going, which the rows show by fading and sliding. Another day and the first
+ * day to load swap the whole list, rows still.
+ */
+internal fun waterListIsTheSame(from: WaterUiState, to: WaterUiState): Boolean =
+    from.isLoaded && to.isLoaded && from.selectedDate == to.selectedDate
+
+/** A log's key in the list: its row id, which an edit keeps. */
+internal fun waterLogKey(entry: WaterEntry): String = "entry-${entry.id}"
 
 /** The logs heading: with the count once the day has loaded, and without a "(0)" before that. */
 internal fun waterLogsTitle(count: Int, loaded: Boolean): String = if (loaded) "Water logs ($count)" else "Water logs"
