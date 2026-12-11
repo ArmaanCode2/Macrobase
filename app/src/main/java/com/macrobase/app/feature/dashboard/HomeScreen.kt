@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import kotlinx.coroutines.flow.catch
 import com.macrobase.app.core.designsystem.components.MbSwipeAction
 import com.macrobase.app.core.designsystem.components.MbSwipeRow
 import androidx.compose.runtime.snapshotFlow
@@ -310,6 +311,28 @@ class HomeViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = HomeProfile()
+    )
+
+    /**
+     * True while Home shows its first-run card ([showsSetTargetCard]). It is worked out from what
+     * is already stored, the saved goals and the saved profile, and read again whenever either
+     * changes, so the card leaves by itself once one is saved; no flag of its own is kept. False
+     * until it has been read, so someone who has set a target never sees the card flash.
+     */
+    val showSetTargetCard: StateFlow<Boolean> = run {
+        val preferences = preferencesRepository
+        val goals = getGoalsUseCase
+        if (preferences == null || goals == null) {
+            flowOf(false)
+        } else {
+            combine(preferences.observePreferences(), goals()) { _, _ ->
+                showsSetTargetCard(profileSaved = preferences.hasSavedPreferences(), goalsSaved = goals.hasSaved())
+            }.catch { emit(false) }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
     )
 
     /** Saves, deletes and copies, and the message of the last one that failed (BUG-022). */
@@ -631,6 +654,7 @@ fun HomeScreen(
     val profile by viewModel.homeProfile.collectAsState()
     val revealedEntryId by viewModel.revealedEntryId.collectAsState()
     val dayFinished by viewModel.isDayFinished.collectAsState()
+    val showSetTarget by viewModel.showSetTargetCard.collectAsState()
     val haptics = rememberMbHaptics()
     val reducedMotion = rememberReducedMotion()
     val scope = rememberCoroutineScope()
@@ -678,6 +702,17 @@ fun HomeScreen(
             // The basket button is pinned over the page (below), so the header leaves its place free
             item(key = "header", contentType = "header") {
                 HomeHeader(firstName = profile.firstName, onOpenProfile = onOpenProfile)
+            }
+
+            // Until a target is saved: where "2,000 kcal" comes from, and the way to set one's own
+            if (showSetTarget) {
+                item(key = "setTarget", contentType = "setTarget") {
+                    SetTargetCard(
+                        calorieGoal = summary.calorieGoal,
+                        onSetTarget = onOpenProfile,
+                        modifier = Modifier.padding(top = AppSpacing.sectionGap)
+                    )
+                }
             }
 
             item(key = "calories", contentType = "calories") {
@@ -795,7 +830,14 @@ fun HomeScreen(
                     )
                 }
                 if (meal.entries.isEmpty()) {
-                    item(key = "empty-${meal.type}", contentType = "emptyMeal") { EmptyMealTile(modifier = homeRowMotion(rowsAnimate)) }
+                    item(key = "empty-${meal.type}", contentType = "emptyMeal") {
+                        EmptyMealTile(
+                            mealName = mealLabel(meal.type),
+                            // The same search the meal's own "+" opens, for this meal and the day on screen
+                            onAddFoodClick = { onNavigateToSearch(meal.type, viewModel.dateForNewLog()?.toEpochDay()) },
+                            modifier = homeRowMotion(rowsAnimate)
+                        )
+                    }
                 } else {
                     itemsIndexed(meal.entries, key = { _, entry -> "entry-${entry.id}" }, contentType = { _, _ -> "entry" }) { position, entry ->
                         DashboardFoodItemRow(
@@ -1277,12 +1319,15 @@ private fun AddToMealButton(onClick: () -> Unit, contentDescription: String) {
     }
 }
 
-/** A meal with nothing logged: a dashed outline. */
+/** A meal with nothing logged: a dashed outline. A tap on it adds a food to the meal, as the "+" beside the meal's name does. */
 @Composable
-private fun EmptyMealTile(modifier: Modifier = Modifier) {
+private fun EmptyMealTile(mealName: String, onAddFoodClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .mbClickable(pressedScale = 0.98f, onClick = onAddFoodClick)
+            .semantics { contentDescription = "Add food to $mealName" }
             .drawBehind {
                 val stroke = 1.dp.toPx()
                 drawRoundRect(
@@ -1293,7 +1338,8 @@ private fun EmptyMealTile(modifier: Modifier = Modifier) {
                     style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
                 )
             }
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.CenterStart
     ) {
         Text(
             text = "No foods logged yet.",
