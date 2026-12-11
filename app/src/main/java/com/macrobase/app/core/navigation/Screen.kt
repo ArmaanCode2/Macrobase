@@ -85,8 +85,8 @@ sealed class Screen(
         "Edit Custom Food"
     ) {
         /**
-         * [logAfterSave] is for a form opened by a label scan that was started to log a food (Home's
-         * scan button, the "+" sheet): saving it opens the new food's page for that meal and day.
+         * [logAfterSave] is for a form opened by a label scan that was started from Home to log a
+         * food (its scan button, its "+" sheet): saving it opens the new food's page for that meal and day.
          */
         fun createRoute(foodId: Long? = null, logAfterSave: LogContext? = null) = buildString {
             append("edit_custom_food")

@@ -134,9 +134,10 @@ fun MacroBaseScaffold(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dockInset = if (isTabRoot) Dimensions.ContentBottomPadding + navBarBottom else 0.dp
 
-    val openScanner: (LogContext) -> Unit = { context ->
+    val openScanner: (LogContext?) -> Unit = { context ->
         // The scan fills a new custom food form: the form opens first, so the result lands in it.
-        // Saved from there, the food's own page opens for this meal and day, ready for the basket
+        // Started on Home ([context]), saving it opens the food's own page for that meal and day,
+        // ready for the basket; from any other tab it is a plain form that goes back when saved
         navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = context))
         navController.navigate(Screen.NutritionLabelScanner.route)
     }
@@ -255,7 +256,7 @@ fun MacroBaseScaffold(
                     showAddSheet = false
                 },
                 onSearch = { meal -> navController.navigate(logContext(meal).searchRoute) },
-                onScanLabelFor = { meal -> openScanner(logContext(meal)) },
+                onScanLabelFor = { meal -> openScanner(sheetScanLogContext(onHome, logContext(meal))) },
                 onCreateCustomFood = { navController.navigate(Screen.EditCustomFood.createRoute()) },
                 onLogRecipe = { meal ->
                     val context = logContext(meal)

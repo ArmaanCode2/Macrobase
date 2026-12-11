@@ -37,7 +37,8 @@ import java.time.LocalDate
 /**
  * Polish step 4.13: a label scanned from Home was saved and the app went back to Home, so the food
  * just made had to be searched for before it could be logged. Saving it now opens its own page for
- * the meal and day the scan was started for. Every other way into the form still goes back.
+ * the meal and day the scan was started for. Every other way into the form still goes back,
+ * a scan from the "+" sheet on another tab included.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -138,8 +139,8 @@ class ScanToLogTests {
         return navController
     }
 
-    /** Home, the form opened for a scan to log, the scanner; then the scanner hands its result back to the form. */
-    private fun scannedFromHome(navController: NavHostController, context: LogContext) {
+    /** The form opened for a scan ([context] when it is one to log), the scanner; then the scanner hands its result back to the form. */
+    private fun scannedFromHome(navController: NavHostController, context: LogContext?) {
         navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = context))
         navController.navigate(Screen.NutritionLabelScanner.route)
         navController.popBackStack()
@@ -185,17 +186,26 @@ class ScanToLogTests {
         assertNull(navController.currentBackStackEntry?.arguments?.getString("dateEpochDay"))
     }
 
-    // From the "+" sheet on another tab, Back from the food's page is that tab
+    // Only Home's sheet carries the meal and day: the same sheet on another tab opens a plain form
     @Test
-    fun aScanFromTheSheetOnAnotherTabComesBackToThatTab() {
+    fun theSheetsScanIsOneToLogOnlyOnHome() {
+        val context = LogContext(day, MealType.LUNCH)
+
+        assertEquals(context, sheetScanLogContext(onHome = true, context = context))
+        assertNull(sheetScanLogContext(onHome = false, context = context))
+    }
+
+    // From the "+" sheet on another tab the save goes back to that tab, as before
+    @Test
+    fun aScanFromTheSheetOnAnotherTabStillGoesBackToThatTab() {
         val navController = navController()
         navController.navigate(Screen.Statistics.route)
-        scannedFromHome(navController, LogContext(date = null, meal = MealType.LUNCH))
+        scannedFromHome(navController, sheetScanLogContext(onHome = false, context = LogContext(date = null, meal = MealType.LUNCH)))
 
         navController.saved(newFoodId)
 
-        assertEquals(Screen.FoodDetail.route, navController.currentDestination?.route)
-        assertEquals(Screen.Statistics.route, navController.previousBackStackEntry?.destination?.route)
+        assertEquals(Screen.Statistics.route, navController.currentDestination?.route)
+        assertEquals(Screen.Home.route, navController.previousBackStackEntry?.destination?.route)
     }
 
     // BUG-025's path: Search, "Create custom food", save. It goes back to Search, as before
@@ -286,15 +296,15 @@ class ScanToLogTests {
             .first { it.isFile }.readText().replace("\r\n", "\n")
 
     @Test
-    fun onlyHomesScanAndTheSheetsScanOpenTheFormToLog() {
+    fun onlyHomesScanAndHomesSheetScanOpenTheFormToLog() {
         val graph = source("core/navigation/NavGraph.kt")
         val scaffold = source("core/navigation/MacroBaseScaffold.kt")
 
         // Home's scan button, with the day on Home
         assertTrue(graph.contains("navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = homeViewModel.logContext()))"))
         assertEquals(1, Regex("""logAfterSave = """).findAll(graph).count())
-        // The "+" sheet's scan row, with the meal its chips are on
-        assertTrue(scaffold.contains("onScanLabelFor = { meal -> openScanner(logContext(meal)) },"))
+        // The "+" sheet's scan row on Home, with the meal its chips are on; on another tab, a plain form
+        assertTrue(scaffold.contains("onScanLabelFor = { meal -> openScanner(sheetScanLogContext(onHome, logContext(meal))) },"))
         assertTrue(scaffold.contains("navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = context))"))
         assertEquals(1, Regex("""logAfterSave = """).findAll(scaffold).count())
         // Search's "Create custom food", the Foods tab's "+" and scan, and the sheet's "Create custom food" open a plain form

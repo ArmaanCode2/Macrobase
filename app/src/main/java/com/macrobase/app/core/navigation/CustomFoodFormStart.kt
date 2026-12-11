@@ -7,13 +7,15 @@ import androidx.navigation.NavHostController
 enum class CustomFoodFormStart {
     /**
      * To make or edit a food: the Foods tab, Search's "Create custom food", the "+" sheet's
-     * "Create custom food". Saving goes back to the screen the form was opened from.
+     * "Create custom food", and a scan from the "+" sheet on any tab but Home. Saving goes back to
+     * the screen the form was opened from.
      */
     FORM,
 
     /**
-     * By a label scan started in order to log a food: Home's scan button and the "+" sheet's
-     * "Scan nutrition label". Saving opens the new food's page, ready to add to the basket.
+     * By a label scan started from Home in order to log a food: Home's scan button, and the "+"
+     * sheet's "Scan nutrition label" while Home is the screen under it. Saving opens the new food's
+     * page, ready to add to the basket.
      */
     SCAN_TO_LOG
 }
@@ -24,6 +26,13 @@ enum class CustomFoodFormStart {
  */
 internal fun customFoodFormStart(thenLog: Boolean, foodId: Long): CustomFoodFormStart =
     if (thenLog && foodId <= 0L) CustomFoodFormStart.SCAN_TO_LOG else CustomFoodFormStart.FORM
+
+/**
+ * What a scan from the "+" sheet carries: the sheet's meal and day ([context]) when the sheet was
+ * opened on Home, so the scanned food can be logged there; nothing on any other tab, whose scan
+ * fills a plain form and goes back to that tab, as before.
+ */
+internal fun sheetScanLogContext(onHome: Boolean, context: LogContext): LogContext? = if (onHome) context else null
 
 /** Where the app goes once a custom food has been saved. */
 sealed interface AfterCustomFoodSave {
