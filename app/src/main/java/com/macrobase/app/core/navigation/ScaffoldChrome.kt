@@ -52,6 +52,10 @@ class ScaffoldChrome {
     fun pinnedBottomBarFor(current: String?): Dp =
         pinnedBarSlots.values.firstOrNull { it.screen.isShownFor(current) }?.height ?: 0.dp
 
+    /** Whether that bar moves up with the keyboard (Profile's Save) and is not covered by it (Food Detail, the Basket). */
+    fun pinnedBottomBarRidesKeyboardFor(current: String?): Boolean =
+        pinnedBarSlots.values.firstOrNull { it.screen.isShownFor(current) }?.ridesKeyboard ?: false
+
     /** Whether the screen of back stack entry [current] has scrolled under the header. */
     fun isScrolled(current: String?): Boolean = scrolledSlots.values.any { it.isShownFor(current) }
 
@@ -73,8 +77,8 @@ class ScaffoldChrome {
         }
     }
 
-    internal fun setPinnedBottomBar(owner: Any, screen: String?, height: Dp) {
-        val bar = PinnedBar(screen, height)
+    internal fun setPinnedBottomBar(owner: Any, screen: String?, height: Dp, ridesKeyboard: Boolean = false) {
+        val bar = PinnedBar(screen, height, ridesKeyboard)
         if (height <= 0.dp) {
             pinnedBarSlots.remove(owner)
         } else if (pinnedBarSlots[owner] != bar) {
@@ -89,8 +93,11 @@ class ScaffoldChrome {
     }
 }
 
-/** A screen's pinned bottom bar: the id of its back stack entry (null outside navigation) and its height. */
-private data class PinnedBar(val screen: String?, val height: Dp)
+/**
+ * A screen's pinned bottom bar: the id of its back stack entry (null outside navigation), its
+ * height, and whether it moves up with the keyboard.
+ */
+private data class PinnedBar(val screen: String?, val height: Dp, val ridesKeyboard: Boolean = false)
 
 /** A value set from back stack entry [this] shows while that entry is the current one; outside navigation, always. */
 private fun String?.isShownFor(current: String?): Boolean = this == null || this == current
@@ -120,14 +127,15 @@ fun ReportContentScrolled(scrolled: Boolean) {
 /**
  * Tells the scaffold how tall this screen's pinned bottom bar is, its fade included, so a message
  * sits above the bar and never on its buttons. Called only where the bar is drawn; zero until the
- * bar has been measured.
+ * bar has been measured. [ridesKeyboard] is for a bar that stays above the keyboard: a message then
+ * stays above the bar while the keyboard is up, too.
  */
 @Composable
-fun ReportPinnedBottomBar(height: Dp) {
+fun ReportPinnedBottomBar(height: Dp, ridesKeyboard: Boolean = false) {
     val chrome = LocalScaffoldChrome.current
     val owner = remember { Any() }
     val screen = currentScreenId()
-    SideEffect { chrome.setPinnedBottomBar(owner, screen, height) }
+    SideEffect { chrome.setPinnedBottomBar(owner, screen, height, ridesKeyboard) }
     DisposableEffect(chrome) { onDispose { chrome.clear(owner) } }
 }
 

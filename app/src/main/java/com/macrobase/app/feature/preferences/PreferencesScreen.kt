@@ -1,5 +1,12 @@
 package com.macrobase.app.feature.preferences
 
+import com.macrobase.app.core.navigation.ReportPinnedBottomBar
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,7 +61,6 @@ import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Dimensions
 import com.macrobase.app.core.designsystem.Ph
-import com.macrobase.app.core.designsystem.components.MbButton
 import com.macrobase.app.core.designsystem.components.MbChip
 import com.macrobase.app.core.designsystem.components.MbChipRow
 import com.macrobase.app.core.designsystem.components.MbIcon
@@ -476,6 +482,43 @@ class PreferencesViewModel(
         }
     }
 
+    /**
+     * True when [form] holds something that differs from what is stored, so a save would change
+     * it. A field typed back to its stored value is no longer a change, though the form still
+     * counts it as edited: a number is compared by its value ("72.0" is 72), a name as it would
+     * be saved, and the strategy with the one the form shows when nothing was picked.
+     */
+    fun hasPendingChanges(form: PreferencesFormState = _form.value): Boolean {
+        if (!form.isLoaded) return false
+        val unit = form.unitSystem
+        val numberChanged = form.typed.any { (field, typed) ->
+            !sameNumberText(shownTyped(field, typed, unit), storedText(field, unit))
+        }
+        val profileChanged = form.profileEdited.any { field ->
+            when (field) {
+                ProfileField.FIRST_NAME -> form.firstName.trim() != storedPrefs.firstName
+                ProfileField.LAST_NAME -> form.lastName.trim() != storedPrefs.lastName
+                ProfileField.TIME_ZONE -> form.timeZone.trim() != storedPrefs.timeZone
+                ProfileField.UNIT_SYSTEM -> form.unitSystem != storedPrefs.unitSystem
+                ProfileField.STRATEGY -> false
+            }
+        }
+        // A strategy picked by hand or matched to the weights is what a save would store
+        val choseStrategy = ProfileField.STRATEGY in form.profileEdited || autoMatches(form, storedGoals)
+        val strategyChanged = choseStrategy && form.selectedGoal != (storedGoals.scheduledFitnessGoal ?: storedGoals.fitnessGoal)
+        return numberChanged || profileChanged || strategyChanged
+    }
+
+    /** Whether two field texts are the same number, or the same text when either is not a number. */
+    private fun sameNumberText(shown: String, stored: String): Boolean {
+        val a = shown.trim()
+        val b = stored.trim()
+        if (a == b) return true
+        val x = parseDecimalInput(a) ?: return false
+        val y = parseDecimalInput(b) ?: return false
+        return x == y
+    }
+
     private fun changedSince(field: ProfileField, now: PreferencesFormState, saved: PreferencesFormState) = when (field) {
         ProfileField.FIRST_NAME -> now.firstName != saved.firstName
         ProfileField.LAST_NAME -> now.lastName != saved.lastName
@@ -658,284 +701,45 @@ fun PreferencesScreen(
     val autoDetectedGoal = GoalStrategyHelper.autoDetectStrategy(currentKg, targetKg)
     val contradictionWarning = GoalStrategyHelper.getContradictionWarning(form.selectedGoal, currentKg, targetKg, unit)
     val previewGoal = check.goal
+    // "Unsaved changes" shows only while the form differs from what is stored
+    val saveNotice = profileSaveNotice(form.saveError, viewModel.hasPendingChanges(form), form.showSavedMessage)
 
     val scrollState = rememberScrollState()
     ReportContentScrolled(scrollState.rememberIsScrolled())
 
-    Column(
+    // The Save bar is pinned outside the scrolling form: above the dock, and directly above the
+    // keyboard while it is up (the dock is hidden then, and this screen's area ends at the keyboard)
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val saveBarBottom = profileSaveBarBottom(imeVisible, LocalDockInset.current)
+    var saveBarHeightPx by remember { mutableStateOf(0) }
+    val saveBarHeight = with(density) { saveBarHeightPx.toDp() }
+    // The scaffold is told the bar's height, so a message sits above it and never on the button
+    ReportPinnedBottomBar(saveBarHeight, ridesKeyboard = true)
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = AppSpacing.screenMargin)
-            .padding(top = AppSpacing.sm)
+            .imePadding()
     ) {
-        ProfileCard(
-            name = profileDisplayName(savedPreferences.firstName, savedPreferences.lastName),
-            initial = savedPreferences.firstName.trim().firstOrNull()?.uppercaseChar(),
-            strategyLine = profileStrategyLine(goals)
-        )
-
-        Spacer(modifier = Modifier.height(AppSpacing.md))
-
-        // Next-Day Evaluation Schedule notice, with the pending change and its cancel (BUG-031)
-        NoticePanel(icon = Ph.Info.light, tint = AppColors.Primary) {
-            Text(text = "Next-day evaluation schedule", style = AppTypography.Header3, color = AppColors.TextPrimary)
-            Text(
-                text = "Note: Changing your strategy or maintenance calories takes effect starting tomorrow. Today's rating will be evaluated under your current strategy.",
-                style = NoteStyle,
-                color = AppColors.TextSecondary
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = AppSpacing.screenMargin)
+                .padding(top = AppSpacing.sm)
+        ) {
+            ProfileCard(
+                name = profileDisplayName(savedPreferences.firstName, savedPreferences.lastName),
+                initial = savedPreferences.firstName.trim().firstOrNull()?.uppercaseChar(),
+                strategyLine = profileStrategyLine(goals)
             )
-            if (goals.scheduledFitnessGoal != null && (goals.scheduledFitnessGoal != goals.fitnessGoal || goals.scheduledMaintenanceCalories != goals.maintenanceCalories)) {
-                Text(
-                    text = "Pending: Switching to ${goals.scheduledFitnessGoal?.displayName} (${goals.scheduledMaintenanceCalories?.roundToInt()} kcal) starting tomorrow.",
-                    style = NoteStyle,
-                    color = AppColors.AccentStrong
-                )
-                InlineAction(
-                    text = "Cancel this change (stay on ${goals.fitnessGoal.displayName})",
-                    enabled = !form.isSaving,
-                    onClick = { viewModel.cancelScheduledChange() }
-                )
-            }
-            form.cancelMessage?.let { message ->
-                Text(text = message, style = NoteStyle, color = AppColors.ProgressOver)
-            }
-        }
 
-        ProfileSection(title = "Personal information") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FieldGap)
+            // Where people go from here, above the long form: the trackers, the rank and the backup
+            Column(
+                modifier = Modifier.padding(top = AppSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)
             ) {
-                MbTextField(
-                    value = form.firstName,
-                    onValueChange = viewModel::onFirstNameChanged,
-                    label = "First name",
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
-                    modifier = Modifier.weight(1f)
-                )
-                MbTextField(
-                    value = form.lastName,
-                    onValueChange = viewModel::onLastNameChanged,
-                    label = "Last name",
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            MbTextField(
-                value = form.timeZone,
-                onValueChange = viewModel::onTimeZoneChanged,
-                label = "Time zone",
-                helpText = "For example UTC or America/New_York",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        ProfileSection(title = "Measurement system") {
-            UnitSystemSwitch(selected = unit, onSelect = viewModel::onUnitSystemChanged)
-        }
-
-        ProfileSection(title = "Body and strategy") {
-            PreferenceNumberField(
-                field = PreferenceField.HEIGHT,
-                label = "Height",
-                form = form,
-                check = check,
-                onChange = viewModel::onFieldChanged,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FieldGap)
-            ) {
-                PreferenceNumberField(
-                    field = PreferenceField.WEIGHT,
-                    label = "Current weight",
-                    form = form,
-                    check = check,
-                    onChange = viewModel::onFieldChanged,
-                    modifier = Modifier.weight(1f)
-                )
-                PreferenceNumberField(
-                    field = PreferenceField.TARGET_WEIGHT,
-                    label = "Target weight",
-                    form = form,
-                    check = check,
-                    onChange = viewModel::onFieldChanged,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Text(text = "Lifestyle strategy", style = FieldLabelStyle, color = AppColors.TextSecondary)
-            MbChipRow {
-                listOf(FitnessGoal.BULKING, FitnessGoal.MAINTAINING, FitnessGoal.CUTTING).forEach { strategy ->
-                    MbChip(
-                        text = strategy.displayName,
-                        selected = form.selectedGoal == strategy,
-                        onClick = { viewModel.onStrategySelected(strategy) }
-                    )
-                }
-            }
-
-            // The strategy contradicts the weights
-            if (contradictionWarning != null) {
-                NoticePanel(icon = Ph.Warning.light, tint = AppColors.Warning, fill = AppColors.WarningSurface) {
-                    Text(text = contradictionWarning, style = NoteStyle, color = AppColors.TextPrimary)
-                    InlineAction(
-                        text = "Auto-match to weights (${autoDetectedGoal.displayName})",
-                        onClick = { viewModel.onAutoMatchStrategy() }
-                    )
-                }
-            }
-
-            // The rank's calorie zone for the maintenance in the form
-            val typedMaintenance = check.value(PreferenceField.MAINTENANCE)
-            val typedCalories = check.value(PreferenceField.CALORIES)
-            val targetWarning = listOfNotNull(
-                todayStrategyWarning(goals.fitnessGoal, goals.maintenanceCalories, form.selectedGoal, typedMaintenance, typedCalories),
-                calorieTargetWarning(form.selectedGoal, typedMaintenance, typedCalories)
-            ).joinToString("\n").ifEmpty { null }
-            NoticePanel(icon = Ph.Target.light, tint = AppColors.TextSecondary) {
-                Text(text = strategyRankHint(form.selectedGoal, typedMaintenance), style = NoteStyle, color = AppColors.TextSecondary)
-                if (targetWarning != null) {
-                    Text(text = targetWarning, style = NoteStyle, color = AppColors.Warning)
-                }
-            }
-        }
-
-        ProfileSection(title = "Calorie targets") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FieldGap)
-            ) {
-                PreferenceNumberField(
-                    field = PreferenceField.MAINTENANCE,
-                    label = "Maintenance calories",
-                    form = form,
-                    check = check,
-                    onChange = viewModel::onFieldChanged,
-                    modifier = Modifier.weight(1f)
-                )
-                PreferenceNumberField(
-                    field = PreferenceField.CALORIES,
-                    label = "Daily calorie target",
-                    form = form,
-                    check = check,
-                    onChange = viewModel::onFieldChanged,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        ProfileSection(title = "Macro split (% of calories)") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FieldGap)
-            ) {
-                listOf(
-                    Triple(PreferenceField.CARBS, "Carbs", previewGoal.carbGrams),
-                    Triple(PreferenceField.PROTEIN, "Protein", previewGoal.proteinGrams),
-                    Triple(PreferenceField.FAT, "Fat", previewGoal.fatGrams)
-                ).forEach { (field, name, grams) ->
-                    PreferenceNumberField(
-                        field = field,
-                        label = name,
-                        form = form,
-                        check = check,
-                        onChange = viewModel::onFieldChanged,
-                        helpText = "${grams.roundToInt()} g",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // The 100% check; two decimals, as validated: 33.33 three times is 99.99%, not 100% (BUG-026)
-            val isValidSum = check.isMacroSumValid
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                MbIcon(
-                    icon = if (isValidSum) Ph.CheckCircle.light else Ph.WarningCircle.light,
-                    contentDescription = null,
-                    size = 20.dp,
-                    tint = if (isValidSum) AppColors.CalorieText else AppColors.ProgressOver
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (isValidSum) "Macro split totals 100%" else "Macro split must total exactly 100%",
-                        style = AppTypography.Body1,
-                        color = if (isValidSum) AppColors.CalorieText else AppColors.ProgressOver
-                    )
-                    Text(
-                        text = "Current sum: ${PreferencesViewModel.formatPlain(previewGoal.totalPercentageExact)}% " +
-                            "(Carbs ${PreferencesViewModel.formatPlain(previewGoal.carbPercentage)}%, " +
-                            "Protein ${PreferencesViewModel.formatPlain(previewGoal.proteinPercentage)}%, " +
-                            "Fat ${PreferencesViewModel.formatPlain(previewGoal.fatPercentage)}%)",
-                        style = NoteStyle,
-                        color = AppColors.TextSecondary
-                    )
-                }
-            }
-        }
-
-        ProfileSection(title = "Hydration target") {
-            PreferenceNumberField(
-                field = PreferenceField.WATER,
-                label = "Daily water goal",
-                form = form,
-                check = check,
-                onChange = viewModel::onFieldChanged,
-                imeAction = ImeAction.Done,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
-
-        // Why the last save failed, or what still blocks it (BUG-026)
-        form.saveError?.let { error ->
-            Text(
-                text = error,
-                style = AppTypography.Body2,
-                color = AppColors.ProgressOver,
-                modifier = Modifier.padding(bottom = AppSpacing.sm)
-            )
-        }
-
-        MbButton(
-            text = "Save preferences and goals",
-            onClick = { viewModel.save() },
-            enabled = form.isLoaded && !form.isSaving && check.isValid,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // Save confirmation banner (decision D7)
-        if (form.showSavedMessage) {
-            Spacer(modifier = Modifier.height(AppSpacing.sm))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(AppShapes.CardSmall)
-                    .background(AppColors.SuccessSurface)
-                    .border(1.dp, AppColors.Success.copy(alpha = 0.3f), AppShapes.CardSmall)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MbIcon(icon = Ph.CheckCircle.light, contentDescription = null, size = 18.dp, tint = AppColors.Success)
-                Text(
-                    text = "Preferences and goals saved successfully!",
-                    style = AppTypography.Body2,
-                    color = AppColors.Success
-                )
-            }
-        }
-
-        ProfileSection(title = "More") {
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
                 MbRowTile(
                     title = "Weight tracker",
                     subtitle = "Log your weight and see the trend",
@@ -960,39 +764,275 @@ fun PreferencesScreen(
                     icon = Ph.Database.light,
                     onClick = onNavigateToImportExport
                 )
-                // The app's pin flow; it shows its own message where pinning is not supported
-                MbRowTile(
-                    title = "Home screen widget",
-                    subtitle = "Track calories, macros, and remaining meals directly from your home screen.",
-                    icon = Ph.SquaresFour.light,
-                    subtitleMaxLines = 2,
-                    onClick = { WidgetPinHelper.pinWidgetToHomeScreen(context) }
+            }
+
+            Spacer(modifier = Modifier.height(AppSpacing.md))
+
+            // Next-Day Evaluation Schedule notice, with the pending change and its cancel (BUG-031)
+            NoticePanel(icon = Ph.Info.light, tint = AppColors.Primary) {
+                Text(text = "Next-day evaluation schedule", style = AppTypography.Header3, color = AppColors.TextPrimary)
+                Text(
+                    text = "Note: Changing your strategy or maintenance calories takes effect starting tomorrow. Today's rating will be evaluated under your current strategy.",
+                    style = NoteStyle,
+                    color = AppColors.TextSecondary
+                )
+                if (goals.scheduledFitnessGoal != null && (goals.scheduledFitnessGoal != goals.fitnessGoal || goals.scheduledMaintenanceCalories != goals.maintenanceCalories)) {
+                    Text(
+                        text = "Pending: Switching to ${goals.scheduledFitnessGoal?.displayName} (${goals.scheduledMaintenanceCalories?.roundToInt()} kcal) starting tomorrow.",
+                        style = NoteStyle,
+                        color = AppColors.AccentStrong
+                    )
+                    InlineAction(
+                        text = "Cancel this change (stay on ${goals.fitnessGoal.displayName})",
+                        enabled = !form.isSaving,
+                        onClick = { viewModel.cancelScheduledChange() }
+                    )
+                }
+                form.cancelMessage?.let { message ->
+                    Text(text = message, style = NoteStyle, color = AppColors.ProgressOver)
+                }
+            }
+
+            ProfileSection(title = "Personal information") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FieldGap)
+                ) {
+                    MbTextField(
+                        value = form.firstName,
+                        onValueChange = viewModel::onFirstNameChanged,
+                        label = "First name",
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f)
+                    )
+                    MbTextField(
+                        value = form.lastName,
+                        onValueChange = viewModel::onLastNameChanged,
+                        label = "Last name",
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                MbTextField(
+                    value = form.timeZone,
+                    onValueChange = viewModel::onTimeZoneChanged,
+                    label = "Time zone",
+                    helpText = "For example UTC or America/New_York",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+
+            ProfileSection(title = "Measurement system") {
+                UnitSystemSwitch(selected = unit, onSelect = viewModel::onUnitSystemChanged)
+            }
+
+            ProfileSection(title = "Body and strategy") {
+                PreferenceNumberField(
+                    field = PreferenceField.HEIGHT,
+                    label = "Height",
+                    form = form,
+                    check = check,
+                    onChange = viewModel::onFieldChanged,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FieldGap)
+                ) {
+                    PreferenceNumberField(
+                        field = PreferenceField.WEIGHT,
+                        label = "Current weight",
+                        form = form,
+                        check = check,
+                        onChange = viewModel::onFieldChanged,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PreferenceNumberField(
+                        field = PreferenceField.TARGET_WEIGHT,
+                        label = "Target weight",
+                        form = form,
+                        check = check,
+                        onChange = viewModel::onFieldChanged,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(text = "Lifestyle strategy", style = FieldLabelStyle, color = AppColors.TextSecondary)
+                MbChipRow {
+                    listOf(FitnessGoal.BULKING, FitnessGoal.MAINTAINING, FitnessGoal.CUTTING).forEach { strategy ->
+                        MbChip(
+                            text = strategy.displayName,
+                            selected = form.selectedGoal == strategy,
+                            onClick = { viewModel.onStrategySelected(strategy) }
+                        )
+                    }
+                }
+
+                // The strategy contradicts the weights
+                if (contradictionWarning != null) {
+                    NoticePanel(icon = Ph.Warning.light, tint = AppColors.Warning, fill = AppColors.WarningSurface) {
+                        Text(text = contradictionWarning, style = NoteStyle, color = AppColors.TextPrimary)
+                        InlineAction(
+                            text = "Auto-match to weights (${autoDetectedGoal.displayName})",
+                            onClick = { viewModel.onAutoMatchStrategy() }
+                        )
+                    }
+                }
+
+                // The rank's calorie zone for the maintenance in the form
+                val typedMaintenance = check.value(PreferenceField.MAINTENANCE)
+                val typedCalories = check.value(PreferenceField.CALORIES)
+                val targetWarning = listOfNotNull(
+                    todayStrategyWarning(goals.fitnessGoal, goals.maintenanceCalories, form.selectedGoal, typedMaintenance, typedCalories),
+                    calorieTargetWarning(form.selectedGoal, typedMaintenance, typedCalories)
+                ).joinToString("\n").ifEmpty { null }
+                NoticePanel(icon = Ph.Target.light, tint = AppColors.TextSecondary) {
+                    Text(text = strategyRankHint(form.selectedGoal, typedMaintenance), style = NoteStyle, color = AppColors.TextSecondary)
+                    if (targetWarning != null) {
+                        Text(text = targetWarning, style = NoteStyle, color = AppColors.Warning)
+                    }
+                }
+            }
+
+            ProfileSection(title = "Calorie targets") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FieldGap)
+                ) {
+                    PreferenceNumberField(
+                        field = PreferenceField.MAINTENANCE,
+                        label = "Maintenance calories",
+                        form = form,
+                        check = check,
+                        onChange = viewModel::onFieldChanged,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PreferenceNumberField(
+                        field = PreferenceField.CALORIES,
+                        label = "Daily calorie target",
+                        form = form,
+                        check = check,
+                        onChange = viewModel::onFieldChanged,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            ProfileSection(title = "Macro split (% of calories)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FieldGap)
+                ) {
+                    listOf(
+                        Triple(PreferenceField.CARBS, "Carbs", previewGoal.carbGrams),
+                        Triple(PreferenceField.PROTEIN, "Protein", previewGoal.proteinGrams),
+                        Triple(PreferenceField.FAT, "Fat", previewGoal.fatGrams)
+                    ).forEach { (field, name, grams) ->
+                        PreferenceNumberField(
+                            field = field,
+                            label = name,
+                            form = form,
+                            check = check,
+                            onChange = viewModel::onFieldChanged,
+                            helpText = "${grams.roundToInt()} g",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // The 100% check; two decimals, as validated: 33.33 three times is 99.99%, not 100% (BUG-026)
+                val isValidSum = check.isMacroSumValid
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    MbIcon(
+                        icon = if (isValidSum) Ph.CheckCircle.light else Ph.WarningCircle.light,
+                        contentDescription = null,
+                        size = 20.dp,
+                        tint = if (isValidSum) AppColors.CalorieText else AppColors.ProgressOver
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (isValidSum) "Macro split totals 100%" else "Macro split must total exactly 100%",
+                            style = AppTypography.Body1,
+                            color = if (isValidSum) AppColors.CalorieText else AppColors.ProgressOver
+                        )
+                        Text(
+                            text = "Current sum: ${PreferencesViewModel.formatPlain(previewGoal.totalPercentageExact)}% " +
+                                "(Carbs ${PreferencesViewModel.formatPlain(previewGoal.carbPercentage)}%, " +
+                                "Protein ${PreferencesViewModel.formatPlain(previewGoal.proteinPercentage)}%, " +
+                                "Fat ${PreferencesViewModel.formatPlain(previewGoal.fatPercentage)}%)",
+                            style = NoteStyle,
+                            color = AppColors.TextSecondary
+                        )
+                    }
+                }
+            }
+
+            ProfileSection(title = "Hydration target") {
+                PreferenceNumberField(
+                    field = PreferenceField.WATER,
+                    label = "Daily water goal",
+                    form = form,
+                    check = check,
+                    onChange = viewModel::onFieldChanged,
+                    imeAction = ImeAction.Done,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // The Save button, its error and its confirmation are in the bar pinned under this form
+
+            ProfileSection(title = "More") {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
+                    // The app's pin flow; it shows its own message where pinning is not supported
+                    MbRowTile(
+                        title = "Home screen widget",
+                        subtitle = "Track calories, macros, and remaining meals directly from your home screen.",
+                        icon = Ph.SquaresFour.light,
+                        subtitleMaxLines = 2,
+                        onClick = { WidgetPinHelper.pinWidgetToHomeScreen(context) }
+                    )
+                }
+            }
+
+            // The version line the side drawer used to show
+            Text(
+                text = "Offline nutrition tracker v${com.macrobase.app.BuildConfig.VERSION_NAME}",
+                style = AppTypography.Caption,
+                color = AppColors.TextMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = AppSpacing.xl)
+            )
+            // Credit the food catalog's sources ask for (assets/licenses/Food-data-sources.txt)
+            Text(
+                text = FOOD_DATA_CREDIT,
+                style = AppTypography.Caption,
+                color = AppColors.TextMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = AppSpacing.sm)
+            )
+            // Clears the pinned Save bar and what is under it (the dock, or nothing above the keyboard)
+            Spacer(modifier = Modifier.height(saveBarBottom + saveBarHeight))
         }
 
-        // The version line the side drawer used to show
-        Text(
-            text = "Offline nutrition tracker v${com.macrobase.app.BuildConfig.VERSION_NAME}",
-            style = AppTypography.Caption,
-            color = AppColors.TextMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = AppSpacing.xl)
+        // Save, pinned: reachable from every field without scrolling to the end of the form
+        ProfileSaveBar(
+            notice = saveNotice,
+            saveError = form.saveError,
+            saveEnabled = form.isLoaded && !form.isSaving && check.isValid,
+            onSave = { viewModel.save() },
+            bottomInset = saveBarBottom,
+            onHeightPx = { saveBarHeightPx = it },
+            modifier = Modifier.align(Alignment.BottomCenter)
         )
-        // Credit the food catalog's sources ask for (assets/licenses/Food-data-sources.txt)
-        Text(
-            text = FOOD_DATA_CREDIT,
-            style = AppTypography.Caption,
-            color = AppColors.TextMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = AppSpacing.sm)
-        )
-        // Clears the bottom dock
-        Spacer(modifier = Modifier.height(LocalDockInset.current))
     }
 }
 

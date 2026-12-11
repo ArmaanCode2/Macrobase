@@ -74,12 +74,21 @@ private val MessageGap = 16.dp
 /**
  * How far above the bottom of the screen a message sits: above the keyboard while it is up (the
  * keyboard's own inset is added to this, and it already holds the system bar); above the dock on a
- * tab root; above a pushed screen's pinned bar (Food Detail, the Basket), whose fade is the gap;
- * above the system bar elsewhere.
+ * tab root, and above a bar the tab pins over the dock (Profile's Save); above a pushed screen's
+ * pinned bar (Food Detail, the Basket), whose fade is the gap; above the system bar elsewhere.
+ * The keyboard covers a pinned bar unless the bar moves up with it ([pinnedBarRidesKeyboard]),
+ * and then the message stays above that bar.
  */
-internal fun messageBottomInset(imeVisible: Boolean, isTabRoot: Boolean, dockInset: Dp, navBarBottom: Dp, pinnedBar: Dp): Dp = when {
-    imeVisible -> MessageGap
-    isTabRoot -> dockInset
+internal fun messageBottomInset(
+    imeVisible: Boolean,
+    isTabRoot: Boolean,
+    dockInset: Dp,
+    navBarBottom: Dp,
+    pinnedBar: Dp,
+    pinnedBarRidesKeyboard: Boolean = false
+): Dp = when {
+    imeVisible -> if (pinnedBarRidesKeyboard && pinnedBar > 0.dp) pinnedBar else MessageGap
+    isTabRoot -> dockInset + pinnedBar
     pinnedBar > 0.dp -> navBarBottom + pinnedBar
     else -> navBarBottom + MessageGap
 }
@@ -223,7 +232,8 @@ fun MacroBaseScaffold(
                             isTabRoot = isTabRoot,
                             dockInset = dockInset,
                             navBarBottom = navBarBottom,
-                            pinnedBar = chrome.pinnedBottomBarFor(navBackStackEntry?.id)
+                            pinnedBar = chrome.pinnedBottomBarFor(navBackStackEntry?.id),
+                            pinnedBarRidesKeyboard = chrome.pinnedBottomBarRidesKeyboardFor(navBackStackEntry?.id)
                         )
                     )
             )
