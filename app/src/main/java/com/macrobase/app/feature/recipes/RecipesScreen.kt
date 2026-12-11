@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.core.designsystem.components.MbDialogButtonRow
+import com.macrobase.app.core.designsystem.components.MbDialog
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
@@ -59,7 +61,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -76,7 +77,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -885,89 +885,87 @@ fun EditRecipeScreen(
     // Add Ingredient: the dialog's state is in the ViewModel, so rotation keeps it (BUG-019)
     val picker by viewModel.ingredientPicker.collectAsState()
     picker?.let { current ->
-        AlertDialog(
-            onDismissRequest = { viewModel.closeIngredientPicker() },
-            title = { Text(text = "Add ingredient", style = AppTypography.Header1) },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    val chosen = current.food
-                    if (chosen == null) {
-                        // "Add ingredient" opens straight into the search, keyboard up
-                        val ingredientFocus = rememberSearchFocus()
-                        MbTextField(
-                            value = current.query,
-                            onValueChange = { viewModel.onIngredientQuery(it) },
-                            placeholder = "Search ingredient...",
-                            leadingIcon = Ph.MagnifyingGlass.light,
-                            modifier = Modifier.fillMaxWidth().focusRequester(ingredientFocus)
-                        )
-                        Spacer(modifier = Modifier.height(AppSpacing.sm))
-                        current.searchError?.let { error ->
-                            Text(text = error, style = AppTypography.Body2, color = AppColors.Error)
-                        }
-
-                        LazyColumn(modifier = Modifier.height(220.dp)) {
-                            items(current.results) { food ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .mbClickable(pressedScale = 0.98f) { viewModel.selectIngredientFood(food) }
-                                        .padding(vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(text = food.name, style = AppTypography.Body1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text(text = "${food.nutrition.calories.roundToInt()} cal ${food.nutritionBasisLabel}", style = AppTypography.Caption, color = AppColors.TextSecondary)
-                                }
-                                HorizontalDivider(color = AppColors.Divider)
-                            }
-                        }
-                    } else {
-                        Text(text = chosen.name, style = AppTypography.Header3)
-                        Spacer(modifier = Modifier.height(AppSpacing.md))
-
-                        MbTextField(
-                            value = current.quantityText,
-                            onValueChange = { viewModel.onIngredientQuantity(it) },
-                            label = "Quantity",
-                            errorText = if (current.quantity == null) QUANTITY_INPUT_ERROR else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        // The amount in grams, so 250 typed against "100 g" reads as 25000 g (BUG-019)
-                        current.totalGrams?.let { grams ->
-                            Text(
-                                text = gramsTotalLabel(grams),
-                                style = AppTypography.Body2,
-                                color = AppColors.TextSecondary,
-                                modifier = Modifier.padding(top = 6.dp)
-                            )
-                        }
-                        ServingChoice(
-                            food = chosen,
-                            servings = current.servings,
-                            selected = current.serving,
-                            onSelect = { viewModel.selectIngredientServing(it) },
-                            modifier = Modifier.padding(top = 12.dp)
+        // One dialog for both steps, so picking a food keeps its window and the keyboard
+        MbDialog(
+            onDismiss = { viewModel.closeIngredientPicker() },
+            title = "Add ingredient",
+            // "Add to recipe" is there only once a food is chosen; before that, Cancel alone
+            buttons = {
+                MbDialogButtonRow {
+                    MbButton(text = "Cancel", kind = MbButtonKind.Secondary, onClick = { viewModel.closeIngredientPicker() })
+                    if (current.food != null) {
+                        MbButton(
+                            text = "Add to recipe",
+                            enabled = current.ingredient() != null,
+                            onClick = { viewModel.addPickedIngredient() }
                         )
                     }
                 }
-            },
-            confirmButton = {
-                if (current.food != null) {
-                    MbButton(
-                        text = "Add to recipe",
-                        enabled = current.ingredient() != null,
-                        onClick = { viewModel.addPickedIngredient() }
+            }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                val chosen = current.food
+                if (chosen == null) {
+                    // "Add ingredient" opens straight into the search, keyboard up
+                    val ingredientFocus = rememberSearchFocus()
+                    MbTextField(
+                        value = current.query,
+                        onValueChange = { viewModel.onIngredientQuery(it) },
+                        placeholder = "Search ingredient...",
+                        leadingIcon = Ph.MagnifyingGlass.light,
+                        modifier = Modifier.fillMaxWidth().focusRequester(ingredientFocus)
+                    )
+                    Spacer(modifier = Modifier.height(AppSpacing.sm))
+                    current.searchError?.let { error ->
+                        Text(text = error, style = AppTypography.Body2, color = AppColors.Error)
+                    }
+
+                    // A fixed height: the dialog scrolls its content, and a list needs a height of its own inside that
+                    LazyColumn(modifier = Modifier.height(220.dp)) {
+                        items(current.results) { food ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .mbClickable(pressedScale = 0.98f) { viewModel.selectIngredientFood(food) }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = food.name, style = AppTypography.Body1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(text = "${food.nutrition.calories.roundToInt()} cal ${food.nutritionBasisLabel}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+                            }
+                            HorizontalDivider(color = AppColors.Divider)
+                        }
+                    }
+                } else {
+                    Text(text = chosen.name, style = AppTypography.Header3)
+                    Spacer(modifier = Modifier.height(AppSpacing.md))
+
+                    MbTextField(
+                        value = current.quantityText,
+                        onValueChange = { viewModel.onIngredientQuantity(it) },
+                        label = "Quantity",
+                        errorText = if (current.quantity == null) QUANTITY_INPUT_ERROR else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    // The amount in grams, so 250 typed against "100 g" reads as 25000 g (BUG-019)
+                    current.totalGrams?.let { grams ->
+                        Text(
+                            text = gramsTotalLabel(grams),
+                            style = AppTypography.Body2,
+                            color = AppColors.TextSecondary,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    ServingChoice(
+                        food = chosen,
+                        servings = current.servings,
+                        selected = current.serving,
+                        onSelect = { viewModel.selectIngredientServing(it) },
+                        modifier = Modifier.padding(top = 12.dp)
                     )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.closeIngredientPicker() }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+            }
+        }
     }
 }

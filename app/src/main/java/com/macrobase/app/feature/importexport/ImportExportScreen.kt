@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.importexport
 
+import com.macrobase.app.core.designsystem.components.MbDialog
 import android.provider.OpenableColumns
 import android.content.Context
 import android.net.Uri
@@ -23,11 +24,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,7 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.core.config.PortabilityConfig
@@ -423,34 +421,11 @@ fun ImportExportScreen(
 
     // 1. Backup Preview Dialog
     uiState.previewData?.let { preview ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissPreview() },
-            title = { Text(text = "Backup archive preview", style = AppTypography.Header1) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(text = "Created: ${preview.exportedAt}", style = AppTypography.Caption, color = AppColors.TextSecondary)
-                    Text(text = "App version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
-                    Spacer(modifier = Modifier.height(AppSpacing.lg))
-                    Text(text = "Archive contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    CountList(
-                        rows = listOf(
-                            "Diary entries" to preview.counts.diaryEntries,
-                            "Custom foods" to preview.counts.customFoods,
-                            "Recipes" to preview.counts.recipes,
-                            "Weight entries" to preview.counts.weightEntries,
-                            "Water logs" to preview.counts.waterEntries,
-                            "Goals configuration" to preview.counts.goals,
-                            "Profile preferences" to preview.counts.preferences
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(AppSpacing.lg))
-                    Text(text = "Select restore mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
-                }
-            },
-            confirmButton = {
+        MbDialog(
+            onDismiss = { viewModel.dismissPreview() },
+            title = "Backup archive preview",
+            // Three choices, one under the other, as before
+            buttons = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
@@ -473,52 +448,60 @@ fun ImportExportScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+            }
+        ) {
+            // The dialog scrolls its content itself; a second scroll in here would have no height to measure against
+            Text(text = "Created: ${preview.exportedAt}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+            Text(text = "App version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            Text(text = "Archive contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            CountList(
+                rows = listOf(
+                    "Diary entries" to preview.counts.diaryEntries,
+                    "Custom foods" to preview.counts.customFoods,
+                    "Recipes" to preview.counts.recipes,
+                    "Weight entries" to preview.counts.weightEntries,
+                    "Water logs" to preview.counts.waterEntries,
+                    "Goals configuration" to preview.counts.goals,
+                    "Profile preferences" to preview.counts.preferences
+                )
+            )
+
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            Text(text = "Select restore mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
+        }
     }
 
     // 2. Overwrite Confirmation Dialog
     if (uiState.showOverwriteConfirmation) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissOverwriteConfirmation() },
-            icon = { MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 36.dp, tint = AppColors.Error) },
-            title = { Text(text = "Confirm database overwrite", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    Text(
-                        text = "This action will completely REPLACE all your existing food diary entries, custom foods, recipes, weight history, and water logs with the backup data.",
-                        style = AppTypography.Body1,
-                        color = AppColors.TextPrimary
-                    )
-                    Text(
-                        text = "Note: Your built-in 50k food catalog will NOT be affected.",
-                        style = AppTypography.Caption,
-                        color = AppColors.AccentStrong
-                    )
-                    Text(
-                        text = "This cannot be undone. Are you sure you want to overwrite?",
-                        style = AppTypography.Body2,
-                        color = AppColors.Error
-                    )
-                }
-            },
-            confirmButton = {
-                MbButton(
-                    text = "Overwrite database",
-                    kind = MbButtonKind.Danger,
-                    onClick = { viewModel.confirmOverwriteImport() }
+        MbDialog(
+            onDismiss = { viewModel.dismissOverwriteConfirmation() },
+            title = "Confirm database overwrite",
+            confirmText = "Overwrite database",
+            onConfirm = { viewModel.confirmOverwriteImport() },
+            confirmKind = MbButtonKind.Danger,
+            icon = { MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 36.dp, tint = AppColors.Error) }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                Text(
+                    text = "This action will completely REPLACE all your existing food diary entries, custom foods, recipes, weight history, and water logs with the backup data.",
+                    style = AppTypography.Body1,
+                    color = AppColors.TextPrimary
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissOverwriteConfirmation() }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+                Text(
+                    text = "Note: Your built-in 50k food catalog will NOT be affected.",
+                    style = AppTypography.Caption,
+                    color = AppColors.AccentStrong
+                )
+                Text(
+                    text = "This cannot be undone. Are you sure you want to overwrite?",
+                    style = AppTypography.Body2,
+                    color = AppColors.Error
+                )
+            }
+        }
     }
 
     // Export in progress: it blocks Back and the header arrow, so its result is seen. An export
@@ -526,77 +509,67 @@ fun ImportExportScreen(
     // answers; the card still shows the export running
     var exportDialogHidden by remember(uiState.isExporting) { mutableStateOf(false) }
     if (uiState.isExporting && !exportDialogHidden) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(text = "Exporting your data", style = AppTypography.Header1) },
-            text = { BusyRow(label = "Keep MacroBase open until this finishes.") },
-            confirmButton = {
-                TextButton(onClick = { exportDialogHidden = true }) {
-                    Text("Hide", color = AppColors.TextSecondary)
-                }
-            },
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+        MbDialog(
+            onDismiss = {},
+            title = "Exporting your data",
+            // Its one button is the quiet kind: hiding is a way out, not the thing to do
+            confirmText = "Hide",
+            onConfirm = { exportDialogHidden = true },
+            dismissText = null,
+            confirmKind = MbButtonKind.Secondary,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ) {
+            BusyRow(label = "Keep MacroBase open until this finishes.")
+        }
     }
 
     // 3. Restore in progress: it blocks Back and the header arrow, so the result below is always
     // seen. A restore that is left anyway still finishes in the repository (BUG-010)
     if (uiState.isImporting) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(text = "Restoring your data", style = AppTypography.Header1) },
-            text = { BusyRow(label = "Keep MacroBase open until this finishes.") },
-            confirmButton = {},
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+        MbDialog(
+            onDismiss = {},
+            title = "Restoring your data",
+            // No button: nothing closes it until the restore has finished
+            buttons = null,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ) {
+            BusyRow(label = "Keep MacroBase open until this finishes.")
+        }
     }
 
     // 4. Import Result Dialog
     uiState.importResult?.let { result ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissResult() },
+        MbDialog(
+            onDismiss = { viewModel.dismissResult() },
+            title = if (result.isSuccess) "Restore complete" else "Restore failed",
+            confirmText = "Done",
+            onConfirm = { viewModel.dismissResult() },
+            dismissText = null,
             icon = {
                 val icon = if (result.isSuccess) Ph.CheckCircle.regular else Ph.WarningCircle.regular
                 val tint = if (result.isSuccess) AppColors.Success else AppColors.Error
                 MbIcon(icon = icon, contentDescription = null, size = 36.dp, tint = tint)
-            },
-            title = {
-                val title = if (result.isSuccess) "Restore complete" else "Restore failed"
-                Text(text = title, style = AppTypography.Header1)
-            },
-            text = {
-                Column {
-                    Text(
-                        text = result.message.ifBlank { result.errorMessage ?: "" },
-                        style = AppTypography.Body1,
-                        color = AppColors.TextPrimary
+            }
+        ) {
+            Text(
+                text = result.message.ifBlank { result.errorMessage ?: "" },
+                style = AppTypography.Body1,
+                color = AppColors.TextPrimary
+            )
+            if (result.isSuccess) {
+                Spacer(modifier = Modifier.height(AppSpacing.lg))
+                CountList(
+                    rows = listOf(
+                        "Records imported" to result.recordsImported,
+                        "Records updated" to result.recordsUpdated,
+                        "Records skipped" to result.recordsSkipped,
+                        "Conflicts resolved" to result.conflictsResolved
                     )
-                    if (result.isSuccess) {
-                        Spacer(modifier = Modifier.height(AppSpacing.lg))
-                        CountList(
-                            rows = listOf(
-                                "Records imported" to result.recordsImported,
-                                "Records updated" to result.recordsUpdated,
-                                "Records skipped" to result.recordsSkipped,
-                                "Conflicts resolved" to result.conflictsResolved
-                            )
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                MbButton(
-                    text = "Done",
-                    onClick = { viewModel.dismissResult() }
                 )
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+            }
+        }
     }
 }
 

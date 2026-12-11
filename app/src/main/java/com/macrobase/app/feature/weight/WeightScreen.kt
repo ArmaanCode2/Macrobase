@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.core.designsystem.components.MbDialog
 import com.macrobase.app.core.designsystem.components.rememberSearchFocus
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardActions
@@ -25,9 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -571,49 +570,40 @@ fun WeightScreen(
             viewModel.logWeight(uiState.selectedDate, kg, onSaved = { showLogDialog = false })
         }
 
-        AlertDialog(
-            onDismissRequest = { showLogDialog = false },
-            title = { Text("Log body weight", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    // An empty field takes focus as the dialog opens, so the keyboard needs no
-                    // extra tap. Asked for in here, so it waits for the dialog's own window. A
-                    // field that already holds a weight waits for a tap, which also places the
-                    // caret: focus alone would put it before the number
-                    val logFocus = if (prefillKg == null) rememberSearchFocus() else null
-                    Text(
-                        text = "Enter weight for ${AppDates.weekdayAndDay(uiState.selectedDate, uiState.today)} ($unitLabel):",
-                        style = AppTypography.Body2,
-                        color = AppColors.TextSecondary
-                    )
-                    MbTextField(
-                        value = inputWeight,
-                        onValueChange = {
-                            inputWeight = it
-                            errorMessage = null
-                        },
-                        label = "Weight ($unitLabel)",
-                        suffix = unitLabel,
-                        errorText = errorMessage,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { saveLog() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (logFocus != null) Modifier.focusRequester(logFocus) else Modifier)
-                    )
-                }
-            },
-            confirmButton = {
-                MbButton(text = "Save", onClick = saveLog)
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogDialog = false }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+        MbDialog(
+            onDismiss = { showLogDialog = false },
+            title = "Log body weight",
+            confirmText = "Save",
+            onConfirm = saveLog
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                // An empty field takes focus as the dialog opens, so the keyboard needs no
+                // extra tap. Asked for in here, so it waits for the dialog's own window. A
+                // field that already holds a weight waits for a tap, which also places the
+                // caret: focus alone would put it before the number
+                val logFocus = if (prefillKg == null) rememberSearchFocus() else null
+                Text(
+                    text = "Enter weight for ${AppDates.weekdayAndDay(uiState.selectedDate, uiState.today)} ($unitLabel):",
+                    style = AppTypography.Body2,
+                    color = AppColors.TextSecondary
+                )
+                MbTextField(
+                    value = inputWeight,
+                    onValueChange = {
+                        inputWeight = it
+                        errorMessage = null
+                    },
+                    label = "Weight ($unitLabel)",
+                    suffix = unitLabel,
+                    errorText = errorMessage,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { saveLog() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (logFocus != null) Modifier.focusRequester(logFocus) else Modifier)
+                )
+            }
+        }
     }
 
     // 9. Edit Weight Dialog
@@ -635,42 +625,33 @@ fun WeightScreen(
             viewModel.logWeight(entry.date, kg, onSaved = { entryToEdit = null })
         }
 
-        AlertDialog(
-            onDismissRequest = { entryToEdit = null },
-            title = { Text("Edit weight log", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    Text(
-                        text = "Update weight for ${AppDates.weekdayAndDay(entry.date, uiState.today)} ($unitLabel):",
-                        style = AppTypography.Body2,
-                        color = AppColors.TextSecondary
-                    )
-                    MbTextField(
-                        value = editInput,
-                        onValueChange = {
-                            editInput = it
-                            editError = null
-                        },
-                        label = "Weight ($unitLabel)",
-                        suffix = unitLabel,
-                        errorText = editError,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { saveEdit() }),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                MbButton(text = "Save", onClick = saveEdit)
-            },
-            dismissButton = {
-                TextButton(onClick = { entryToEdit = null }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+        MbDialog(
+            onDismiss = { entryToEdit = null },
+            title = "Edit weight log",
+            confirmText = "Save",
+            onConfirm = saveEdit
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                Text(
+                    text = "Update weight for ${AppDates.weekdayAndDay(entry.date, uiState.today)} ($unitLabel):",
+                    style = AppTypography.Body2,
+                    color = AppColors.TextSecondary
+                )
+                MbTextField(
+                    value = editInput,
+                    onValueChange = {
+                        editInput = it
+                        editError = null
+                    },
+                    label = "Weight ($unitLabel)",
+                    suffix = unitLabel,
+                    errorText = editError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { saveEdit() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 

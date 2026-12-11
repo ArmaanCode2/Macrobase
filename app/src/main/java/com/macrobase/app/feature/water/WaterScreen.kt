@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.water
 
+import com.macrobase.app.core.designsystem.components.MbButtonKind
+import com.macrobase.app.core.designsystem.components.MbDialogButtonRow
+import com.macrobase.app.core.designsystem.components.MbDialog
 import com.macrobase.app.core.designsystem.components.rememberSearchFocus
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,9 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -405,54 +406,49 @@ fun WaterScreen(
             viewModel.addWater(ml, onSaved = { showCustomAmountDialog = false }, onFailed = { addingWater = false })
         }
 
-        AlertDialog(
-            onDismissRequest = { showCustomAmountDialog = false },
-            title = { Text(text = "Add custom water amount", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    // The empty field takes focus as the dialog opens, so the keyboard needs no
-                    // extra tap. Asked for in here, so it waits for the dialog's own window
-                    val addFocus = rememberSearchFocus()
-                    Text(
-                        text = "Enter water amount in $unitLabel:",
-                        style = AppTypography.Body2,
-                        color = AppColors.TextSecondary
-                    )
-                    MbTextField(
-                        value = inputAmount,
-                        onValueChange = {
-                            inputAmount = it
-                            errorMessage = null
-                        },
-                        label = "Amount ($unitLabel)",
-                        suffix = unitLabel,
-                        errorText = errorMessage,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { addCustom() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(addFocus)
+        MbDialog(
+            onDismiss = { showCustomAmountDialog = false },
+            title = "Add custom water amount",
+            buttons = {
+                MbDialogButtonRow {
+                    MbButton(text = "Cancel", kind = MbButtonKind.Secondary, onClick = { showCustomAmountDialog = false })
+                    MbButton(
+                        text = "Add",
+                        enabled = !addingWater,
+                        onClick = addCustom
                     )
                 }
-            },
-            confirmButton = {
-                MbButton(
-                    text = "Add",
-                    enabled = !addingWater,
-                    onClick = addCustom
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                // The empty field takes focus as the dialog opens, so the keyboard needs no
+                // extra tap. Asked for in here, so it waits for the dialog's own window
+                val addFocus = rememberSearchFocus()
+                Text(
+                    text = "Enter water amount in $unitLabel:",
+                    style = AppTypography.Body2,
+                    color = AppColors.TextSecondary
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomAmountDialog = false }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+                MbTextField(
+                    value = inputAmount,
+                    onValueChange = {
+                        inputAmount = it
+                        errorMessage = null
+                    },
+                    label = "Amount ($unitLabel)",
+                    suffix = unitLabel,
+                    errorText = errorMessage,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { addCustom() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(addFocus)
+                )
+            }
+        }
     }
 
     // 6. Edit Entry Dialog
@@ -473,46 +469,37 @@ fun WaterScreen(
             viewModel.updateWaterEntry(entry.copy(amountMl = ml), onSaved = { entryToEdit = null })
         }
 
-        AlertDialog(
-            onDismissRequest = { entryToEdit = null },
-            title = { Text(text = "Edit water entry", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    Text(
-                        text = "Update amount in $unitLabel:",
-                        style = AppTypography.Body2,
-                        color = AppColors.TextSecondary
-                    )
-                    MbTextField(
-                        value = editInput,
-                        onValueChange = {
-                            editInput = it
-                            editErrorMessage = null
-                        },
-                        label = "Amount ($unitLabel)",
-                        suffix = unitLabel,
-                        errorText = editErrorMessage,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { saveEdit() }),
-                        // No focus of its own: a tap places the caret in the amount it holds
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                MbButton(text = "Save", onClick = saveEdit)
-            },
-            dismissButton = {
-                TextButton(onClick = { entryToEdit = null }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+        MbDialog(
+            onDismiss = { entryToEdit = null },
+            title = "Edit water entry",
+            confirmText = "Save",
+            onConfirm = saveEdit
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                Text(
+                    text = "Update amount in $unitLabel:",
+                    style = AppTypography.Body2,
+                    color = AppColors.TextSecondary
+                )
+                MbTextField(
+                    value = editInput,
+                    onValueChange = {
+                        editInput = it
+                        editErrorMessage = null
+                    },
+                    label = "Amount ($unitLabel)",
+                    suffix = unitLabel,
+                    errorText = editErrorMessage,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { saveEdit() }),
+                    // No focus of its own: a tap places the caret in the amount it holds
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
