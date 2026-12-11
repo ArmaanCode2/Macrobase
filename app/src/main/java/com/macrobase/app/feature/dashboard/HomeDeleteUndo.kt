@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.designsystem.components.MbMessages
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +53,29 @@ internal fun DailyNutritionSummary.hasEntry(entryId: Long): Boolean =
     meals.any { meal -> meal.entries.any { it.id == entryId } }
 
 /**
+ * The "Entry deleted" message of the delete waiting in [viewModel], on [messages]: what it says,
+ * what its Undo does, and what its leaving means. The composable below only waits; this decides.
+ */
+internal class HomeDeleteUndo(private val viewModel: HomeViewModel, private val messages: MbMessages) {
+
+    /** Shows "Entry deleted" with Undo for the entry [entryId] and returns the message's id. */
+    fun show(entryId: Long): Long =
+        messages.show(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }
+
+    /** True once the message [messageId] is no longer the one on screen: its time is up, it was tapped away, acted on or replaced. */
+    fun hasLeft(messageId: Long): Boolean = messages.current?.id != messageId
+
+    /**
+     * The message for [entryId] left: the entry is really deleted. By this entry's id, so after an
+     * Undo, or once a newer delete is waiting, this does nothing.
+     */
+    fun onMessageLeft(entryId: Long) = viewModel.commitPendingDelete(entryId)
+
+    /** Takes the message [messageId] away if it is still up, so no Undo is left with nothing to undo. */
+    fun withdraw(messageId: Long) = messages.dismiss(messageId)
+}
+
+/**
  * Home's "Entry deleted" message with its Undo, for the delete that is waiting in [viewModel].
  *
  * The message is the delete's time to be taken back. When it leaves without Undo (its time is up,
@@ -61,20 +87,27 @@ internal fun DailyNutritionSummary.hasEntry(entryId: Long): Boolean =
 @Composable
 internal fun HomeDeleteUndoMessage(viewModel: HomeViewModel) {
     val messages = LocalMbMessages.current
+    val undo = remember(viewModel, messages) { HomeDeleteUndo(viewModel, messages) }
     val pendingId by viewModel.pendingDeleteId.collectAsState()
-    LaunchedEffect(pendingId, messages) {
+    LaunchedEffect(pendingId, undo) {
         val entryId = pendingId ?: return@LaunchedEffect
-        val messageId = messages.show(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }
+        val messageId = undo.show(entryId)
         try {
-            snapshotFlow { messages.current?.id }.first { it != messageId }
-            // By this entry's id: after an Undo, or once a newer delete is waiting, this does nothing
-            viewModel.commitPendingDelete(entryId)
+            snapshotFlow { undo.hasLeft(messageId) }.first { it }
+            undo.onMessageLeft(entryId)
         } finally {
-            messages.dismiss(messageId)
+            undo.withdraw(messageId)
         }
     }
-    // Home's own lifecycle: paused when another screen opens over it and when the app leaves the foreground
+    // Home's own lifecycle: paused when another screen opens over it and when the app leaves the
+    // foreground. A rotation pauses it too and so makes the delete real, which is the safe direction:
+    // the user asked for the delete, and only the rest of its time to be undone is lost
     LifecycleResumeEffect(viewModel) {
         onPauseOrDispose { viewModel.commitPendingDelete() }
+    }
+    // The pause above is only heard after a resume. Home left while it was still arriving never
+    // resumed, so leaving the composition commits as well; a second commit finds nothing waiting
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.commitPendingDelete() }
     }
 }

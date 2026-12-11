@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.dashboard
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.fadeOut
@@ -18,9 +20,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
@@ -68,25 +68,29 @@ internal fun daySlide(side: Int): ContentTransform {
 }
 
 /**
- * The day Home draws, one step of [homeShownNext] a frame behind the diary. The frame in between
- * is what lets a day be swapped in one piece, and lets Home open on the picture it drew last
- * before it moves to what the diary holds now.
+ * What Home's page draws: a [HomePage] moved one step a frame towards the diary's day, the day
+ * picked and the first-run card. A step waits for a frame, so the frame before it is laid out as
+ * it is: that is what lets a day be swapped in one piece, and lets Home open on the picture it drew
+ * last before it moves to what the diary holds now.
  */
 @Composable
 internal fun rememberHomeShown(viewModel: HomeViewModel): HomeShown {
     val current by viewModel.day.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
-    var shown by remember { mutableStateOf(HomeShown(homeDayOnOpen(viewModel.lastDrawnDay, current, selectedDate))) }
-    LaunchedEffect(shown, current, selectedDate) {
-        val next = homeShownNext(shown, current, selectedDate)
-        if (next != shown) {
-            // The step waits for the next frame, so this frame is laid out as it is first
+    val setTargetCard by viewModel.showSetTargetCard.collectAsState()
+    val page = remember {
+        HomePage(HomeShown(day = homeDayOnOpen(viewModel.lastDrawnDay, current, selectedDate), setTargetCard = setTargetCard))
+    }
+    LaunchedEffect(page) {
+        while (true) {
+            // Asleep until the page is behind; then one step a frame, each with the newest values
+            snapshotFlow { page.isBehind(current, selectedDate, setTargetCard) }.first { it }
             withFrameNanos { }
-            shown = next
+            page.step(current, selectedDate, setTargetCard)
         }
     }
-    SideEffect { viewModel.lastDrawnDay = shown.day }
-    return shown
+    SideEffect { viewModel.lastDrawnDay = page.shown.day }
+    return page.shown
 }
 
 /**
@@ -98,6 +102,7 @@ internal fun rememberHomeShown(viewModel: HomeViewModel): HomeShown {
 internal fun rememberGlidingFill(target: Float, resetKey: Any?, atOnce: Boolean): State<Float> {
     val fill = remember(resetKey) { Animatable(target) }
     LaunchedEffect(target, atOnce, resetKey) {
+        // The rings' 700 ms on purpose, as the kcal number and the meal totals: they all move together with the rings
         if (atOnce) fill.snapTo(target) else fill.animateTo(target, tween(MbMotion.RingMs, easing = MbMotion.Ease))
     }
     return fill.asState()

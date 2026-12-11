@@ -59,12 +59,23 @@ internal fun messageDurationMs(text: String, hasAction: Boolean): Long =
 
 /**
  * How long a message really stays, given what the phone recommends for its own [time] (a screen
- * reader or Switch Access asks for longer). Never shorter than [time], and never past ten
- * seconds: the phone can answer "for ever" for a message with a button, and a pill that never
- * leaves would sit over the screen's own buttons.
+ * reader, Switch Access or "Time to take action" asks for longer). Never shorter than [time]. A
+ * message that only says something never stays past ten seconds, so it does not sit over the
+ * screen's own buttons. One with an action ([hasAction]) stays as long as the phone asks: someone
+ * who set thirty seconds to take action gets thirty seconds to reach Undo.
  */
-internal fun messageTimeoutMs(time: Long, recommended: Long?): Long =
-    (recommended ?: time).coerceIn(time, maxOf(time, MESSAGE_ACCESSIBLE_LONGEST_MS))
+internal fun messageTimeoutMs(time: Long, recommended: Long?, hasAction: Boolean = false): Long {
+    val asked = (recommended ?: time).coerceAtLeast(time)
+    return if (hasAction) asked else asked.coerceAtMost(maxOf(time, MESSAGE_ACCESSIBLE_LONGEST_MS))
+}
+
+/**
+ * Whether the pill is on screen: there is a message, and it is not the one on its way out. A
+ * message on its way out ([leavingId]) is still the current one while it fades, so its action
+ * still works until it is gone.
+ */
+internal fun messagePillShown(current: MbMessage?, leavingId: Long?): Boolean =
+    current != null && current.id != leavingId
 
 /**
  * The app's messages. One shows at a time, and a new one replaces the one on screen: the newest
@@ -106,6 +117,10 @@ val LocalMbMessages = staticCompositionLocalOf { MbMessages() }
  * Shows [messages]' current message as a pill: it rises and fades in, stays for its time and fades
  * out. A screen reader announces it. With animations removed in the system it appears and leaves
  * at once.
+ *
+ * When its time is up, or it is tapped away, the pill fades out first and the message is dismissed
+ * only once it has gone. While it fades it is still the current message, so a tap on its action
+ * (Undo) in those last moments still works, once. A message replaced by a newer one goes at once.
  */
 @Composable
 fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
@@ -113,6 +128,8 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
     val accessibility = LocalAccessibilityManager.current
     // The message last shown stays drawn while it fades out, and is let go once it has
     var last by remember { mutableStateOf<MbMessage?>(null) }
+    // The message whose time is up or that was tapped away: it fades out, then it is dismissed
+    var leavingId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(current?.id) {
         if (current != null) {
             last = current
@@ -126,19 +143,26 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
                         originalTimeoutMillis = time,
                         containsText = true,
                         containsControls = hasAction
-                    )
+                    ),
+                    hasAction
                 )
             )
-            messages.dismiss(current.id)
+            leavingId = current.id
         } else {
             delay(MbMotion.ExitMs.toLong())
             last = null
         }
     }
+    LaunchedEffect(leavingId) {
+        val leaving = leavingId ?: return@LaunchedEffect
+        delay(MbMotion.ExitMs.toLong())
+        // Gone from the screen: only now is it dismissed. A newer message, or one already acted on, is left alone
+        messages.dismiss(leaving)
+    }
     val shown = current ?: last
 
     AnimatedVisibility(
-        visible = current != null,
+        visible = messagePillShown(current, leavingId),
         modifier = modifier,
         enter = fadeIn(tween(MbMotion.LabelMs, easing = MbMotion.Ease)) +
             slideInVertically(tween(MbMotion.LabelMs, easing = MbMotion.Ease)) { it / 2 },
@@ -148,7 +172,7 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
             MbMessagePill(
                 message = shown,
                 onAction = { messages.act(shown.id) },
-                onDismiss = { messages.dismiss(shown.id) }
+                onDismiss = { leavingId = shown.id }
             )
         }
     }

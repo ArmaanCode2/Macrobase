@@ -19,8 +19,6 @@ import com.macrobase.app.domain.usecase.GetDailyDiaryUseCase
 import com.macrobase.app.domain.usecase.GetGoalsUseCase
 import com.macrobase.app.domain.usecase.basket.AddFoodToBasketUseCase
 import com.macrobase.app.feature.dashboard.HomeViewModel
-import com.macrobase.app.feature.dashboard.SET_TARGET_ACTION
-import com.macrobase.app.feature.dashboard.SET_TARGET_TITLE
 import com.macrobase.app.feature.dashboard.setTargetText
 import com.macrobase.app.feature.dashboard.showsSetTargetCard
 import com.macrobase.app.testutil.MutableTestClock
@@ -34,13 +32,18 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -120,7 +123,7 @@ class PolishHomeFirstRunTests {
 
     /** True when Home's card never shows while it is watched for [forMs], the stores answering meanwhile. */
     private fun cardNeverShows(vm: HomeViewModel, forMs: Long): Boolean = runBlocking {
-        withTimeoutOrNull(forMs) { vm.showSetTargetCard.first { it } } == null
+        withTimeoutOrNull(forMs) { vm.showSetTargetCard.first { it == true } } == null
     }
 
     // ---------------------------------------------------------------------------------------
@@ -136,12 +139,11 @@ class PolishHomeFirstRunTests {
     }
 
     @Test
-    fun theCardNamesTheTargetInUseAndOffersToSetOne() {
-        assertEquals("Set your calorie target", SET_TARGET_TITLE)
+    fun theCardNamesTheTargetInUse() {
         assertEquals("MacroBase is using 2,000 kcal a day until you set your own.", setTargetText(2000.0))
         // Rounded and with a thousands separator, as every calorie figure
         assertEquals("MacroBase is using 2,000 kcal a day until you set your own.", setTargetText(1999.6))
-        assertEquals("Set target", SET_TARGET_ACTION)
+        assertEquals("MacroBase is using 1,850 kcal a day until you set your own.", setTargetText(1850.0))
     }
 
     // ---------------------------------------------------------------------------------------
@@ -178,7 +180,7 @@ class PolishHomeFirstRunTests {
         goals.updateGoals(Goal(dailyCalorieGoal = 1900.0))
         awaitCard(vm, shown = false)
 
-        assertFalse(vm.showSetTargetCard.value)
+        assertEquals(false, vm.showSetTargetCard.value)
         collector.cancel()
     }
 
@@ -192,7 +194,7 @@ class PolishHomeFirstRunTests {
         prefs.updatePreferences(UserPreferences(firstName = "Meera"))
         awaitCard(vm, shown = false)
 
-        assertFalse(vm.showSetTargetCard.value)
+        assertEquals(false, vm.showSetTargetCard.value)
         collector.cancel()
     }
 
@@ -202,8 +204,8 @@ class PolishHomeFirstRunTests {
         goals.updateGoals(Goal(dailyCalorieGoal = 2400.0))
         val vm = home(prefsRepo("saved"), goals)
 
-        // Before anything is read the card is hidden, so it cannot flash for someone who has a target
-        assertFalse(vm.showSetTargetCard.value)
+        // Before anything is read the card is not decided, so it cannot flash for someone who has a target
+        assertNull(vm.showSetTargetCard.value)
         assertEquals(2400.0, goals.getGoals().dailyCalorieGoal, 0.0)
         assertTrue(goals.hasSavedGoals())
 
@@ -234,6 +236,42 @@ class PolishHomeFirstRunTests {
         val vm = home(prefs, goals)
 
         assertTrue(cardNeverShows(vm, forMs = 300))
+    }
+
+    // The user leaves Home for Profile, stays longer than the five seconds a paused flow is kept, and saves a target.
+    // Back on Home the first frames must not show the card again with "... until you set your own."
+    @Test
+    fun aTargetSavedWhileHomeWasAwayNeverComesBackAsAStaleCard() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        var goalsSaved = false
+        val prefs = object : PreferencesRepository {
+            override suspend fun getPreferences() = UserPreferences()
+            override fun observePreferences() = MutableStateFlow(UserPreferences())
+            override suspend fun updatePreferences(preferences: UserPreferences) {}
+            override suspend fun hasSavedPreferences() = false
+        }
+        val goals = object : GoalsRepository {
+            private val state = MutableStateFlow(Goal())
+            override suspend fun getGoals() = state.value
+            override fun observeGoals() = state
+            override suspend fun updateGoals(goals: Goal) {
+                goalsSaved = true
+                state.value = goals
+            }
+            override suspend fun hasSavedGoals() = goalsSaved
+        }
+        val vm = home(prefs, goals)
+        val onHome = backgroundScope.launch { vm.showSetTargetCard.collect { } }
+        advanceUntilIdle()
+        assertEquals(true, vm.showSetTargetCard.value)
+
+        onHome.cancel()
+        advanceTimeBy(60_000)
+        goals.updateGoals(Goal(dailyCalorieGoal = 1800.0))
+        advanceUntilIdle()
+
+        // What a returning Home reads first is already "no card"
+        assertEquals(false, vm.showSetTargetCard.value)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -292,8 +330,9 @@ class PolishHomeFirstRunTests {
         assertTrue(emptyItem.contains("onAddFoodClick = $opensSearch"))
         assertTrue(emptyItem.contains("mealName = mealLabel(meal.type),"))
         // A press state, a name for a screen reader, a full-height touch target, and the same words
-        assertTrue(tile.contains(".mbClickable(pressedScale = 0.98f, onClick = onAddFoodClick)"))
-        assertTrue(tile.contains("contentDescription = \"Add food to \$mealName\""))
+        assertTrue(tile.contains(".mbClickable(pressedScale = 0.98f, onClickLabel = \"add food to \$mealName\", onClick = onAddFoodClick)"))
+        // The visible words are what a screen reader reads; nothing replaces them or repeats the "+" before the tile
+        assertFalse(tile.contains("contentDescription"))
         assertTrue(tile.contains(".heightIn(min = 48.dp)"))
         assertTrue(tile.contains("text = \"No foods logged yet.\","))
     }

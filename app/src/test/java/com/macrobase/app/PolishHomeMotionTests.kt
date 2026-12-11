@@ -17,7 +17,9 @@ import com.macrobase.app.feature.dashboard.homeChangeIsCounted
 import com.macrobase.app.feature.dashboard.homeCountKey
 import com.macrobase.app.feature.dashboard.homeDayOnOpen
 import com.macrobase.app.feature.dashboard.homeReturnsToItsDay
-import com.macrobase.app.feature.dashboard.homeShownNext
+import com.macrobase.app.feature.dashboard.HomePage
+import com.macrobase.app.feature.dashboard.homeDayFor
+import com.macrobase.app.feature.dashboard.homeDayToShow
 import com.macrobase.app.testutil.MutableTestClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -67,18 +69,9 @@ class PolishHomeMotionTests {
 
     private fun notLoaded(date: LocalDate) = HomeDay(DailyNutritionSummary(date = date), loaded = false)
 
-    /** Every frame Home draws from [start] until nothing changes any more. */
-    private fun frames(start: HomeShown, current: HomeDay, selectedDate: LocalDate): List<HomeShown> {
-        val drawn = mutableListOf<HomeShown>()
-        var shown = start
-        repeat(10) {
-            val next = homeShownNext(shown, current, selectedDate)
-            if (next == shown) return drawn
-            drawn += next
-            shown = next
-        }
-        throw AssertionError("Home never settles: $drawn")
-    }
+    /** Home's page as it stands: [day] on screen, the first-run card decided ([card]) or not yet (null). */
+    private fun page(day: HomeDay, card: Boolean? = false, rowsAnimate: Boolean = false) =
+        HomePage(HomeShown(day = day, setTargetCard = card, rowsAnimate = rowsAnimate))
 
     // ---------------------------------------------------------------------------------------
     // What is counted to, and what shows at once
@@ -103,14 +96,6 @@ class PolishHomeMotionTests {
     }
 
     @Test
-    fun theKeyIsReadFromTheSameDayAsTheTotal() {
-        val day = loaded(yesterday, 2100.0)
-
-        assertEquals(day.summary.date, homeCountKey(day).date)
-        assertEquals(day.loaded, homeCountKey(day).loaded)
-    }
-
-    @Test
     fun theBarShowsAtOnceOnlyWhenTheDayIsOverItsTarget() {
         assertFalse(calorieBarShowsAtOnce(1500.0, 2000.0))
         assertFalse(calorieBarShowsAtOnce(2000.0, 2000.0))
@@ -121,80 +106,187 @@ class PolishHomeMotionTests {
     }
 
     // ---------------------------------------------------------------------------------------
-    // The frames Home draws
+    // The frames Home's page draws: one step of the page a frame
     // ---------------------------------------------------------------------------------------
 
     @Test
-    fun aColdStartShowsTheDayAtOnceAndOnlyThenLetsRowsAnimate() {
+    fun aColdStartShowsTheDayAtOnceAndItsRowsAnimateOnlyOnceTheCardIsDecided() {
         val day = loaded(today, 1450.0)
+        val page = page(notLoaded(today), card = null)
 
-        val drawn = frames(HomeShown(notLoaded(today)), day, today)
+        // The diary answers: the day is simply there
+        assertTrue(page.step(day, today, null))
+        assertEquals(HomeShown(day, setTargetCard = null, rowsAnimate = false), page.shown)
+        // The card is not decided yet, so the rows stay still and no further frame is asked for
+        assertFalse(page.isBehind(day, today, null))
+        assertFalse(page.step(day, today, null))
 
-        assertEquals(listOf(HomeShown(day, rowsAnimate = false), HomeShown(day, rowsAnimate = true)), drawn)
+        // Decided, no card: nothing moves, and only now may the rows animate
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertFalse(page.step(day, today, false))
+    }
+
+    // A new user: the card is decided a few frames after the first, and is put in above every row
+    @Test
+    fun theFirstRunCardComesInWithTheRowsStillSoNoRowSlidesDown() {
+        val day = loaded(today, 0.0)
+        val page = page(notLoaded(today), card = null)
+        page.step(day, today, null)
+        assertFalse(page.shown.rowsAnimate)
+
+        assertTrue(page.step(day, today, true))
+        // The frame that puts the card in, and the frame before it, have the rows' animation off
+        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = false), page.shown)
+        assertTrue(page.step(day, today, true))
+        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = true), page.shown)
+        assertFalse(page.step(day, today, true))
+    }
+
+    @Test
+    fun aCardDecidedBeforeTheDayLoadsNeverTurnsTheRowsOnForAnEmptyDay() {
+        val empty = notLoaded(today)
+        val page = page(empty, card = null)
+
+        assertTrue(page.step(empty, today, true))
+        assertEquals(HomeShown(empty, setTargetCard = true, rowsAnimate = false), page.shown)
+        // Not loaded: the rows stay still however long the diary takes
+        assertFalse(page.step(empty, today, true))
+
+        val day = loaded(today, 1450.0)
+        assertTrue(page.step(day, today, true))
+        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = false), page.shown)
+        assertTrue(page.step(day, today, true))
+        assertTrue(page.shown.rowsAnimate)
+    }
+
+    // The card leaving or coming while the rows animate is handled as a day change is
+    @Test
+    fun theCardChangingTurnsTheRowsOffForAFrameFirst() {
+        val day = loaded(today, 1450.0)
+        val page = page(day, card = true, rowsAnimate = true)
+
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = false), page.shown)
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = true), page.shown)
     }
 
     @Test
     fun aFoodLoggedOrDeletedOnTheDayOnScreenAnimatesItsRows() {
-        val before = HomeShown(loaded(today, 500.0), rowsAnimate = true)
         val after = loaded(today, 800.0)
+        val page = page(loaded(today, 500.0), rowsAnimate = true)
 
-        assertEquals(listOf(HomeShown(after, rowsAnimate = true)), frames(before, after, today))
+        assertTrue(page.step(after, today, false))
+        assertEquals(HomeShown(after, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertFalse(page.step(after, today, false))
     }
 
     @Test
-    fun aDayChangeTurnsTheRowsAnimationOffAFrameBeforeTheDayIsSwapped() {
+    fun aDayChangeTurnsTheRowsOffAFrameBeforeTheDayIsSwapped() {
         val old = loaded(today, 1450.0)
         val new = loaded(yesterday, 2100.0)
+        val page = page(old, rowsAnimate = true)
 
-        val drawn = frames(HomeShown(old, rowsAnimate = true), new, yesterday)
+        assertTrue(page.step(new, yesterday, false))
+        assertEquals(HomeShown(old, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertTrue(page.step(new, yesterday, false))
+        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertTrue(page.step(new, yesterday, false))
+        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertFalse(page.step(new, yesterday, false))
+    }
 
-        assertEquals(
-            listOf(
-                HomeShown(old, rowsAnimate = false),
-                HomeShown(new, rowsAnimate = false),
-                HomeShown(new, rowsAnimate = true)
-            ),
-            drawn
-        )
+    // The page follows the day picked whether or not the diary has answered: it never stays on the old day's foods
+    @Test
+    fun whileTheDiaryIsStillAnsweringThePageShowsTheNewDayEmptyAndNotTheOldDaysFoods() {
+        val old = HomeDay(DailyNutritionSummary(date = today, totalCaloriesIntake = 1450.0, calorieGoal = 1800.0), loaded = true)
+        val page = page(old, rowsAnimate = true)
+
+        // Stepped to yesterday; the diary still holds today
+        assertTrue(page.step(old, yesterday, false))
+        assertEquals(HomeShown(old, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertTrue(page.step(old, yesterday, false))
+        val waiting = page.shown.day
+        assertEquals(yesterday, waiting.summary.date)
+        assertFalse(waiting.loaded)
+        assertTrue(waiting.summary.meals.isEmpty())
+        assertEquals(0.0, waiting.summary.totalCaloriesIntake, 0.0)
+        assertEquals(1800.0, waiting.summary.calorieGoal, 0.0)
+        assertFalse(page.shown.rowsAnimate)
+        // Nothing more until the diary answers, however long it takes
+        assertFalse(page.step(old, yesterday, false))
+
+        val new = loaded(yesterday, 2100.0)
+        assertTrue(page.step(new, yesterday, false))
+        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertTrue(page.step(new, yesterday, false))
+        assertTrue(page.shown.rowsAnimate)
     }
 
     @Test
-    fun noFrameSwapsTheDayWhileItsRowsAnimate() {
-        val start = HomeShown(loaded(today, 1450.0), rowsAnimate = true)
-        val drawn = listOf(start) + frames(start, loaded(yesterday, 2100.0), yesterday)
+    fun thePageIsOnTheDayPickedWithinTwoFramesWhateverTheDiaryHolds() {
+        for (current in listOf(loaded(today, 1450.0), loaded(yesterday, 2100.0), loaded(today.plusDays(4), 10.0))) {
+            val page = page(loaded(today, 1450.0), rowsAnimate = true)
 
-        drawn.zipWithNext().forEach { (before, after) ->
-            if (before.day.summary.date != after.day.summary.date) {
-                assertFalse("the frame before the swap still animates", before.rowsAnimate)
-                assertFalse("the swap itself animates", after.rowsAnimate)
-            }
+            page.step(current, yesterday, false)
+            page.step(current, yesterday, false)
+
+            assertEquals(yesterday, page.shown.day.summary.date)
         }
     }
 
     @Test
-    fun whileTheNewDayIsStillLoadingTheOldDayStaysWithItsRowsStill() {
+    fun steppingBackToTheDayOnScreenBeforeItWasSwappedChangesNothing() {
         val old = loaded(today, 1450.0)
+        val page = page(old, rowsAnimate = true)
 
-        // The day was stepped to yesterday; the diary still holds today
-        val drawn = frames(HomeShown(old, rowsAnimate = true), old, yesterday)
-
-        assertEquals(listOf(HomeShown(old, rowsAnimate = false)), drawn)
+        assertTrue(page.step(old, yesterday, false))
+        // Back to today before the swap: the same day, and its rows animate again
+        assertTrue(page.step(old, today, false))
+        assertEquals(HomeShown(old, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertFalse(page.step(old, today, false))
     }
 
     @Test
-    fun steppingBackToTheDayOnScreenBeforeTheNewOneLoadedChangesNothing() {
-        val old = loaded(today, 1450.0)
+    fun aDayThePageIsNotOnIsNeverShown() {
+        val page = page(loaded(today, 1450.0), rowsAnimate = true)
 
-        val drawn = frames(HomeShown(old, rowsAnimate = false), old, today)
-
-        assertEquals(listOf(HomeShown(old, rowsAnimate = true)), drawn)
+        assertFalse(page.isBehind(loaded(yesterday, 2100.0), today, false))
+        assertFalse(page.step(loaded(yesterday, 2100.0), today, false))
+        assertEquals(today, page.shown.day.summary.date)
     }
 
     @Test
-    fun aDayTheScreenIsNotOnIsNeverShown() {
-        val shown = HomeShown(loaded(today, 1450.0), rowsAnimate = true)
+    fun noStepSwapsTheDayOrTheCardWhileTheRowsAnimate() {
+        val old = loaded(today, 1450.0)
+        val new = loaded(yesterday, 2100.0)
+        val page = page(old, card = null, rowsAnimate = false)
+        // A run of everything that can happen: the card decided, a log, a day change, the card going
+        val inputs = listOf(
+            Triple(old, today, null), Triple(old, today, true), Triple(old, today, true),
+            Triple(loaded(today, 1600.0), today, true), Triple(loaded(today, 1600.0), yesterday, true),
+            Triple(new, yesterday, true), Triple(new, yesterday, true), Triple(new, yesterday, false),
+            Triple(new, yesterday, false), Triple(new, yesterday, false), Triple(new, yesterday, false)
+        )
 
-        assertEquals(shown, homeShownNext(shown, loaded(yesterday, 2100.0), today))
+        var before = page.shown
+        for ((current, picked, card) in inputs) {
+            page.step(current, picked, card)
+            val after = page.shown
+            val swapped = before.day.summary.date != after.day.summary.date || before.setTargetCard != after.setTargetCard ||
+                before.day.loaded != after.day.loaded
+            if (swapped) {
+                assertFalse("the frame before the swap still animates: $before", before.rowsAnimate)
+                assertFalse("the swap itself animates: $after", after.rowsAnimate)
+            }
+            before = after
+        }
+        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = true), page.shown)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -217,18 +309,33 @@ class PolishHomeMotionTests {
         assertTrue(homeReturnsToItsDay(lastDrawn, today))
         val first = homeDayOnOpen(lastDrawn, current, today)
         assertSame(lastDrawn, first)
-        // The next frame moves to the diary's day, as a log made on Home would
-        assertEquals(listOf(HomeShown(current, rowsAnimate = true)), frames(HomeShown(first), current, today))
+        // The next frame moves to the diary's day as a counted change, so the numbers, the bar and the rings move from the old values
+        val page = page(first)
+        assertTrue(homeChangeIsCounted(first, current))
+        assertTrue(page.step(current, today, false))
+        assertEquals(current, page.shown.day)
     }
 
     @Test
-    fun comingBackWithNothingChangedAnimatesNothing() {
+    fun comingBackWithNothingChangedOnlyLetsTheRowsAnimateAgain() {
         val day = loaded(today, 500.0)
+        val page = page(homeDayOnOpen(day, day, today))
 
-        val first = homeDayOnOpen(day, day, today)
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertFalse(page.step(day, today, false))
+    }
 
-        assertEquals(day, first)
-        assertEquals(listOf(HomeShown(day, rowsAnimate = true)), frames(HomeShown(first), day, today))
+    // Home comes back on the picture drawn last while the diary's flow, stopped meanwhile, still holds another day
+    @Test
+    fun thePictureDrawnLastStaysUntilTheDiaryAnswersForItsDay() {
+        val lastDrawn = loaded(today, 500.0)
+        val stale = loaded(yesterday, 2100.0)
+
+        assertSame(lastDrawn, homeDayOnOpen(lastDrawn, stale, today))
+        assertSame(lastDrawn, homeDayToShow(lastDrawn, stale, today))
+        val fresh = loaded(today, 800.0)
+        assertSame(fresh, homeDayToShow(lastDrawn, fresh, today))
     }
 
     @Test
@@ -257,10 +364,13 @@ class PolishHomeMotionTests {
         assertEquals(0.0, first.summary.totalCaloriesIntake, 0.0)
         assertTrue(first.summary.meals.isEmpty())
         assertEquals(1800.0, first.summary.calorieGoal, 0.0)
-        // And the real day then shows at once
+        assertEquals(first, homeDayFor(stale, yesterday))
+        // And the real day then shows at once, rows still
         val real = loaded(yesterday, 2100.0)
         assertFalse(homeChangeIsCounted(first, real))
-        assertEquals(listOf(HomeShown(real, rowsAnimate = false), HomeShown(real, rowsAnimate = true)), frames(HomeShown(first), real, yesterday))
+        val page = page(first)
+        assertTrue(page.step(real, yesterday, false))
+        assertEquals(HomeShown(real, setTargetCard = false, rowsAnimate = false), page.shown)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -320,17 +430,6 @@ class PolishHomeMotionTests {
         // The date and the total arrive in one object, so a key built from it never runs ahead of the value
         assertEquals(HomeDay(DailyNutritionSummary(date = yesterday, totalCaloriesIntake = 2100.0), loaded = true), vm.day.value)
         collector.cancel()
-    }
-
-    @Test
-    fun theLastPictureIsKeptForWhenHomeComesBack() {
-        val vm = home(Diary())
-        assertEquals(null, vm.lastDrawnDay)
-
-        val drawn = loaded(today, 500.0)
-        vm.lastDrawnDay = drawn
-
-        assertSame(drawn, vm.lastDrawnDay)
     }
 
     // ---------------------------------------------------------------------------------------

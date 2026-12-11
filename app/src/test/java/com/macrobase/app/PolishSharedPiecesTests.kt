@@ -4,6 +4,12 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import com.macrobase.app.core.designsystem.components.MbMessages
 import com.macrobase.app.core.designsystem.components.MbMotion
+import com.macrobase.app.core.designsystem.components.SWIPE_ROW_OPEN_SLOP_PX
+import com.macrobase.app.core.designsystem.components.MbSwipeRowAction
+import com.macrobase.app.core.designsystem.components.swipeRowCustomActions
+import com.macrobase.app.core.designsystem.components.swipeRowIsShut
+import com.macrobase.app.core.designsystem.components.swipeRowIsOpen
+import com.macrobase.app.core.designsystem.components.messagePillShown
 import com.macrobase.app.core.designsystem.components.confirmFeedback
 import com.macrobase.app.core.designsystem.components.countingValue
 import com.macrobase.app.core.designsystem.components.messageDurationMs
@@ -37,15 +43,77 @@ class PolishSharedPiecesTests {
         assertEquals(4_000L, messageDurationMs("Entry deleted", hasAction = true))
     }
 
-    // With a screen reader on, the phone can answer "for ever" for a message with a button
+    // A message that only says something stays longer when the phone asks, but never past ten seconds
     @Test
     fun aMessageStaysLongerWhenThePhoneAsksButNeverForEver() {
         assertEquals(4_000L, messageTimeoutMs(time = 4_000L, recommended = null))
         assertEquals(6_500L, messageTimeoutMs(time = 4_000L, recommended = 6_500L))
         assertEquals(10_000L, messageTimeoutMs(time = 4_000L, recommended = Long.MAX_VALUE))
         assertEquals(10_000L, messageTimeoutMs(time = 4_000L, recommended = 120_000L))
+        assertEquals(10_000L, messageTimeoutMs(time = 4_000L, recommended = 120_000L, hasAction = false))
         // Never shorter than its own time
         assertEquals(4_000L, messageTimeoutMs(time = 4_000L, recommended = 1_000L))
+    }
+
+    // "Time to take action" set to 30 seconds gives 30 seconds to reach Undo: the cap is for messages without one
+    @Test
+    fun aMessageWithAnActionStaysAsLongAsThePhoneAsks() {
+        assertEquals(30_000L, messageTimeoutMs(time = 4_000L, recommended = 30_000L, hasAction = true))
+        assertEquals(120_000L, messageTimeoutMs(time = 4_000L, recommended = 120_000L, hasAction = true))
+        assertEquals(6_500L, messageTimeoutMs(time = 4_000L, recommended = 6_500L, hasAction = true))
+        // Still never shorter than its own time, and its own time when the phone asks for nothing
+        assertEquals(4_000L, messageTimeoutMs(time = 4_000L, recommended = 1_000L, hasAction = true))
+        assertEquals(4_000L, messageTimeoutMs(time = 4_000L, recommended = null, hasAction = true))
+    }
+
+    // At its time's end the pill fades out first and is dismissed only then: Undo tapped while it fades still works
+    @Test
+    fun aMessageOnItsWayOutIsOffTheScreenButStillTheCurrentOneSoItsActionStillWorksOnce() {
+        val messages = MbMessages()
+        var undone = 0
+        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }
+        assertTrue(messagePillShown(messages.current, leavingId = null))
+
+        // Its time is up: it starts to leave, and is not dismissed yet
+        assertFalse(messagePillShown(messages.current, leavingId = id))
+        assertEquals(id, messages.current?.id)
+        messages.act(id)
+        messages.act(id)
+        assertEquals(1, undone)
+
+        // Acted on, it is gone; the dismiss that follows the fade finds nothing
+        assertNull(messages.current)
+        assertFalse(messagePillShown(messages.current, leavingId = id))
+        messages.dismiss(id)
+        assertNull(messages.current)
+    }
+
+    @Test
+    fun aNewMessageShowsThoughTheOneBeforeItWasOnItsWayOut() {
+        val messages = MbMessages()
+        val first = messages.show("Entry deleted", actionLabel = "Undo") {}
+        val second = messages.show("Logged to Lunch")
+
+        assertTrue(messagePillShown(messages.current, leavingId = first))
+        // The first one's dismiss after its fade leaves the newer message alone
+        messages.dismiss(first)
+        assertEquals(second, messages.current?.id)
+        assertFalse(messagePillShown(null, leavingId = null))
+    }
+
+    @Test
+    fun theHostFadesAMessageOutBeforeItDismissesIt() {
+        val host = source("core/designsystem/components/MbMessage.kt").replace("\r\n", "\n")
+        val body = host.substring(host.indexOf("fun MbMessageHost("), host.indexOf("internal fun MbMessagePill("))
+
+        // The timeout and a tap on the pill only start the way out
+        assertTrue(body.contains("            leavingId = current.id\n"))
+        assertTrue(body.contains("onDismiss = { leavingId = shown.id }"))
+        assertTrue(body.contains("visible = messagePillShown(current, leavingId),"))
+        // The dismiss comes after the exit's time, and nowhere else
+        assertEquals(1, Regex("""messages\.dismiss\(""").findAll(body).count())
+        assertTrue(body.contains("delay(MbMotion.ExitMs.toLong())\n        // Gone from the screen: only now is it dismissed. A newer message, or one already acted on, is left alone\n        messages.dismiss(leaving)"))
+        assertTrue(body.contains("onAction = { messages.act(shown.id) },"))
     }
 
     @Test
@@ -94,6 +162,52 @@ class PolishSharedPiecesTests {
 
         messages.dismiss(second)
         assertNull(messages.current)
+    }
+
+    // ----- The swipe row's taps and its actions for a screen reader
+
+    // A row in the last pixels of sliding shut looks closed: a tap on it opens its item
+    @Test
+    fun aRowCountsAsOpenOnlyPastItsLastFewPixels() {
+        assertFalse(swipeRowIsOpen(0f))
+        assertFalse(swipeRowIsOpen(-3f))
+        assertFalse(swipeRowIsOpen(-SWIPE_ROW_OPEN_SLOP_PX))
+        assertTrue(swipeRowIsOpen(-SWIPE_ROW_OPEN_SLOP_PX - 0.5f))
+        assertTrue(swipeRowIsOpen(-140f))
+        assertEquals(10f, SWIPE_ROW_OPEN_SLOP_PX, 0f)
+    }
+
+    @Test
+    fun aRowWithinHalfAPixelOfShutHasNothingToClose() {
+        assertTrue(swipeRowIsShut(0f))
+        assertTrue(swipeRowIsShut(-0.5f))
+        assertFalse(swipeRowIsShut(-0.6f))
+        assertFalse(swipeRowIsShut(-9f))
+        assertFalse(swipeRowIsShut(-140f))
+    }
+
+    @Test
+    fun theRowTellsItsContentItIsOpenByThatRuleAndCloseDoesNothingOnAShutRow() {
+        val row = source("core/designsystem/components/MbSwipeRow.kt")
+
+        assertTrue(row.contains("val isOpen by remember { derivedStateOf { swipeRowIsOpen(offsetX.value) } }"))
+        assertTrue(row.contains("if (!swipeRowIsShut(offsetX.value)) {"))
+    }
+
+    @Test
+    fun aRowsActionsAreOfferedToAScreenReaderByNameAndRunTheGivenCallback() {
+        var copied = 0
+        var deleted = 0
+        val offered = swipeRowCustomActions(listOf(MbSwipeRowAction("Copy") { copied += 1 }, MbSwipeRowAction("Delete") { deleted += 1 }))
+
+        assertEquals(listOf("Copy", "Delete"), offered.map { it.label })
+        // Each reports that it handled the action
+        assertTrue(offered[1].action!!.invoke())
+        assertEquals(1, deleted)
+        assertEquals(0, copied)
+        assertTrue(offered[0].action!!.invoke())
+        assertEquals(1, copied)
+        assertTrue(swipeRowCustomActions(emptyList()).isEmpty())
     }
 
     // ----- Vibrations

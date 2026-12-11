@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.dashboard
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import com.macrobase.app.domain.model.DailyNutritionSummary
 import java.time.LocalDate
 
@@ -29,9 +32,13 @@ internal fun homeCountKey(day: HomeDay): HomeCountKey = HomeCountKey(day.summary
 internal fun homeChangeIsCounted(from: HomeDay, to: HomeDay): Boolean =
     from.loaded && to.loaded && from.summary.date == to.summary.date
 
-/** The day Home has on screen, and whether its rows fade and slide when the list changes. */
+/**
+ * What Home's page has on screen: the day, whether the first-run card is there (null while that is
+ * not known yet) and whether its rows fade and slide when the list changes.
+ */
 internal data class HomeShown(
     val day: HomeDay,
+    val setTargetCard: Boolean? = null,
     val rowsAnimate: Boolean = false
 )
 
@@ -43,46 +50,100 @@ internal fun homeReturnsToItsDay(lastDrawn: HomeDay?, selectedDate: LocalDate): 
     lastDrawn != null && lastDrawn.loaded && lastDrawn.summary.date == selectedDate
 
 /**
- * The day Home draws in its first frame. Coming back to the day it drew last, that picture
- * ([lastDrawn]): the next frame moves to [current], so a food logged in between is counted in.
- * Otherwise [current], when it is the day Home is on. When [current] still holds another day (the
- * day was changed from the calendar while Home was away) an empty, not yet loaded [selectedDate],
- * never another day's foods under this day's name.
+ * The diary's [current] day when it is the day Home is on. When the diary still holds another day
+ * (its answer for [selectedDate] is on its way) an empty, not yet loaded [selectedDate], never
+ * another day's foods under this day's name.
  */
-internal fun homeDayOnOpen(lastDrawn: HomeDay?, current: HomeDay, selectedDate: LocalDate): HomeDay = when {
-    lastDrawn != null && homeReturnsToItsDay(lastDrawn, selectedDate) -> lastDrawn
+internal fun homeDayFor(current: HomeDay, selectedDate: LocalDate): HomeDay =
+    if (current.summary.date == selectedDate) {
+        current
+    } else {
+        HomeDay(
+            summary = DailyNutritionSummary(
+                date = selectedDate,
+                calorieGoal = current.summary.calorieGoal,
+                waterGoalMl = current.summary.waterGoalMl,
+                proteinPercentage = current.summary.proteinPercentage,
+                carbPercentage = current.summary.carbPercentage,
+                fatPercentage = current.summary.fatPercentage
+            ),
+            loaded = false
+        )
+    }
+
+/**
+ * The day Home draws in its first frame. Coming back to the day it drew last, that picture
+ * ([lastDrawn]): the next frames move to the diary's day, so a food logged in between is counted
+ * in. Otherwise the diary's day for [selectedDate] ([homeDayFor]).
+ */
+internal fun homeDayOnOpen(lastDrawn: HomeDay?, current: HomeDay, selectedDate: LocalDate): HomeDay =
+    if (lastDrawn != null && homeReturnsToItsDay(lastDrawn, selectedDate)) lastDrawn else homeDayFor(current, selectedDate)
+
+/**
+ * The day the page should have on screen: always [selectedDate], the day picked in the ViewModel.
+ * The diary's day once it has answered for that date. Until then what the page already has for
+ * that date (the picture drawn last), or an empty, not yet loaded day: the page never stays on
+ * another day's foods while the diary is answering.
+ */
+internal fun homeDayToShow(shownDay: HomeDay, current: HomeDay, selectedDate: LocalDate): HomeDay = when {
     current.summary.date == selectedDate -> current
-    else -> HomeDay(
-        summary = DailyNutritionSummary(
-            date = selectedDate,
-            calorieGoal = current.summary.calorieGoal,
-            waterGoalMl = current.summary.waterGoalMl,
-            proteinPercentage = current.summary.proteinPercentage,
-            carbPercentage = current.summary.carbPercentage,
-            fatPercentage = current.summary.fatPercentage
-        ),
-        loaded = false
-    )
+    shownDay.summary.date == selectedDate -> shownDay
+    else -> homeDayFor(current, selectedDate)
 }
 
 /**
- * What Home shows one frame after [shown], given the diary's [current] day and the day Home is on.
+ * What Home's page shows one frame after [shown], given the diary's [current] day, the day picked
+ * and whether the first-run card shows ([setTargetCard], null while not known).
  *
- * - The same day with new foods: shown at once, and the rows fade and slide.
- * - Another day: every row's key changes, which would play as a shuffle. So the rows' animation
- *   is switched off for a frame first, then the whole day is swapped in one step, and the
- *   animation comes back a frame later.
- * - The diary has not answered for the day Home is on yet: what is on screen stays.
+ * - A food logged, edited or deleted on the day on screen: shown at once; the rows fade and slide.
+ * - Another day, the first day to load, or the card coming or going: the list would play as a
+ *   shuffle (every row's key changes, or every row moves down). So the rows' animation is switched
+ *   off for one frame, then the change is made in one step, rows still.
+ * - Nothing to change: the rows animate once the day has loaded and the card is decided, and not
+ *   before, so nothing slides while the app is still opening.
+ *
+ * The page is never more than these two frames behind the day picked.
  */
-internal fun homeShownNext(shown: HomeShown, current: HomeDay, selectedDate: LocalDate): HomeShown = when {
-    // A day change is on its way: the rows stop animating before the new day arrives
-    shown.day.summary.date != selectedDate && shown.rowsAnimate -> shown.copy(rowsAnimate = false)
-    current.summary.date != selectedDate -> shown
-    shown.day == current -> if (shown.rowsAnimate) shown else shown.copy(rowsAnimate = true)
-    homeChangeIsCounted(shown.day, current) -> HomeShown(current, rowsAnimate = true)
-    shown.rowsAnimate -> shown.copy(rowsAnimate = false)
-    else -> HomeShown(current, rowsAnimate = false)
+internal fun homeShownNext(shown: HomeShown, current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?): HomeShown {
+    val day = homeDayToShow(shown.day, current, selectedDate)
+    val settled = day.loaded && setTargetCard != null
+    return when {
+        day == shown.day && setTargetCard == shown.setTargetCard ->
+            if (shown.rowsAnimate == settled) shown else shown.copy(rowsAnimate = settled)
+        setTargetCard == shown.setTargetCard && homeChangeIsCounted(shown.day, day) -> shown.copy(day = day)
+        shown.rowsAnimate -> shown.copy(rowsAnimate = false)
+        else -> HomeShown(day = day, setTargetCard = setTargetCard, rowsAnimate = false)
+    }
 }
+
+/**
+ * Home's page, moved one [step] a frame towards what the diary and the stores hold. The screen
+ * asks for a frame while [isBehind], and draws [shown].
+ */
+internal class HomePage(first: HomeShown) {
+    var shown: HomeShown by mutableStateOf(first)
+        private set
+
+    /** True while a [step] would change what is on screen. */
+    fun isBehind(current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?): Boolean =
+        homeShownNext(shown, current, selectedDate, setTargetCard) != shown
+
+    /** One frame's step ([homeShownNext]). False when the page already shows what it should. */
+    fun step(current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?): Boolean {
+        val next = homeShownNext(shown, current, selectedDate, setTargetCard)
+        if (next == shown) return false
+        shown = next
+        return true
+    }
+}
+
+/**
+ * Whether the calories panel stays where the swipe pulled it once the finger lifts: only when the
+ * swipe stepped a day ([step] is not 0). It is let go when the page shows that day, so it never
+ * goes back carrying the old day, which reads as a swipe that was refused. A swipe too short to
+ * count goes back at once.
+ */
+internal fun daySwipeHoldsPanel(step: Int): Boolean = step != 0
 
 /**
  * How far the calories panel follows a sideways drag of [dragX] pixels: a third of the way, and
@@ -97,10 +158,11 @@ internal fun daySwipePull(dragX: Float, capPx: Float): Float {
 /**
  * The side a new day comes in from: 1 from the right (a later day, as a swipe to the left brings
  * it), -1 from the left (an earlier day), 0 when nothing slides. Nothing slides with animations
- * removed in the system, on the first day to load, or when the day is the same.
+ * removed in the system, when the day is the same, or when what is on screen ([from]) is not a
+ * loaded day (the app is opening). A day the diary is still answering for slides in like any other.
  */
 internal fun daySlideSide(from: HomeCountKey, to: HomeCountKey, reducedMotion: Boolean): Int = when {
-    reducedMotion || !from.loaded || !to.loaded -> 0
+    reducedMotion || !from.loaded -> 0
     to.date.isAfter(from.date) -> 1
     to.date.isBefore(from.date) -> -1
     else -> 0

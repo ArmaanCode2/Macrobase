@@ -1,5 +1,8 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.CompositionLocalProvider
@@ -67,15 +70,59 @@ internal fun swipeSettlesOpen(
     else -> offsetPx < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION
 }
 
+/** A row shifted no further than this many pixels counts as closed: a tap on it is a tap on the row's item. */
+internal const val SWIPE_ROW_OPEN_SLOP_PX = 10f
+
+/**
+ * Whether a row at [offsetPx] (0 closed, negative towards open) counts as open, so a tap closes it
+ * and does not open its item. A row in the last few pixels of sliding shut already looks closed,
+ * so it counts as closed.
+ */
+internal fun swipeRowIsOpen(offsetPx: Float): Boolean = offsetPx < -SWIPE_ROW_OPEN_SLOP_PX
+
+/** Whether a row at [offsetPx] is shut to within half a pixel, so there is nothing left to close. */
+internal fun swipeRowIsShut(offsetPx: Float): Boolean = abs(offsetPx) <= 0.5f
+
+/**
+ * One of a swipe row's actions as a screen reader is offered it: someone who cannot swipe the row
+ * reaches "Copy" or "Delete" from the row's actions menu. [onAction] is what the visible button does.
+ */
+class MbSwipeRowAction(val label: String, val onAction: () -> Unit)
+
+/** [actions] as the custom accessibility actions of the row. Each one runs its action and reports it handled. */
+internal fun swipeRowCustomActions(actions: List<MbSwipeRowAction>): List<CustomAccessibilityAction> =
+    actions.map { action ->
+        CustomAccessibilityAction(action.label) {
+            action.onAction()
+            true
+        }
+    }
+
+/** What a swipe row's content is given besides its two arguments. */
+class MbSwipeRowScope internal constructor(private val actions: () -> List<MbSwipeRowAction>) {
+    /**
+     * Offers the row's accessibility actions on this element. Put it on the element that carries
+     * the row's own click: a screen reader shows an element's actions only on the element it
+     * focuses, which is the clickable one.
+     */
+    fun Modifier.swipeRowActions(): Modifier = semantics {
+        val offered = actions()
+        if (offered.isNotEmpty()) customActions = swipeRowCustomActions(offered)
+    }
+}
+
 /**
  * A row that slides left over its [actions]. Dragging it past 40% of their width, or flicking it,
  * opens it; the tick plays as the drag reaches that point. [revealed] is owned by the caller, so a
  * list can keep one row open at a time and close it when it scrolls.
  *
  * [content] draws the row itself (its fill, outline and click). It is told whether the row is open
- * at all, even part-way, so it can square its right corners against the actions, and is given
- * `close`, which slides the row shut. Its own tap should close a row that is open or still
- * settling: `if (isOpen) close() else onClick()`.
+ * (past its last few pixels, [swipeRowIsOpen]), so it can square its right corners against the
+ * actions, and is given `close`, which slides the row shut and does nothing on a row that is shut
+ * already. Its own tap should close a row that is open: `if (isOpen) close() else onClick()`.
+ *
+ * A screen reader cannot swipe. Pass what the actions do as [accessibilityActions] and put
+ * `Modifier.swipeRowActions()` on the content's clickable element, so they are in its actions menu.
  *
  * The actions stay on the right and the row slides left in every layout direction, so it always
  * moves with the finger. In a list, give each row its own key (`items(key = ...)` does), so one
@@ -89,7 +136,8 @@ fun MbSwipeRow(
     actions: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 16.dp,
-    content: @Composable (isOpen: Boolean, close: () -> Unit) -> Unit
+    accessibilityActions: List<MbSwipeRowAction> = emptyList(),
+    content: @Composable MbSwipeRowScope.(isOpen: Boolean, close: () -> Unit) -> Unit
 ) {
     val density = LocalDensity.current
     val actionsWidthPx = with(density) { actionsWidth.toPx() }
@@ -97,7 +145,9 @@ fun MbSwipeRow(
     val offsetX = remember { Animatable(if (revealed) -actionsWidthPx else 0f) }
     val scope = rememberCoroutineScope()
     val settle = remember { tween<Float>(durationMillis = MbMotion.SwipeMs, easing = MbMotion.Ease) }
-    val isOpen by remember { derivedStateOf { offsetX.value < 0f } }
+    val isOpen by remember { derivedStateOf { swipeRowIsOpen(offsetX.value) } }
+    val offeredActions by rememberUpdatedState(accessibilityActions)
+    val rowScope = remember { MbSwipeRowScope { offeredActions } }
     val haptics = rememberMbHaptics()
     val reveal by rememberUpdatedState(onRevealChange)
     // Whether letting go now would open the row, so the tick plays once as a drag reaches that point
@@ -160,10 +210,13 @@ fun MbSwipeRow(
                     }
                 )
         ) {
-            content(isOpen) {
-                scope.launch {
-                    reveal(false)
-                    offsetX.animateTo(0f, settle)
+            rowScope.content(isOpen) {
+                // A row that is shut has nothing to close: a second slide would only hold up the tap
+                if (!swipeRowIsShut(offsetX.value)) {
+                    scope.launch {
+                        reveal(false)
+                        offsetX.animateTo(0f, settle)
+                    }
                 }
             }
         }

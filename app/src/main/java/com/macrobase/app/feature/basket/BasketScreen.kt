@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.designsystem.components.MbSwipeRowAction
 import com.macrobase.app.core.designsystem.components.MbSwipeAction
 import com.macrobase.app.core.designsystem.components.MbSwipeRow
 import androidx.compose.runtime.snapshotFlow
@@ -379,22 +380,22 @@ fun BasketItemRow(
         }
     }
 
+    // What Delete does, for the button behind the row and for a screen reader's actions menu alike
+    val delete = {
+        onRevealChange(false)
+        onDelete()
+    }
+
     // The shared swipe row: dragging or flicking it left uncovers Delete
     MbSwipeRow(
         revealed = isRevealed,
         onRevealChange = onRevealChange,
         actionsWidth = 80.dp,
         actions = {
-            MbSwipeAction(
-                text = "Delete",
-                fill = AppColors.DangerFill,
-                onClick = {
-                    onRevealChange(false)
-                    onDelete()
-                }
-            )
+            MbSwipeAction(text = "Delete", fill = AppColors.DangerFill, onClick = delete)
         },
-        modifier = modifier
+        modifier = modifier,
+        accessibilityActions = listOf(MbSwipeRowAction("Delete", delete))
     ) { isOpen, close ->
         // The item: an opaque row that slides left over Delete, its right corners squared against it
         val rowShape = if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
@@ -408,6 +409,7 @@ fun BasketItemRow(
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     if (isOpen) close()
                 }
+                .swipeRowActions()
                 .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
         ) {
             // Line 1: icon, name with "qty x serving" (and its own day and meal when mixed), calories

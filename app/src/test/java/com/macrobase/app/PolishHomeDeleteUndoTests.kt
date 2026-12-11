@@ -29,8 +29,7 @@ import com.macrobase.app.domain.repository.GoalsRepository
 import com.macrobase.app.domain.usecase.DeleteDiaryEntryUseCase
 import com.macrobase.app.domain.usecase.GetDailyDiaryUseCase
 import com.macrobase.app.domain.usecase.basket.AddFoodToBasketUseCase
-import com.macrobase.app.feature.dashboard.ENTRY_DELETED_MESSAGE
-import com.macrobase.app.feature.dashboard.ENTRY_DELETED_UNDO
+import com.macrobase.app.feature.dashboard.HomeDeleteUndo
 import com.macrobase.app.feature.dashboard.HomeViewModel
 import com.macrobase.app.feature.dashboard.hasEntry
 import com.macrobase.app.feature.dashboard.summaryWithoutEntries
@@ -53,7 +52,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -793,37 +791,158 @@ class HomeDeleteUndoTests {
     // ---------------------------------------------------------------------------------------
 
     @Test
-    fun theMessageSaysEntryDeletedAndOffersUndo() {
-        assertEquals("Entry deleted", ENTRY_DELETED_MESSAGE)
-        assertEquals("Undo", ENTRY_DELETED_UNDO)
-    }
-
-    // What the screen relies on: Undo runs the action once, and a message replaced by another is no longer current
-    @Test
-    fun undoOnTheMessageTakesTheDeleteBackAndAReplacedMessageCannot() = runTest(testDispatcher) {
+    fun theMessageSaysEntryDeletedAndItsUndoTakesTheDeleteBack() = runTest(testDispatcher) {
         val vm = homeOnScreen()
         val messages = MbMessages()
+        val undo = HomeDeleteUndo(vm, messages)
 
         vm.deleteEntryWithUndo(dal.id)
-        val first = messages.show(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { vm.undoDelete(dal.id) }
-        messages.act(first)
-        // The message is gone by now, which the screen reads as "left": for an undone delete that does nothing
-        vm.commitPendingDelete(dal.id)
+        val message = undo.show(dal.id)
+
+        assertEquals("Entry deleted", messages.current?.text)
+        assertEquals("Undo", messages.current?.actionLabel)
+        assertFalse(undo.hasLeft(message))
+
+        // Undo is tapped: the message is gone, which reads as "left", and for an undone delete that deletes nothing
+        messages.act(message)
+        assertTrue(undo.hasLeft(message))
+        undo.onMessageLeft(dal.id)
         advanceUntilIdle()
-        assertNull(messages.current)
+
+        assertNull(vm.pendingDeleteId.value)
         assertTrue(diary.has(dal))
+        assertTrue(diary.deleted.isEmpty())
+        assertEquals(listOf("Oats", "Rice", "Dal"), vm.foods())
+    }
+
+    @Test
+    fun aMessageWhoseTimeIsUpOrThatIsTappedAwayMakesTheDeleteReal() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        val messages = MbMessages()
+        val undo = HomeDeleteUndo(vm, messages)
 
         vm.deleteEntryWithUndo(dal.id)
-        val second = messages.show(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { vm.undoDelete(dal.id) }
+        val message = undo.show(dal.id)
+        messages.dismiss(message)
+        assertTrue(undo.hasLeft(message))
+        undo.onMessageLeft(dal.id)
+        advanceUntilIdle()
+
+        assertEquals(listOf(dal.id), diary.deleted)
+        // Its Undo is gone with it
+        messages.act(message)
+        advanceUntilIdle()
+        assertFalse(diary.has(dal))
+        assertEquals(0, diary.inserts)
+    }
+
+    @Test
+    fun aMessageReplacedByAnotherMakesTheDeleteRealAndItsUndoIsGone() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        val messages = MbMessages()
+        val undo = HomeDeleteUndo(vm, messages)
+
+        vm.deleteEntryWithUndo(dal.id)
+        val message = undo.show(dal.id)
         messages.show("Logged to Lunch")
-        assertNotNull(messages.current)
-        assertTrue(messages.current?.id != second)
-        vm.commitPendingDelete(dal.id)
-        messages.act(second)
+        assertTrue(undo.hasLeft(message))
+        undo.onMessageLeft(dal.id)
+        messages.act(message)
         advanceUntilIdle()
 
         assertFalse(diary.has(dal))
-        assertEquals(0, diary.inserts)
+        assertEquals("Logged to Lunch", messages.current?.text)
+        // Withdrawing the old message leaves the newer one alone
+        undo.withdraw(message)
+        assertEquals("Logged to Lunch", messages.current?.text)
+    }
+
+    // A second delete's message replaces the first: the first message leaving must not make the second delete real
+    @Test
+    fun theFirstMessageLeavingDoesNotTouchTheSecondDelete() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        val messages = MbMessages()
+        val undo = HomeDeleteUndo(vm, messages)
+
+        vm.deleteEntryWithUndo(dal.id)
+        val first = undo.show(dal.id)
+        vm.deleteEntryWithUndo(rice.id)
+        val second = undo.show(rice.id)
+        assertTrue(undo.hasLeft(first))
+        undo.onMessageLeft(dal.id)
+        undo.withdraw(first)
+        advanceUntilIdle()
+
+        assertEquals(listOf(dal.id), diary.deleted)
+        assertEquals(rice.id, vm.pendingDeleteId.value)
+        assertFalse(undo.hasLeft(second))
+        // And the second can still be undone
+        messages.act(second)
+        advanceUntilIdle()
+        assertTrue(diary.has(rice))
+        assertEquals(listOf("Oats", "Rice"), vm.foods())
+    }
+
+    // The delete ended another way (the day changed): its message is taken away, so no Undo sits over another day
+    @Test
+    fun aDeleteThatEndedAnotherWayHasItsMessageWithdrawn() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        val messages = MbMessages()
+        val undo = HomeDeleteUndo(vm, messages)
+
+        vm.deleteEntryWithUndo(dal.id)
+        val message = undo.show(dal.id)
+        vm.onPreviousDay()
+        advanceUntilIdle()
+        assertNull(vm.pendingDeleteId.value)
+        undo.withdraw(message)
+
+        assertNull(messages.current)
+        assertEquals(listOf(dal.id), diary.deleted)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A row of the day just left
+    // ---------------------------------------------------------------------------------------
+
+    // The list can be a frame or two behind the day picked. Delete tapped on such a row follows the
+    // "day changed" rule: it is real at once, and no Undo is offered over the new day
+    @Test
+    fun deleteOnARowOfTheDayJustLeftIsRealAtOnceWithNoUndo() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        vm.onPreviousDay()
+
+        vm.deleteEntryWithUndo(dal.id, date = today)
+        assertNull(vm.pendingDeleteId.value)
+        advanceUntilIdle()
+
+        assertEquals(listOf(dal.id), diary.deleted)
+        assertNull(vm.pendingDeleteId.value)
+    }
+
+    @Test
+    fun deleteOnARowOfTheDayOnScreenWaitsForItsUndo() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+
+        vm.deleteEntryWithUndo(dal.id, date = today)
+        advanceUntilIdle()
+
+        assertEquals(dal.id, vm.pendingDeleteId.value)
+        assertTrue(diary.deleted.isEmpty())
+    }
+
+    @Test
+    fun aDeleteOnTheDayJustLeftStillMakesTheOneWaitingReal() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        vm.onPreviousDay()
+        advanceUntilIdle()
+        vm.deleteEntryWithUndo(roti.id, date = yesterday)
+
+        vm.deleteEntryWithUndo(dal.id, date = today)
+        advanceUntilIdle()
+
+        assertEquals(setOf(roti.id, dal.id), diary.deleted.toSet())
+        assertNull(vm.pendingDeleteId.value)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -839,8 +958,9 @@ class HomeDeleteUndoTests {
         val home = source("feature/dashboard/HomeScreen.kt")
         val row = home.substring(home.indexOf("DashboardFoodItemRow(\n"), home.indexOf("item(key = \"finished\""))
 
-        assertTrue(row.contains("viewModel.deleteEntryWithUndo(entry.id)"))
-        assertTrue(row.indexOf("haptics.confirm()") in 0 until row.indexOf("viewModel.deleteEntryWithUndo(entry.id)"))
+        // With the entry's own day, so a row of a day just left is never left waiting under another day
+        assertTrue(row.contains("viewModel.deleteEntryWithUndo(entry.id, entry.date)"))
+        assertTrue(row.indexOf("haptics.confirm()") in 0 until row.indexOf("viewModel.deleteEntryWithUndo(entry.id, entry.date)"))
         // Never the delete with no way back
         assertFalse(row.contains("viewModel.deleteEntry("))
         assertTrue(row.contains("onCopy = { viewModel.copyEntry(entry) }"))
@@ -852,11 +972,14 @@ class HomeDeleteUndoTests {
         val undo = source("feature/dashboard/HomeDeleteUndo.kt")
         val message = undo.substring(undo.indexOf("internal fun HomeDeleteUndoMessage("))
 
-        assertTrue(message.contains("messages.show(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }"))
-        assertTrue(message.contains("snapshotFlow { messages.current?.id }.first { it != messageId }"))
-        assertTrue(message.contains("viewModel.commitPendingDelete(entryId)"))
-        assertTrue(message.contains("messages.dismiss(messageId)"))
+        // The composable only waits; what it shows and what a leaving message means is HomeDeleteUndo's
+        assertTrue(message.contains("val messageId = undo.show(entryId)"))
+        assertTrue(message.contains("snapshotFlow { undo.hasLeft(messageId) }.first { it }"))
+        assertTrue(message.contains("undo.onMessageLeft(entryId)"))
+        assertTrue(message.contains("undo.withdraw(messageId)"))
         assertTrue(message.contains("onPauseOrDispose { viewModel.commitPendingDelete() }"))
+        // Home left before it ever resumed is not paused, so leaving the composition commits too
+        assertTrue(message.contains("DisposableEffect(viewModel) {\n        onDispose { viewModel.commitPendingDelete() }"))
     }
 
     // Rule 5.1: the diary only takes new entries from the basket, so Undo can never be an insert

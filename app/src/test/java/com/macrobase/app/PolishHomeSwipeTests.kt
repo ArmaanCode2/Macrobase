@@ -5,6 +5,7 @@ import com.macrobase.app.feature.dashboard.HomeCountKey
 import com.macrobase.app.feature.dashboard.HomeDay
 import com.macrobase.app.feature.dashboard.daySlideDistance
 import com.macrobase.app.feature.dashboard.daySlideSide
+import com.macrobase.app.feature.dashboard.daySwipeHoldsPanel
 import com.macrobase.app.feature.dashboard.daySwipePull
 import com.macrobase.app.feature.dashboard.daySwipeStep
 import com.macrobase.app.feature.dashboard.homeCountKey
@@ -95,7 +96,26 @@ class PolishHomeSwipeTests {
         assertEquals(0, daySlideSide(notLoaded, loaded(today), reducedMotion = false))
         // Opened on another day from the calendar or a widget: still the first day, so it is simply there
         assertEquals(0, daySlideSide(notLoaded, loaded(today.minusDays(3)), reducedMotion = false))
-        assertEquals(0, daySlideSide(loaded(today), HomeCountKey(today.minusDays(3), loaded = false), reducedMotion = false))
+    }
+
+    // The page shows the day picked before the diary has answered for it: that empty day slides in as any day does
+    @Test
+    fun aDayTheDiaryIsStillAnsweringForSlidesInToo() {
+        assertEquals(-1, daySlideSide(loaded(today), HomeCountKey(today.minusDays(1), loaded = false), reducedMotion = false))
+        assertEquals(1, daySlideSide(loaded(today), HomeCountKey(today.plusDays(1), loaded = false), reducedMotion = false))
+        assertEquals(0, daySlideSide(loaded(today), HomeCountKey(today.plusDays(1), loaded = false), reducedMotion = true))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The panel after the finger lifts
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun aSwipeThatSteppedADayHoldsThePanelAndOneTooShortLetsItGoAtOnce() {
+        assertTrue(daySwipeHoldsPanel(daySwipeStep(-60f, 48f)))
+        assertTrue(daySwipeHoldsPanel(daySwipeStep(60f, 48f)))
+        assertFalse(daySwipeHoldsPanel(daySwipeStep(20f, 48f)))
+        assertFalse(daySwipeHoldsPanel(0))
     }
 
     @Test
@@ -133,9 +153,7 @@ class PolishHomeSwipeTests {
             assertTrue(row.contains("MbSwipeRow("))
             assertTrue(row.contains("revealed = isRevealed,"))
             assertTrue(row.contains("onRevealChange = onRevealChange,"))
-            assertTrue(row.contains("MbSwipeAction("))
-            assertTrue(row.contains("fill = AppColors.DangerFill,"))
-            assertTrue(row.contains("text = \"Delete\","))
+            assertTrue(row.contains("MbSwipeAction(text = \"Delete\", fill = AppColors.DangerFill, onClick = delete)"))
             // The rows keep their look: 16 dp corners, squared on the right while open
             assertTrue(row.contains("if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)"))
             assertTrue(row.contains(".border(1.dp, AppColors.Edge, rowShape)"))
@@ -144,8 +162,7 @@ class PolishHomeSwipeTests {
             assertFalse(row.contains("Animatable("))
         }
         assertTrue(homeRow.contains("actionsWidth = 140.dp,"))
-        assertTrue(homeRow.contains("text = \"Copy\","))
-        assertTrue(homeRow.contains("fill = AppColors.CopyFill,"))
+        assertTrue(homeRow.contains("MbSwipeAction(text = \"Copy\", fill = AppColors.CopyFill, onClick = copy)"))
         assertTrue(basketRow.contains("actionsWidth = 80.dp,"))
         assertFalse(basketRow.contains("\"Copy\""))
         assertFalse(basket.contains("detectHorizontalDragGestures"))
@@ -158,6 +175,26 @@ class PolishHomeSwipeTests {
 
         assertTrue(home.contains("if (isOpen) close() else onClick()"))
         assertTrue(basket.contains("if (isOpen) close()"))
+    }
+
+    // A screen reader cannot swipe: the rows' actions are in its actions menu, and they are the buttons' own callbacks
+    @Test
+    fun aScreenReaderIsOfferedTheRowsActionsWithTheButtonsOwnCallbacks() {
+        val home = source("feature/dashboard/HomeScreen.kt")
+        val basket = source("feature/basket/BasketScreen.kt")
+        val homeRow = home.substring(home.indexOf("fun DashboardFoodItemRow("), home.indexOf("/** A compact tracker card"))
+        val basketRow = basket.substring(basket.indexOf("fun BasketItemRow("))
+
+        assertTrue(homeRow.contains("accessibilityActions = listOf(MbSwipeRowAction(\"Copy\", copy), MbSwipeRowAction(\"Delete\", delete))"))
+        assertTrue(basketRow.contains("accessibilityActions = listOf(MbSwipeRowAction(\"Delete\", delete))"))
+        for (row in listOf(homeRow, basketRow)) {
+            // On the element that carries the row's click, which is the one a screen reader focuses
+            assertTrue(Regex("""\.clickable\(interactionSource = [^\n]+\{\n\s+if \(isOpen\) close\(\)[^\n]*\n\s+\}\n\s+\.swipeRowActions\(\)""").containsMatchIn(row))
+            // One definition of what Delete does, for the button and for the menu
+            assertEquals(1, Regex("""onDelete\(\)""").findAll(row).count())
+        }
+        // On Home that is still the delete that waits for its Undo
+        assertTrue(home.contains("viewModel.deleteEntryWithUndo(entry.id, entry.date)"))
     }
 
     @Test
@@ -182,6 +219,12 @@ class PolishHomeSwipeTests {
         assertTrue(gesture.contains("daySwipePull(dragX, pullCap)"))
         assertTrue(gesture.contains(".graphicsLayer { translationX = panelPull.value }"))
         assertTrue(gesture.contains("panelPull.animateTo(0f, DaySwipeSettle)"))
+        // After a swipe that stepped a day the panel is held until the list shows that day, then let go
+        val end = gesture.substring(gesture.indexOf("onDragEnd = {"), gesture.indexOf("onHorizontalDrag = {"))
+        assertTrue(end.contains("if (daySwipeHoldsPanel(step)) {"))
+        assertTrue(end.contains("snapshotFlow { listDate == viewModel.selectedDate.value }.first { it }"))
+        assertTrue(end.indexOf("snapshotFlow {") < end.indexOf("panelPull.animateTo(0f, DaySwipeSettle)"))
+        assertTrue(home.contains("val listDate by rememberUpdatedState(selectedDate)"))
         assertTrue(home.contains("private val DaySwipePullCap = 32.dp"))
         assertTrue(home.contains("private val DaySwipeSettle = tween<Float>(MbMotion.SwipeMs, easing = MbMotion.Ease)"))
         // With animations removed the panel stays put
@@ -189,7 +232,7 @@ class PolishHomeSwipeTests {
     }
 
     @Test
-    fun theDaySlidesOnTheSummarysOwnDateInThePanelAndInTheDayRow() {
+    fun thePanelsDaySlidesOnTheSummarysOwnDateAndTheNameOnTheDayPicked() {
         val home = source("feature/dashboard/HomeScreen.kt")
         val panel = home.substring(home.indexOf("private fun CaloriesPanel("), home.indexOf("private fun CaloriesOfDay("))
         val dayRow = home.substring(home.indexOf("item(key = \"day\""), home.indexOf("visibleMeals.forEachIndexed"))
@@ -199,11 +242,33 @@ class PolishHomeSwipeTests {
         assertTrue(panel.contains("daySlide(daySlideSide(homeCountKey(initialState), homeCountKey(targetState), reducedMotion))"))
         // The day on its way out keeps its own numbers
         assertTrue(panel.contains("CaloriesOfDay(day = shownDay, ringsFillIn = ringsFillIn)"))
-        assertTrue(dayRow.contains("targetState = countKey,"))
-        assertTrue(dayRow.contains("contentKey = { it.date },"))
-        assertTrue(dayRow.contains("homeDayLabel(shownKey.date, viewModel.today())"))
+        // The day's name follows the day picked at once; the panel follows the summary, a frame or two later
+        assertTrue(dayRow.contains("targetState = pickedDate,"))
+        assertTrue(dayRow.contains("homeDayLabel(namedDate, viewModel.today())"))
+        assertTrue(home.contains("val pickedDate by viewModel.selectedDate.collectAsState()"))
         // Both carets still step a day with a tick
         assertEquals(2, Regex("""haptics\.tick\(\)""").findAll(dayRow).count())
+    }
+
+    // Every action on the page uses the day picked in the ViewModel, the day the header names; a row uses its entry's own day
+    @Test
+    fun everyActionOnThePageUsesTheDayPicked() {
+        val home = source("feature/dashboard/HomeScreen.kt")
+        val screen = home.substring(home.indexOf("fun HomeScreen("), home.indexOf("private fun DoneLoggingControl("))
+
+        assertTrue(screen.contains("onOpenWater = { onNavigateToWater(pickedDate.toEpochDay()) },"))
+        assertTrue(screen.contains("onIconClick = { onNavigateToWeight(pickedDate.toEpochDay()) },"))
+        assertTrue(screen.contains("onAction = { onLogWeight(pickedDate.toEpochDay()) },"))
+        assertTrue(screen.contains("initialDate = pickedDate,"))
+        assertTrue(screen.contains("onNavigateToDetail(entry.food.id, meal.type, entry.date.toEpochDay(), entry.id)"))
+        // The meal's "+" and the empty tile: the ViewModel's day for a new log (null on today, BUG-040)
+        assertEquals(2, Regex("""onAddFoodClick = \{ onNavigateToSearch\(meal\.type, viewModel\.dateForNewLog\(\)\?\.toEpochDay\(\)\) \}""").findAll(screen).count())
+        // The list's own day is only for what belongs to the list: no action passes it on
+        assertFalse(screen.contains("selectedDate.toEpochDay()"))
+        // The done control shows the mark of the day the list shows, and a tap while the list is behind marks nothing
+        assertTrue(screen.contains("val dayFinished = selectedDate in finishedDays"))
+        assertTrue(screen.contains("onToggle = { if (selectedDate == pickedDate) viewModel.onToggleDayFinished() },"))
+        assertFalse(screen.contains("viewModel.isDayFinished"))
     }
 
     @Test
