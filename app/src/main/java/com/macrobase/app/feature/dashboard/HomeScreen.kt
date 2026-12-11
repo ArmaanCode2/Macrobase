@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.dashboard
 
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import com.macrobase.app.core.util.SafeWrites
 import kotlin.math.abs
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
@@ -346,19 +349,30 @@ class HomeViewModel(
         val prefs = preferencesRepository ?: return
         val date = _selectedDate.value
         if (!canMarkDayFinished(date, today())) return
-        writes.launch {
+        var marked = false
+        writes.launch(onSaved = { if (marked) _dayMarkedDone.tryEmit(Unit) }) {
             val finished = date in prefs.observeFinishedDays().first()
-            prefs.setDayFinished(date, !finished)
+            val saved = prefs.setDayFinished(date, !finished)
+            marked = saved && !finished
         }
     }
+
+    private val _dayMarkedDone = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * One event each time a day was marked "Done logging" and the mark was saved, for Home's
+     * "done" tick. Taking a mark off, a save that failed and a day shown already marked send none.
+     */
+    val dayMarkedDone: SharedFlow<Unit> = _dayMarkedDone.asSharedFlow()
 
     fun setRevealedEntry(entryId: Long?) {
         _revealedEntryId.value = entryId
     }
 
-    fun deleteEntry(entryId: Long) {
+    /** [onDeleted] runs once the entry is gone; a delete that failed shows its message instead. */
+    fun deleteEntry(entryId: Long, onDeleted: () -> Unit = {}) {
         _revealedEntryId.value = null
-        writes.launch { deleteDiaryEntryUseCase(entryId) }
+        writes.launch(onSaved = onDeleted) { deleteDiaryEntryUseCase(entryId) }
     }
 
     fun copyEntry(entry: DiaryEntry) {
@@ -463,6 +477,11 @@ fun HomeScreen(
     val profile by viewModel.homeProfile.collectAsState()
     val revealedEntryId by viewModel.revealedEntryId.collectAsState()
     val dayFinished by viewModel.isDayFinished.collectAsState()
+    val haptics = rememberMbHaptics()
+    // A day marked "Done logging" is felt once its mark is saved
+    LaunchedEffect(viewModel) {
+        viewModel.dayMarkedDone.collect { haptics.confirm() }
+    }
 
     var selectedMealForInfo by remember { mutableStateOf<Meal?>(null) }
     var showDailySummary by remember { mutableStateOf(false) }
@@ -511,10 +530,13 @@ fun HomeScreen(
                                 onDragStart = { dragX = 0f },
                                 onDragCancel = { dragX = 0f },
                                 onDragEnd = {
-                                    when (daySwipeStep(dragX, threshold)) {
+                                    val step = daySwipeStep(dragX, threshold)
+                                    when (step) {
                                         1 -> viewModel.onNextDay()
                                         -1 -> viewModel.onPreviousDay()
                                     }
+                                    // The day stepped to is felt; a swipe too short to count is not
+                                    if (step != 0) haptics.tick()
                                     dragX = 0f
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
@@ -540,7 +562,10 @@ fun HomeScreen(
                     MbIconButton(
                         icon = Ph.CaretLeft.light,
                         contentDescription = "Previous day",
-                        onClick = { viewModel.onPreviousDay() },
+                        onClick = {
+                            viewModel.onPreviousDay()
+                            haptics.tick()
+                        },
                         size = 40.dp,
                         iconSize = 18.dp
                     )
@@ -560,7 +585,10 @@ fun HomeScreen(
                     MbIconButton(
                         icon = Ph.CaretRight.light,
                         contentDescription = "Next day",
-                        onClick = { viewModel.onNextDay() },
+                        onClick = {
+                            viewModel.onNextDay()
+                            haptics.tick()
+                        },
                         size = 40.dp,
                         iconSize = 18.dp
                     )
@@ -589,7 +617,7 @@ fun HomeScreen(
                                 viewModel.setRevealedEntry(null)
                                 onNavigateToDetail(entry.food.id, meal.type, selectedDate.toEpochDay(), entry.id)
                             },
-                            onDelete = { viewModel.deleteEntry(entry.id) },
+                            onDelete = { viewModel.deleteEntry(entry.id) { haptics.confirm() } },
                             onCopy = { viewModel.copyEntry(entry) },
                             modifier = Modifier.padding(top = if (position == 0) 0.dp else 8.dp)
                         )
@@ -619,7 +647,13 @@ fun HomeScreen(
                     WaterQuickCard(
                         unitSystem = profile.unitSystem,
                         onOpenWater = { onNavigateToWater(selectedDate.toEpochDay()) },
-                        onQuickAdd = { onAdded -> viewModel.quickAddWater(onAdded) },
+                        onQuickAdd = { onAdded ->
+                            // Saved: the tick, then the card's "Added"
+                            viewModel.quickAddWater {
+                                haptics.confirm()
+                                onAdded()
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     TrackerCard(

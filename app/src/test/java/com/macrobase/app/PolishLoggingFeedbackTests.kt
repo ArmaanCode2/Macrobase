@@ -16,6 +16,13 @@ import com.macrobase.app.domain.model.basket.BasketItem
 import com.macrobase.app.domain.repository.DailyMacroAggregation
 import com.macrobase.app.domain.repository.DiaryRepository
 import com.macrobase.app.domain.repository.FoodRepository
+import com.macrobase.app.domain.repository.PreferencesRepository
+import com.macrobase.app.domain.model.UserPreferences
+import com.macrobase.app.domain.usecase.GetDailyDiaryUseCase
+import com.macrobase.app.feature.dashboard.HomeViewModel
+import com.macrobase.app.testutil.MutableTestClock
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.macrobase.app.domain.usecase.CalculateNutritionForServingUseCase
 import com.macrobase.app.domain.usecase.DeleteDiaryEntryUseCase
 import com.macrobase.app.domain.usecase.GetDiaryEntryUseCase
@@ -327,6 +334,81 @@ class PolishLoggingFeedbackTests {
     }
 
     // ---------------------------------------------------------------------------------------
+    // Home: what is felt, and only once it is saved
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun anEntryDeletedOnHomeIsConfirmedOnceItIsGone() = runTest(testDispatcher) {
+        val diary = RecordingDiary()
+        val vm = home(diary)
+        var deleted = 0
+
+        vm.deleteEntry(5L) { deleted++ }
+        assertEquals(0, deleted)
+        advanceUntilIdle()
+
+        assertEquals(1, deleted)
+    }
+
+    @Test
+    fun anEntryThatCouldNotBeDeletedIsNotConfirmed() = runTest(testDispatcher) {
+        val diary = RecordingDiary().apply { failDeletes = true }
+        val vm = home(diary)
+        var deleted = 0
+
+        vm.deleteEntry(5L) { deleted++ }
+        advanceUntilIdle()
+
+        assertEquals(0, deleted)
+        assertTrue(vm.writes.error.value != null)
+    }
+
+    @Test
+    fun markingADayDoneIsReportedOnceAndTakingTheMarkOffIsNot() = runTest(testDispatcher) {
+        val prefs = FinishedDaysPrefs()
+        val vm = home(RecordingDiary(), prefs)
+        var marked = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.dayMarkedDone.collect { marked++ } }
+
+        vm.onToggleDayFinished()
+        advanceUntilIdle()
+        assertEquals(setOf(today), prefs.days.value)
+        assertEquals(1, marked)
+
+        // "Undo" takes the mark off: nothing was done, so nothing is felt
+        vm.onToggleDayFinished()
+        advanceUntilIdle()
+        assertTrue(prefs.days.value.isEmpty())
+        assertEquals(1, marked)
+    }
+
+    @Test
+    fun aMarkThatCouldNotBeSavedIsNotReported() = runTest(testDispatcher) {
+        val vm = home(RecordingDiary(), FailingPrefs())
+        var marked = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.dayMarkedDone.collect { marked++ } }
+
+        vm.onToggleDayFinished()
+        advanceUntilIdle()
+
+        assertEquals(0, marked)
+        assertTrue(vm.writes.error.value != null)
+    }
+
+    @Test
+    fun steppingToADayThatIsAlreadyDoneReportsNothing() = runTest(testDispatcher) {
+        val prefs = FinishedDaysPrefs(days = setOf(today.minusDays(1)))
+        val vm = home(RecordingDiary(), prefs)
+        var marked = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.dayMarkedDone.collect { marked++ } }
+
+        vm.onPreviousDay()
+        advanceUntilIdle()
+
+        assertEquals(0, marked)
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Where the message sits
     // ---------------------------------------------------------------------------------------
 
@@ -414,6 +496,24 @@ class PolishLoggingFeedbackTests {
             BasketItem.create(rice, rice.servings[0], 1.0, rice.nutrition, date, meal).also { basket.addItem(it) }
     }
 
+    private fun home(diary: RecordingDiary, prefs: PreferencesRepository? = null) = HomeViewModel(
+        getDailyDiaryUseCase = GetDailyDiaryUseCase(diary),
+        deleteDiaryEntryUseCase = DeleteDiaryEntryUseCase(diary),
+        addFoodToBasketUseCase = AddFoodToBasketUseCase(InMemoryBasketRepository()),
+        clock = MutableTestClock(today),
+        preferencesRepository = prefs
+    )
+
+    /** Marks that cannot be read or saved, as when the disk is full. */
+    private class FailingPrefs : PreferencesRepository {
+        override suspend fun getPreferences() = UserPreferences()
+        override fun observePreferences(): Flow<UserPreferences> = MutableStateFlow(UserPreferences())
+        override suspend fun updatePreferences(preferences: UserPreferences) {}
+        override fun observeFinishedDays(): Flow<Set<LocalDate>> = flowOf(emptySet())
+        override suspend fun setDayFinished(date: LocalDate, finished: Boolean): Boolean =
+            throw IllegalStateException("disk is full")
+    }
+
     private inner class BasketEnv {
         val basket = InMemoryBasketRepository()
         val diary = RecordingDiary()
@@ -441,6 +541,7 @@ class PolishLoggingFeedbackTests {
     private class RecordingDiary : DiaryRepository {
         val entries = mutableListOf<DiaryEntry>()
         var failNextInserts = 0
+        var failDeletes = false
 
         override suspend fun addEntries(entries: List<DiaryEntry>) {
             if (failNextInserts > 0) {
@@ -460,6 +561,7 @@ class PolishLoggingFeedbackTests {
         override suspend fun getEntryById(entryId: Long) = entries.firstOrNull { it.id == entryId }
         override suspend fun updateEntry(entry: DiaryEntry) {}
         override suspend fun deleteEntry(entryId: Long) {
+            if (failDeletes) throw IllegalStateException("database is full")
             entries.removeAll { it.id == entryId }
         }
         override suspend fun getMonthlyAdherence(year: Int, month: Int) = emptyList<CalendarDaySummary>()

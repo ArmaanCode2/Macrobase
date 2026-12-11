@@ -917,7 +917,10 @@ fun FoodDetailScreen(
                             onTextChange = { viewModel.onQuantityChange(it) },
                             onStep = { delta ->
                                 val current = parseQuantityInput(uiState.quantityInputText) ?: 0.0
-                                viewModel.onQuantityChange(formatQuantityForInput(steppedQuantity(current, delta)))
+                                val stepped = steppedQuantity(current, delta)
+                                // A step is felt when the amount moves; minus at 0 moves nothing
+                                if (stepped != current) haptics.tick()
+                                viewModel.onQuantityChange(formatQuantityForInput(stepped))
                             }
                         )
                         if (uiState.quantityError == null) {
@@ -1001,7 +1004,11 @@ fun FoodDetailScreen(
                                     confirmText = "Delete",
                                     onConfirm = {
                                         confirmingDelete = false
-                                        viewModel.deleteEntry { onNavigateBack() }
+                                        // Deleted: the tick, then the screen closes
+                                        viewModel.deleteEntry {
+                                            haptics.confirm()
+                                            onNavigateBack()
+                                        }
                                     },
                                     onDismiss = { confirmingDelete = false }
                                 )

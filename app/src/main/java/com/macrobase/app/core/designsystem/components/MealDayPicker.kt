@@ -79,6 +79,16 @@ fun MealAndDayPicker(
     showDays: Boolean = true
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
+    // A meal or a day picked is felt, and only when it changes the choice
+    val haptics = rememberMbHaptics()
+    val pickMeal: (MealType) -> Unit = { meal ->
+        if (meal != selectedMeal) haptics.tick()
+        onMealSelected(meal)
+    }
+    val pickDate: (LocalDate) -> Unit = { date ->
+        if (date != selectedDate) haptics.tick()
+        onDateSelected(date)
+    }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (header != null) {
@@ -100,7 +110,7 @@ fun MealAndDayPicker(
                     PickerButton(
                         text = mealLabel(meal),
                         isSelected = meal == selectedMeal,
-                        onClick = { onMealSelected(meal) }
+                        onClick = { pickMeal(meal) }
                     )
                 }
             }
@@ -117,8 +127,8 @@ fun MealAndDayPicker(
             val isToday = selectedDate == today
             val isOther = selectedDate != null && !isYesterday && !isToday
 
-            PickerButton(text = "Yesterday", isSelected = isYesterday, onClick = { onDateSelected(today.minusDays(1)) })
-            PickerButton(text = "Today", isSelected = isToday, onClick = { onDateSelected(today) })
+            PickerButton(text = "Yesterday", isSelected = isYesterday, onClick = { pickDate(today.minusDays(1)) })
+            PickerButton(text = "Today", isSelected = isToday, onClick = { pickDate(today) })
             PickerButton(
                 text = selectedDate?.takeIf { isOther }?.let { AppDates.day(it, today) } ?: "Choose a day",
                 isSelected = isOther,
@@ -130,7 +140,7 @@ fun MealAndDayPicker(
     if (showDatePicker) {
         MbDatePickerDialog(
             initialDate = selectedDate ?: today,
-            onDateSelected = onDateSelected,
+            onDateSelected = pickDate,
             onDismiss = { showDatePicker = false }
         )
     }
