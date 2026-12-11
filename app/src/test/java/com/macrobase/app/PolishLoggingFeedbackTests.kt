@@ -22,10 +22,15 @@ import com.macrobase.app.domain.usecase.GetDiaryEntryUseCase
 import com.macrobase.app.domain.usecase.GetFoodDetailsUseCase
 import com.macrobase.app.domain.usecase.UpdateDiaryEntryUseCase
 import com.macrobase.app.domain.usecase.basket.AddFoodToBasketUseCase
+import com.macrobase.app.domain.usecase.basket.ClearBasketUseCase
+import com.macrobase.app.domain.usecase.basket.CommitBasketUseCase
 import com.macrobase.app.domain.usecase.basket.CommitSingleBasketItemUseCase
 import com.macrobase.app.domain.usecase.basket.GetBasketItemsUseCase
 import com.macrobase.app.domain.usecase.basket.RemoveBasketItemUseCase
+import com.macrobase.app.domain.usecase.basket.UpdateAllBasketItemsUseCase
 import com.macrobase.app.domain.usecase.basket.UpdateBasketItemUseCase
+import com.macrobase.app.feature.basket.BasketViewModel
+import com.macrobase.app.feature.basket.basketLoggedMessage
 import com.macrobase.app.feature.detail.FoodDetailDone
 import com.macrobase.app.feature.detail.FoodDetailViewModel
 import com.macrobase.app.feature.detail.foodDetailDoneActionLabel
@@ -276,6 +281,52 @@ class PolishLoggingFeedbackTests {
     }
 
     // ---------------------------------------------------------------------------------------
+    // The basket's "Log N foods"
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun theBasketsConfirmationCountsItsFoods() {
+        assertEquals("Logged 1 food to your diary", basketLoggedMessage(1))
+        assertEquals("Logged 3 foods to your diary", basketLoggedMessage(3))
+        assertEquals("Logged 12 foods to your diary", basketLoggedMessage(12))
+    }
+
+    @Test
+    fun loggingTheBasketHandsBackHowManyFoodsWentIn() = runTest(testDispatcher) {
+        val env = BasketEnv()
+        env.add(MealType.BREAKFAST)
+        env.add(MealType.LUNCH)
+        env.add(MealType.DINNER)
+
+        val logged = mutableListOf<Int>()
+        var errors = 0
+        env.viewModel.submitBasket(onSuccess = { logged += it }, onError = { errors++ })
+        // A second tap while the first is still logging
+        env.viewModel.submitBasket(onSuccess = { logged += it }, onError = { errors++ })
+        advanceUntilIdle()
+
+        assertEquals(listOf(3), logged)
+        assertEquals(0, errors)
+        assertEquals(3, env.diary.entries.size)
+    }
+
+    @Test
+    fun aBasketThatFailsToLogConfirmsNothingAndReportsTheFailureOnce() = runTest(testDispatcher) {
+        val env = BasketEnv()
+        env.add(MealType.BREAKFAST)
+        env.diary.failNextInserts = 1
+
+        val logged = mutableListOf<Int>()
+        var errors = 0
+        env.viewModel.submitBasket(onSuccess = { logged += it }, onError = { errors++ })
+        advanceUntilIdle()
+
+        assertTrue(logged.isEmpty())
+        assertEquals(1, errors)
+        assertEquals(1, env.basket.items.value.size)
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Where the message sits
     // ---------------------------------------------------------------------------------------
 
@@ -361,6 +412,24 @@ class PolishLoggingFeedbackTests {
 
         fun basketItem(meal: MealType, date: LocalDate): BasketItem =
             BasketItem.create(rice, rice.servings[0], 1.0, rice.nutrition, date, meal).also { basket.addItem(it) }
+    }
+
+    private inner class BasketEnv {
+        val basket = InMemoryBasketRepository()
+        val diary = RecordingDiary()
+        val viewModel = BasketViewModel(
+            getBasketItemsUseCase = GetBasketItemsUseCase(basket),
+            removeBasketItemUseCase = RemoveBasketItemUseCase(basket),
+            updateBasketItemUseCase = UpdateBasketItemUseCase(basket),
+            updateAllBasketItemsUseCase = UpdateAllBasketItemsUseCase(basket),
+            clearBasketUseCase = ClearBasketUseCase(basket),
+            commitBasketUseCase = CommitBasketUseCase(basket, diary),
+            calculateNutritionForServingUseCase = CalculateNutritionForServingUseCase()
+        )
+
+        fun add(meal: MealType) {
+            basket.addItem(BasketItem.create(rice, rice.servings[0], 1.0, rice.nutrition, today, meal))
+        }
     }
 
     private class SettableClock(var now: Instant) : Clock() {

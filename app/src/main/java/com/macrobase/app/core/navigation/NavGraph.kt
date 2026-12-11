@@ -233,6 +233,9 @@ fun NavGraph(
             val dateEpochDayArg = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()
             val mealType = mealTypeArg?.let { runCatching { MealType.valueOf(it) }.getOrNull() }
             val viewModel: SearchViewModel = koinViewModel()
+            // The basket's count for the header's button, as Home gets it
+            val basketViewModel: com.macrobase.app.feature.basket.BasketViewModel = koinViewModel()
+            val basketItems by basketViewModel.items.collectAsState()
             SearchScreen(
                 viewModel = viewModel,
                 mealType = mealType,
@@ -243,7 +246,9 @@ fun NavGraph(
                 onCreateCustomFood = {
                     navController.navigate(Screen.EditCustomFood.createRoute())
                 },
-                onNavigateBack = { navController.popIfCurrent(backStackEntry) }
+                onNavigateBack = { navController.popIfCurrent(backStackEntry) },
+                basketCount = basketItems.size,
+                onOpenBasket = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } }
             )
         }
 

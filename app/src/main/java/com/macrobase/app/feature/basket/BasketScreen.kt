@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import com.macrobase.app.core.navigation.ReportPinnedBottomBar
 import androidx.compose.ui.layout.onSizeChanged
 import com.macrobase.app.core.util.AppDates
@@ -116,6 +117,10 @@ import kotlin.math.roundToInt
 /** "Log 1 food" or "Log 3 foods". */
 internal fun basketLogLabel(count: Int): String = if (count == 1) "Log 1 food" else "Log $count foods"
 
+/** The confirmation once the basket is logged: "Logged 1 food to your diary" or "Logged 3 foods to your diary". */
+internal fun basketLoggedMessage(count: Int): String =
+    if (count == 1) "Logged 1 food to your diary" else "Logged $count foods to your diary"
+
 /**
  * The When table's header for the basket, in sentence case: "Log to Breakfast, Today", or which
  * part is mixed when the items differ.
@@ -149,6 +154,8 @@ fun BasketScreen(
     val isSubmitting by viewModel.isSubmitting.collectAsState()
     val submitError by viewModel.submitError.collectAsState()
     val clearRequest by viewModel.pendingClear.request.collectAsState()
+    val messages = LocalMbMessages.current
+    val haptics = rememberMbHaptics()
 
     if (clearRequest != null) {
         MbConfirmDialog(
@@ -311,8 +318,17 @@ fun BasketScreen(
                         MbButton(
                             text = basketLogLabel(items.size),
                             onClick = {
-                                // A failure shows above the button through submitError
-                                viewModel.submitBasket(onSuccess = onNavigateToDashboard)
+                                viewModel.submitBasket(
+                                    // Logged: the message and the tick, then Home. The message is the
+                                    // scaffold's, so it stays up there
+                                    onSuccess = { logged ->
+                                        messages.show(basketLoggedMessage(logged))
+                                        haptics.confirm()
+                                        onNavigateToDashboard()
+                                    },
+                                    // A failure shows above the button through submitError, and is felt
+                                    onError = { haptics.reject() }
+                                )
                             },
                             enabled = !isSubmitting && invalidQuantityIds.isEmpty(),
                             modifier = Modifier.weight(1f)

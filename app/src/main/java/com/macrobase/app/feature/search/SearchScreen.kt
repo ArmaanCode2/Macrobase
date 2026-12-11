@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.search
 
+import com.macrobase.app.core.designsystem.components.MbBasketButton
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -197,7 +198,10 @@ fun SearchScreen(
     onFoodClick: (Long, MealType, Long?) -> Unit,
     onCreateCustomFood: () -> Unit,
     modifier: Modifier = Modifier,
-    onNavigateBack: () -> Unit = {}
+    onNavigateBack: () -> Unit = {},
+    /** How many foods wait in the basket, for the header's basket button. */
+    basketCount: Int = 0,
+    onOpenBasket: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val date = if (dateEpochDay != null) LocalDate.ofEpochDay(dateEpochDay) else LocalDate.now()
@@ -216,7 +220,7 @@ fun SearchScreen(
             .fillMaxSize()
             .imePadding()
     ) {
-        // 1. The header: back, then the search field with its clear button
+        // 1. The header: back, the search field with its clear button, then the basket
         SearchHeader(
             query = uiState.searchQuery,
             placeholder = "Search foods for ${mealLabel(uiState.targetMealType)}\u2026",
@@ -224,7 +228,9 @@ fun SearchScreen(
             scrolled = scrolled,
             onQueryChange = { viewModel.onQueryChange(it) },
             onClear = { viewModel.onClearQuery() },
-            onBack = onNavigateBack
+            onBack = onNavigateBack,
+            basketCount = basketCount,
+            onOpenBasket = onOpenBasket
         )
 
         // 2. Results / Empty / No-Results States driven by explicit SearchContentState
@@ -336,8 +342,9 @@ private fun SearchSectionHeading(text: String) {
 
 /**
  * Search's pinned header: the back circle, then the search field as a pill with its clear button
- * and, for a search that is still running, a spinner beside it. It gets the header band once the
- * list scrolls under it.
+ * and, for a search that is still running, a spinner beside it, then the basket with its count, so
+ * foods added from here can be reviewed and logged without going back. It gets the header band
+ * once the list scrolls under it.
  */
 @Composable
 private fun SearchHeader(
@@ -347,7 +354,9 @@ private fun SearchHeader(
     scrolled: Boolean,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    basketCount: Int,
+    onOpenBasket: () -> Unit
 ) {
     // Opened to search: the field takes focus and the keyboard opens without a second tap
     val searchFocus = rememberSearchFocus()
@@ -441,5 +450,6 @@ private fun SearchHeader(
                 )
             }
         }
+        MbBasketButton(count = basketCount, onClick = onOpenBasket)
     }
 }
