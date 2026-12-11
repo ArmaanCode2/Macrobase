@@ -1,5 +1,30 @@
 package com.macrobase.app.feature.scanner
 
+import kotlinx.coroutines.launch
+import com.macrobase.app.core.designsystem.components.rememberReducedMotion
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.core.designsystem.components.mbClickable
+import com.macrobase.app.core.designsystem.components.innerTopHighlight
+import com.macrobase.app.core.designsystem.components.MbPanel
+import com.macrobase.app.core.designsystem.components.MbMotion
+import com.macrobase.app.core.designsystem.components.MbIconButton
+import com.macrobase.app.core.designsystem.components.MbIcon
+import com.macrobase.app.core.designsystem.components.MbChip
+import com.macrobase.app.core.designsystem.Ph
+import com.macrobase.app.core.designsystem.AppBrushes
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.annotation.DrawableRes
 import com.macrobase.app.core.designsystem.components.MbButtonKind
 import com.macrobase.app.core.designsystem.components.MbButton
 import android.Manifest
@@ -28,7 +53,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,28 +65,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +106,6 @@ import com.macrobase.app.core.designsystem.AppColors
 import com.macrobase.app.core.designsystem.AppShapes
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
-import com.macrobase.app.core.designsystem.Dimensions
 import com.macrobase.app.domain.model.scanner.NutritionLabelDraft
 
 
@@ -175,6 +180,12 @@ fun NutritionLabelScannerScreen(
     var imageCaptureUseCase by remember { mutableStateOf<ImageCapture?>(null) }
     var isCaptureInProgress by remember { mutableStateOf(false) }
 
+    // The shutter's feedback: a tick, and the picture blinking black (nothing moves with animations removed)
+    val haptics = rememberMbHaptics()
+    val reducedMotion = rememberReducedMotion()
+    val shutterBlink = remember { Animatable(0f) }
+    val blinkScope = rememberCoroutineScope()
+
     DisposableEffect(lifecycleOwner) {
         onDispose {
             try {
@@ -192,7 +203,7 @@ fun NutritionLabelScannerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(AppColors.Background)
     ) {
         if (hasCameraPermission) {
             // 1. CameraX PreviewView
@@ -256,6 +267,17 @@ fun NutritionLabelScannerScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
+            // The shutter's blink: the picture goes black and clears in about 140 ms. Its alpha is
+            // read while drawing, so the blink recomposes nothing; it takes no touches
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val alpha = shutterBlink.value
+                        if (alpha > 0f) drawRect(color = AppColors.Background, alpha = alpha)
+                    }
+            )
+
             // The camera could not start: a photo of the label still works (BUG-038)
             if (uiState.cameraUnavailable) {
                 Column(
@@ -268,7 +290,7 @@ fun NutritionLabelScannerScreen(
                     Text(
                         text = "The camera could not start.",
                         style = AppTypography.Header2,
-                        color = Color.White,
+                        color = AppColors.TextPrimary,
                         textAlign = TextAlign.Center
                     )
                     MbButton(
@@ -295,73 +317,48 @@ fun NutritionLabelScannerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
+                ScannerControl(
+                    icon = Ph.ArrowLeft.light,
+                    contentDescription = "Back",
                     onClick = onNavigateBack,
-                    enabled = !uiState.hasOpenModal,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(Color(0x66000000), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
-                    )
-                }
+                    enabled = !uiState.hasOpenModal
+                )
 
                 Text(
                     text = "Nutrition scanner",
                     style = AppTypography.Header2,
-                    color = Color.White
+                    color = AppColors.TextPrimary
                 )
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     // Photo from the gallery
-                    IconButton(
+                    ScannerControl(
+                        icon = Ph.Image.light,
+                        contentDescription = "Choose a photo",
                         onClick = { galleryLauncher.launch("image/*") },
                         // Also off while a camera capture is being handed over, before the overlay shows
-                        enabled = !uiState.isAnalyzing && !isCaptureInProgress && !uiState.hasOpenModal,
-                        modifier = Modifier
-                            .padding(end = AppSpacing.xs)
-                            .size(44.dp)
-                            .background(Color(0x66000000), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Image,
-                            contentDescription = "Choose a photo",
-                            tint = Color.White
-                        )
-                    }
+                        enabled = !uiState.isAnalyzing && !isCaptureInProgress && !uiState.hasOpenModal
+                    )
 
                     // Debug Mode Toggle: debug builds only, a released app never shows it
-                    if (com.macrobase.app.BuildConfig.DEBUG) IconButton(
+                    if (com.macrobase.app.BuildConfig.DEBUG) ScannerControl(
+                        icon = Ph.Info.light,
+                        contentDescription = "Debug Overlay",
                         onClick = { isDebugMode = !isDebugMode },
                         enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
-                        modifier = Modifier
-                            .padding(end = AppSpacing.xs)
-                            .size(44.dp)
-                            .background(if (isDebugMode) Color(0xCC00E676) else Color(0x66000000), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = "Debug Overlay",
-                            tint = if (isDebugMode) Color.Black else Color.White
-                        )
-                    }
+                        active = isDebugMode
+                    )
 
-                    IconButton(
+                    ScannerControl(
+                        icon = if (uiState.isTorchOn) Ph.Flashlight.regular else Ph.Flashlight.light,
+                        contentDescription = "Flash",
                         onClick = { viewModel.toggleTorch() },
                         enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(Color(0x66000000), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isTorchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                            contentDescription = "Flash",
-                            tint = if (uiState.isTorchOn) AppColors.MacroCarbs else Color.White
-                        )
-                    }
+                        active = uiState.isTorchOn
+                    )
                 }
             }
 
@@ -372,17 +369,16 @@ fun NutritionLabelScannerScreen(
                     .padding(top = 80.dp, start = AppSpacing.lg, end = AppSpacing.lg),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    color = Color(0x99000000),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(
-                        text = "Fill the box with the Nutrition Facts panel.",
-                        style = AppTypography.Body2,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.xs)
-                    )
-                }
+                Text(
+                    text = "Fill the box with the Nutrition Facts panel.",
+                    style = AppTypography.Body2,
+                    color = AppColors.TextPrimary,
+                    modifier = Modifier
+                        .clip(AppShapes.InputBox)
+                        .background(AppColors.Scrim)
+                        .border(1.dp, AppColors.Edge, AppShapes.InputBox)
+                        .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm)
+                )
             }
 
             // 5. Bottom Capture Button
@@ -396,21 +392,29 @@ fun NutritionLabelScannerScreen(
                 Text(
                     text = "Hold steady and tap to scan",
                     style = AppTypography.Caption,
-                    color = Color.White.copy(alpha = 0.8f)
+                    color = AppColors.TextSecondary
                 )
                 Spacer(modifier = Modifier.height(AppSpacing.md))
 
-                // Shutter Button
+                // Shutter Button: a light ring around the brand's green disc. It shrinks a little
+                // while pressed, as every control of the app does
                 val isShutterEnabled = shutterEnabled(uiState, cameraBound = imageCaptureUseCase != null, captureInProgress = isCaptureInProgress)
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(if (isShutterEnabled) AppColors.Primary else AppColors.TextDisabled)
-                        .clickable(enabled = isShutterEnabled) {
+                        .size(ShutterSize)
+                        .alpha(if (isShutterEnabled) 1f else 0.42f)
+                        .mbClickable(enabled = isShutterEnabled, pressedScale = shutterPressedScale(reducedMotion)) {
                             val capture = imageCaptureUseCase
                             if (capture != null && !isCaptureInProgress) {
                                 isCaptureInProgress = true
+                                // Felt and seen with the tap, before the camera answers
+                                haptics.tick()
+                                if (shutterBlinks(reducedMotion)) {
+                                    blinkScope.launch {
+                                        shutterBlink.snapTo(1f)
+                                        shutterBlink.animateTo(0f, tween(SHUTTER_BLINK_MS, easing = MbMotion.Ease))
+                                    }
+                                }
                                 android.util.Log.d("MacroBaseScanner", "STAGE: CAPTURE_BUTTON_PRESSED")
                                 capture.takePicture(
                                     ContextCompat.getMainExecutor(context),
@@ -445,22 +449,21 @@ fun NutritionLabelScannerScreen(
                                     }
                                 )
                             }
-                        },
+                        }
+                        .clip(CircleShape)
+                        .border(2.dp, AppColors.TextPrimary, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(ShutterDiscSize)
                             .clip(CircleShape)
-                            .background(Color.White),
+                            .background(AppBrushes.PrimaryButtonGradient)
+                            .innerTopHighlight(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CameraAlt,
-                            contentDescription = "Capture label",
-                            tint = AppColors.PrimaryDark,
-                            modifier = Modifier.size(32.dp)
-                        )
+                        // Dark ink on the green fill, as on the app's green buttons
+                        MbIcon(icon = Ph.Camera.regular, contentDescription = "Capture label", size = 30.dp, tint = AppColors.OnPrimary)
                     }
                 }
             }
@@ -499,13 +502,13 @@ fun NutritionLabelScannerScreen(
         // 6. Analyzing Loading Overlay
         AnimatedVisibility(
             visible = uiState.isAnalyzing,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(MbMotion.TabEnterMs, easing = MbMotion.Ease)),
+            exit = fadeOut(tween(MbMotion.ExitMs, easing = MbMotion.Ease))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xCC000000)),
+                    .background(AppColors.Background.copy(alpha = 0.8f)),
                 contentAlignment = Alignment.Center
             ) {
                 // Taps anywhere but Cancel stop here, so nothing underneath starts a second scan or
@@ -531,16 +534,18 @@ fun NutritionLabelScannerScreen(
                     Text(
                         text = "Analyzing nutrition label",
                         style = AppTypography.Header2,
-                        color = Color.White
+                        color = AppColors.TextPrimary
                     )
                     Text(
                         text = uiState.currentProcessingStep ?: "Running on-device recognition...",
                         style = AppTypography.Body2,
                         color = AppColors.TextSecondary
                     )
-                    TextButton(onClick = { viewModel.retryCapture() }) {
-                        Text("Cancel", color = Color.White)
-                    }
+                    MbButton(
+                        text = "Cancel",
+                        onClick = { viewModel.retryCapture() },
+                        kind = MbButtonKind.Secondary
+                    )
                 }
             }
         }
@@ -548,21 +553,12 @@ fun NutritionLabelScannerScreen(
         // 7. Image Quality Check Warning Modal
         uiState.qualityError?.let { error ->
             ScannerModal(onBack = { viewModel.dismissQualityError() }) {
-                Surface(
-                    color = AppColors.Surface,
-                    shape = AppShapes.Card,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                ScannerCard {
                     Column(
-                        modifier = Modifier.padding(AppSpacing.lg),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = AppColors.MacroCarbs,
-                            modifier = Modifier.size(40.dp)
-                        )
+                        MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 40.dp, tint = AppColors.MacroCarbs)
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         Text(
                             text = error.title,
@@ -597,21 +593,12 @@ fun NutritionLabelScannerScreen(
         // 8. No Text Detected Modal
         if (uiState.state is com.macrobase.app.domain.model.scanner.ScannerState.NoTextDetected) {
             ScannerModal(onBack = { viewModel.retryCapture() }) {
-                Surface(
-                    color = AppColors.Surface,
-                    shape = AppShapes.Card,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                ScannerCard {
                     Column(
-                        modifier = Modifier.padding(AppSpacing.lg),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = AppColors.MacroCarbs,
-                            modifier = Modifier.size(40.dp)
-                        )
+                        MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 40.dp, tint = AppColors.MacroCarbs)
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         Text(
                             text = "No readable text detected",
@@ -653,21 +640,12 @@ fun NutritionLabelScannerScreen(
         // 9. Parse Failed (No Nutrition Information Identified) Modal
         if (uiState.state is com.macrobase.app.domain.model.scanner.ScannerState.ParseFailed) {
             ScannerModal(onBack = { viewModel.retryCapture() }) {
-                Surface(
-                    color = AppColors.Surface,
-                    shape = AppShapes.Card,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                ScannerCard {
                     Column(
-                        modifier = Modifier.padding(AppSpacing.lg),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = AppColors.MacroCarbs,
-                            modifier = Modifier.size(40.dp)
-                        )
+                        MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 40.dp, tint = AppColors.MacroCarbs)
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         Text(
                             text = "Nutrition info not found",
@@ -723,21 +701,12 @@ fun NutritionLabelScannerScreen(
         // 11. Recognition Error Modal
         uiState.errorMessage?.let { errorMsg ->
             ScannerModal(onBack = { viewModel.retryCapture() }) {
-                Surface(
-                    color = AppColors.Surface,
-                    shape = AppShapes.Card,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                ScannerCard {
                     Column(
-                        modifier = Modifier.padding(AppSpacing.lg),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = AppColors.ProgressOver,
-                            modifier = Modifier.size(40.dp)
-                        )
+                        MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 40.dp, tint = AppColors.ProgressOver)
                         Spacer(modifier = Modifier.height(AppSpacing.sm))
                         Text(
                             text = "Recognition error",
@@ -790,7 +759,7 @@ fun ScannerFramingOverlay(modifier: Modifier = Modifier) {
 
         // Dark scrim around cutout
         drawRect(
-            color = Color(0x66000000),
+            color = AppColors.Background.copy(alpha = 0.4f),
             topLeft = Offset.Zero,
             size = size
         )
@@ -806,7 +775,7 @@ fun ScannerFramingOverlay(modifier: Modifier = Modifier) {
 
         // Subtle bounding guide stroke
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.3f),
+            color = AppColors.TextPrimary.copy(alpha = 0.3f),
             topLeft = Offset(guideLeft, guideTop),
             size = Size(guideWidth, guideHeight),
             cornerRadius = CornerRadius(cornerRadius, cornerRadius),
@@ -841,10 +810,15 @@ fun ScannerFramingOverlay(modifier: Modifier = Modifier) {
 @Composable
 private fun ScannerModal(onBack: () -> Unit, padding: Dp = AppSpacing.lg, content: @Composable BoxScope.() -> Unit) {
     BackHandler(onBack = onBack)
+    // The card fades in while growing from 96 % of its size; with animations removed it is simply there
+    val reducedMotion = rememberReducedMotion()
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(MbMotion.TabEnterMs, easing = MbMotion.Ease)) }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
+            // Read while drawing: the scrim darkens with the card, and the modal recomposes nothing
+            .drawBehind { drawRect(color = AppColors.Scrim, alpha = enter.value) }
     ) {
         // Behind the content as a sibling, so the modal's own buttons and scrolling get their touches first
         Box(
@@ -859,12 +833,107 @@ private fun ScannerModal(onBack: () -> Unit, padding: Dp = AppSpacing.lg, conten
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val progress = enter.value
+                    val scale = scannerModalScale(progress, reducedMotion)
+                    alpha = progress
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .padding(padding),
             contentAlignment = Alignment.Center,
             content = content
         )
     }
 }
+
+/**
+ * A control over the camera picture: the app's outlined round button, 48 dp, on a dark disc so it
+ * reads over whatever the camera shows. [active] (the flash is on) fills it green with dark ink.
+ */
+@Composable
+private fun ScannerControl(
+    @DrawableRes icon: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    active: Boolean = false
+) {
+    MbIconButton(
+        icon = icon,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = Modifier.background(if (active) AppColors.Primary else AppColors.Scrim, CircleShape),
+        size = ScannerControlSize,
+        tint = AppColors.OnPrimary,
+        outlined = !active,
+        enabled = enabled
+    )
+}
+
+/**
+ * A card of the scanner (a result to review, or why there is none): the app's panel on the sheet's
+ * fill, so the camera picture does not show through it.
+ */
+@Composable
+private fun ScannerCard(
+    modifier: Modifier = Modifier,
+    contentPadding: Dp = AppSpacing.lg,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    MbPanel(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(AppColors.SheetFill, AppShapes.Card),
+        contentPadding = PaddingValues(contentPadding),
+        content = content
+    )
+}
+
+/** A tinted note inside a scanner card: a warning, an error or what was done to the values. */
+@Composable
+private fun ScannerNote(
+    tint: Color,
+    contentPadding: PaddingValues = PaddingValues(AppSpacing.sm),
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.InputBox)
+            .background(tint.copy(alpha = 0.13f))
+            .border(1.dp, tint.copy(alpha = 0.3f), AppShapes.InputBox)
+            .padding(contentPadding)
+    ) {
+        content()
+    }
+}
+
+/** The smallest touch target of the scanner's own controls. */
+private val ScannerControlSize = 48.dp
+
+/** The shutter: its ring, and the green disc inside it. */
+private val ShutterSize = 72.dp
+private val ShutterDiscSize = 58.dp
+
+/** How long the picture takes to clear after the shutter's blink: the app's quick way out, 140 ms. */
+internal const val SHUTTER_BLINK_MS = MbMotion.ExitMs
+
+/** Whether taking a picture blinks the screen: not with animations removed in the system. */
+internal fun shutterBlinks(reducedMotion: Boolean): Boolean = !reducedMotion
+
+/** How far the shutter shrinks while pressed; it stays as it is with animations removed. */
+internal fun shutterPressedScale(reducedMotion: Boolean): Float = if (reducedMotion) 1f else 0.92f
+
+/** The smallest a scanner card is while it comes in. */
+internal const val SCANNER_MODAL_START_SCALE = 0.96f
+
+/**
+ * A scanner card's size at [progress] (0 to 1) of its way in: from 96 % to full size. With
+ * animations removed it is full size throughout, and only its fade is left.
+ */
+internal fun scannerModalScale(progress: Float, reducedMotion: Boolean): Float =
+    if (reducedMotion) 1f else SCANNER_MODAL_START_SCALE + (1f - SCANNER_MODAL_START_SCALE) * progress.coerceIn(0f, 1f)
 
 @Composable
 fun CameraPermissionDeniedContent(
@@ -889,12 +958,7 @@ fun CameraPermissionDeniedContent(
             verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
             modifier = Modifier.padding(AppSpacing.md)
         ) {
-            Icon(
-                imageVector = Icons.Default.PhotoCamera,
-                contentDescription = null,
-                tint = AppColors.TextSecondary,
-                modifier = Modifier.size(64.dp)
-            )
+            MbIcon(icon = Ph.Camera.light, contentDescription = null, size = 64.dp, tint = AppColors.TextSecondary)
 
             Text(
                 text = "Camera permission required",
@@ -969,6 +1033,7 @@ private fun jpegFrame(image: ImageProxy): JpegFrame? {
  * Allows inspecting uncertain fields, toggling dual-basis columns (Per 100g vs Per Serving),
  * viewing OCR source snippets, and confirming before populating the Custom Food form.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NutritionLabelReviewModal(
     draft: com.macrobase.app.domain.model.scanner.NutritionLabelDraft,
@@ -996,16 +1061,10 @@ fun NutritionLabelReviewModal(
 
     // Back is Retake here, as the modal's own button, so it never leaves the scanner (BUG-037)
     ScannerModal(onBack = onRetake, padding = AppSpacing.md) {
-        Surface(
-            color = AppColors.Surface,
-            shape = AppShapes.Card,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = AppSpacing.sm)
-        ) {
+        ScannerCard(modifier = Modifier.padding(vertical = AppSpacing.sm), contentPadding = AppSpacing.md) {
             Column(
                 modifier = Modifier
-                    .padding(AppSpacing.md)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -1023,31 +1082,22 @@ fun NutritionLabelReviewModal(
                 )
 
                 Spacer(modifier = Modifier.height(AppSpacing.sm))
-                Row(
-                    modifier = Modifier
-                        .background(AppColors.SurfaceAlt, RoundedCornerShape(20.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.Center
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
                 ) {
                     for (option in draft.outputBasisOptions) {
-                        val isSelected = selectedBasis == option
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) AppColors.Primary else Color.Transparent,
-                            modifier = Modifier.clickable { selectedBasis = option }
-                        ) {
-                            Text(
-                                text = when (option) {
-                                    com.macrobase.app.domain.model.scanner.NutritionBasis.PER_1_G -> "Per 1 g"
-                                    com.macrobase.app.domain.model.scanner.NutritionBasis.PER_SERVING -> "Per serving"
-                                    com.macrobase.app.domain.model.scanner.NutritionBasis.PER_100_ML -> "Per 100 ml"
-                                    else -> "Per 100 g"
-                                },
-                                style = AppTypography.Caption,
-                                color = if (isSelected) Color.White else AppColors.TextSecondary,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                        }
+                        MbChip(
+                            text = when (option) {
+                                com.macrobase.app.domain.model.scanner.NutritionBasis.PER_1_G -> "Per 1 g"
+                                com.macrobase.app.domain.model.scanner.NutritionBasis.PER_SERVING -> "Per serving"
+                                com.macrobase.app.domain.model.scanner.NutritionBasis.PER_100_ML -> "Per 100 ml"
+                                else -> "Per 100 g"
+                            },
+                            selected = selectedBasis == option,
+                            onClick = { selectedBasis = option }
+                        )
                     }
                 }
 
@@ -1076,21 +1126,9 @@ fun NutritionLabelReviewModal(
 
                 if (!draft.normalizationNote.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        color = AppColors.Success.copy(alpha = 0.1f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = AppColors.Success,
-                                modifier = Modifier.size(14.dp)
-                            )
+                    ScannerNote(tint = AppColors.Success, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            MbIcon(icon = Ph.Info.light, contentDescription = null, size = 14.dp, tint = AppColors.Success)
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
                                 text = draft.normalizationNote,
@@ -1110,14 +1148,20 @@ fun NutritionLabelReviewModal(
                 ) {
                     for ((name, parsed, key) in nutrientItems) {
                         val isExpanded = expandedFieldKey == key
-                        Surface(
-                            color = AppColors.SurfaceAlt,
-                            shape = RoundedCornerShape(14.dp),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .defaultMinSize(minHeight = ScannerControlSize)
+                                .mbClickable(
+                                    pressedScale = 0.985f,
+                                    onClickLabel = if (isExpanded) "Hide the source of $name" else "Show the source of $name"
+                                ) {
                                     expandedFieldKey = if (isExpanded) null else key
                                 }
+                                .clip(AppShapes.InputBox)
+                                .background(AppColors.RowFill)
+                                .border(1.dp, AppColors.Edge, AppShapes.InputBox),
+                            contentAlignment = Alignment.CenterStart
                         ) {
                             Column(modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = 8.dp)) {
                                 Row(
@@ -1145,46 +1189,40 @@ fun NutritionLabelReviewModal(
                                         // so a tick would claim one (BUG-041)
                                         if (parsed != null) {
                                             if (parsed.needsReview) {
-                                                Surface(
-                                                    color = AppColors.Warning.copy(alpha = 0.2f),
-                                                    shape = RoundedCornerShape(10.dp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(AppColors.WarningSurface)
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                                 ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Warning,
-                                                            contentDescription = null,
-                                                            tint = AppColors.Warning,
-                                                            modifier = Modifier.size(12.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.size(4.dp))
-                                                        Text(
-                                                            text = "Check",
-                                                            style = AppTypography.Caption,
-                                                            color = AppColors.Warning
-                                                        )
-                                                    }
+                                                    MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 12.dp, tint = AppColors.Warning)
+                                                    Spacer(modifier = Modifier.size(4.dp))
+                                                    Text(
+                                                        text = "Check",
+                                                        style = AppTypography.Caption,
+                                                        color = AppColors.Warning
+                                                    )
                                                 }
                                             }
                                         }
 
-                                        Icon(
-                                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                        MbIcon(
+                                            icon = if (isExpanded) Ph.CaretUp.light else Ph.CaretDown.light,
                                             contentDescription = null,
-                                            tint = AppColors.TextDisabled,
-                                            modifier = Modifier.size(16.dp)
+                                            size = 16.dp,
+                                            tint = AppColors.TextMuted
                                         )
                                     }
                                 }
 
                                 if (isExpanded && parsed != null) {
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Surface(
-                                        color = AppColors.Surface,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(AppColors.SurfaceAlt)
                                     ) {
                                         Column(modifier = Modifier.padding(8.dp)) {
                                             if (parsed.sourceValue != null) {
@@ -1233,23 +1271,14 @@ fun NutritionLabelReviewModal(
                 // Critical warnings first, every one of them, never cut off (BUG-042)
                 if (shown.criticalWarnings.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(AppSpacing.sm))
-                    Surface(
-                        color = AppColors.Error.copy(alpha = 0.13f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(AppSpacing.sm)) {
+                    ScannerNote(tint = AppColors.Error) {
+                        Column {
                             for (warn in shown.criticalWarnings) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(vertical = 2.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Error,
-                                        contentDescription = "Check this value",
-                                        tint = AppColors.Error,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    MbIcon(icon = Ph.WarningCircle.light, contentDescription = "Check this value", size = 14.dp, tint = AppColors.Error)
                                     Spacer(modifier = Modifier.size(6.dp))
                                     Text(
                                         text = warn,
@@ -1265,24 +1294,15 @@ fun NutritionLabelReviewModal(
                 if (draft.warnings.isNotEmpty()) {
                     var showAllWarnings by remember(draft) { mutableStateOf(false) }
                     Spacer(modifier = Modifier.height(AppSpacing.sm))
-                    Surface(
-                        color = AppColors.Warning.copy(alpha = 0.13f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(AppSpacing.sm)) {
+                    ScannerNote(tint = AppColors.Warning) {
+                        Column {
                             val shownWarnings = if (showAllWarnings) draft.warnings else draft.warnings.take(3)
                             for (warn in shownWarnings) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(vertical = 2.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = AppColors.Warning,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    MbIcon(icon = Ph.Info.light, contentDescription = null, size = 14.dp, tint = AppColors.Warning)
                                     Spacer(modifier = Modifier.size(6.dp))
                                     Text(
                                         text = warn,
@@ -1292,10 +1312,15 @@ fun NutritionLabelReviewModal(
                                 }
                             }
                             if (draft.warnings.size > 3) {
-                                TextButton(onClick = { showAllWarnings = !showAllWarnings }) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = ScannerControlSize)
+                                        .mbClickable(pressedScale = 0.98f) { showAllWarnings = !showAllWarnings },
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
                                     Text(
                                         text = if (showAllWarnings) "Show fewer" else "Show all (${draft.warnings.size})",
-                                        style = AppTypography.Caption,
+                                        style = AppTypography.Body2,
                                         color = AppColors.Primary
                                     )
                                 }
@@ -1350,7 +1375,7 @@ fun ScannerDebugOverlay(
             for (col in debugData.columns) {
                 val cx = col.centerX * scaleX
                 drawLine(
-                    color = Color(0xFF00E676),
+                    color = AppColors.Primary,
                     start = Offset(cx, 0f),
                     end = Offset(cx, canvasH),
                     strokeWidth = 3f
@@ -1361,7 +1386,7 @@ fun ScannerDebugOverlay(
             for (row in debugData.rows) {
                 val cy = row.centerY * scaleY
                 drawLine(
-                    color = Color(0xFF00E5FF),
+                    color = AppColors.WaterCyan,
                     start = Offset(0f, cy),
                     end = Offset(canvasW, cy),
                     strokeWidth = 2f
@@ -1376,7 +1401,7 @@ fun ScannerDebugOverlay(
                 val h = (tok.bottom - tok.top) * scaleY
 
                 drawRect(
-                    color = Color(0xFFFFD600),
+                    color = AppColors.MacroCarbs,
                     topLeft = Offset(l, t),
                     size = Size(w, h),
                     style = Stroke(width = 2f)
@@ -1385,34 +1410,34 @@ fun ScannerDebugOverlay(
         }
 
         // 4. Floating Diagnostic Summary Card
-        Surface(
-            color = Color(0xDD1E1E1E),
-            shape = RoundedCornerShape(14.dp),
+        Box(
             modifier = Modifier
                 .padding(top = 90.dp, start = 16.dp, end = 16.dp)
                 .fillMaxWidth()
+                .clip(AppShapes.InputBox)
+                .background(AppColors.Scrim)
         ) {
             Column(modifier = Modifier.padding(10.dp)) {
                 Text(
                     text = "SPATIAL GRID DEBUG OVERLAY",
                     style = AppTypography.Caption,
-                    color = Color(0xFF00E676)
+                    color = AppColors.Primary
                 )
                 Text(
                     text = "Columns (${debugData.columns.size}): " + debugData.columns.joinToString(", ") { it.name },
                     style = AppTypography.Caption,
-                    color = Color.White
+                    color = AppColors.TextPrimary
                 )
                 Text(
                     text = "Rows (${debugData.rows.size}): " + debugData.rows.take(6).joinToString(", ") { it.nutrientKey },
                     style = AppTypography.Caption,
-                    color = Color(0xFF00E5FF)
+                    color = AppColors.WaterCyan
                 )
                 if (debugData.servingSizeGrams != null) {
                     Text(
                         text = "Serving Size: ${debugData.servingSizeGrams}g (${debugData.servingSizeText ?: ""})",
                         style = AppTypography.Caption,
-                        color = Color(0xFFFFD600)
+                        color = AppColors.MacroCarbs
                     )
                 }
             }
