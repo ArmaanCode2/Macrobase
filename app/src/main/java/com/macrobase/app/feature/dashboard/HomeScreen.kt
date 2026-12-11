@@ -920,19 +920,11 @@ fun HomeScreen(
             meal = meal,
             day = meal.entries.firstOrNull()?.date ?: selectedDate,
             today = viewModel.today(),
+            // The sheet slides away after an action and then calls this; the actions only start their work
             onDismiss = { selectedMealForInfo = null },
-            onCopy = {
-                selectedMealForInfo = null
-                viewModel.copyMeal(meal)
-            },
-            onMove = { date, mealType ->
-                selectedMealForInfo = null
-                viewModel.moveMeal(meal, date, mealType)
-            },
-            onDelete = {
-                selectedMealForInfo = null
-                viewModel.deleteMeal(meal)
-            }
+            onCopy = { viewModel.copyMeal(meal) },
+            onMove = { date, mealType -> viewModel.moveMeal(meal, date, mealType) },
+            onDelete = { viewModel.deleteMeal(meal) }
         )
     }
 

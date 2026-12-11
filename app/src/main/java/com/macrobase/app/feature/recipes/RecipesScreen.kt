@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.core.designsystem.components.slideSheetAway
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import com.macrobase.app.core.designsystem.components.MbDialogButtonRow
 import com.macrobase.app.core.designsystem.components.MbDialog
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -31,7 +33,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Snackbar
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
@@ -74,8 +75,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,7 +94,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.core.designsystem.AppColors
-import com.macrobase.app.core.designsystem.AppShapes
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Dimensions
@@ -428,8 +426,8 @@ fun RecipesScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var recipeToLog by remember { mutableStateOf<Recipe?>(null) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val snackbarScope = rememberCoroutineScope()
+    // The app's shared message pill, above the dock: "added to basket" reads as every other confirmation does
+    val messages = LocalMbMessages.current
     val listState = rememberLazyListState()
     ReportContentScrolled(listState.rememberIsScrolled())
 
@@ -497,21 +495,6 @@ fun RecipesScreen(
                 }
             }
         }
-
-        // Above the dock, so "added to basket" is never hidden behind it
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = LocalDockInset.current)
-        ) { data ->
-            Snackbar(
-                snackbarData = data,
-                containerColor = AppColors.ToastFill,
-                contentColor = AppColors.ToastInk,
-                shape = AppShapes.CardSmall
-            )
-        }
     }
 
     // Log Recipe sheet: one action at a time, so a second tap before it closes never logs twice (BUG-011)
@@ -521,15 +504,10 @@ fun RecipesScreen(
             viewModel = viewModel,
             logMeal = logMeal,
             logDate = logDate,
+            // The sheet slides away after an action and then calls this, before what follows
             onDismiss = { recipeToLog = null },
-            onLogged = {
-                recipeToLog = null
-                onLogSuccess()
-            },
-            onAddedToBasket = { recipeName ->
-                recipeToLog = null
-                snackbarScope.launch { snackbarHostState.showSnackbar("$recipeName added to basket") }
-            }
+            onLogged = onLogSuccess,
+            onAddedToBasket = { recipeName -> messages.show("$recipeName added to basket") }
         )
     }
 }
@@ -538,6 +516,9 @@ fun RecipesScreen(
  * The recipe's log sheet: the meal, the number of servings, then "Add to basket" or "Log to diary".
  * The log goes to [logDate], or to today when it has none. It stays open while logging, so a failure
  * is shown here rather than lost.
+ *
+ * Once an action has worked the sheet slides away, then calls [onDismiss], then [onAddedToBasket]
+ * or [onLogged]: they say what follows and must not take the sheet off the screen themselves.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -553,14 +534,24 @@ private fun LogRecipeSheet(
     var selectedMeal by remember { mutableStateOf(logMeal ?: mealForTime(LocalTime.now())) }
     var servingsCount by remember { mutableStateOf("1") }
     var submitted by remember { mutableStateOf(false) }
+    // Set once an action has worked and the sheet is sliding away
+    var closing by remember { mutableStateOf(false) }
     var logError by remember { mutableStateOf<String?>(null) }
     val servings = parsePositiveQuantity(servingsCount)
     val today = LocalDate.now()
     val submittedNow by rememberUpdatedState(submitted)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { value -> value != SheetValue.Hidden || !submittedNow }
+        // A swipe or a tap outside does not close it while an action runs; the slide after the action does
+        confirmValueChange = { value -> value != SheetValue.Hidden || !submittedNow || closing }
     )
+    val scope = rememberCoroutineScope()
+    // The action has worked: the sheet slides away instead of vanishing, then [then] follows. The
+    // buttons stay off (submitted), so nothing acts twice while it slides
+    fun slideAwayThen(then: () -> Unit) {
+        closing = true
+        scope.launch { slideSheetAway(hide = { sheetState.hide() }, dismiss = onDismiss, then = then) }
+    }
 
     MbSheet(
         onDismiss = { if (!submitted) onDismiss() },
@@ -577,7 +568,7 @@ private fun LogRecipeSheet(
                     submitted = true
                     val recipeName = recipe.name
                     viewModel.addRecipeToBasket(recipe, selectedMeal, logDate ?: LocalDate.now(), qty) {
-                        onAddedToBasket(recipeName)
+                        slideAwayThen { onAddedToBasket(recipeName) }
                     }
                 }
             )
@@ -595,7 +586,8 @@ private fun LogRecipeSheet(
                         mealType = selectedMeal,
                         date = logDate ?: LocalDate.now(),
                         servingsToLog = qty,
-                        onComplete = onLogged,
+                        // Called once the log is saved, so the write never waits for the slide
+                        onComplete = { slideAwayThen(onLogged) },
                         onError = { message ->
                             submitted = false
                             logError = message

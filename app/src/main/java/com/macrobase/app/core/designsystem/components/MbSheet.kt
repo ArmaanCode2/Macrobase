@@ -1,5 +1,7 @@
 package com.macrobase.app.core.designsystem.components
 
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +52,27 @@ fun Modifier.topEdgeBorder(color: Color, radius: Dp): Modifier = drawWithContent
         arcTo(Rect(size.width - 2 * r - half, half, size.width - half, half + 2 * r), 270f, 90f, false)
     }
     drawPath(path, color, style = Stroke(width = stroke))
+}
+
+/**
+ * Slides a sheet away once one of its buttons has done its job, where removing it would make it
+ * vanish in one frame: [hide] (the sheet's own slide), then [dismiss], then [then]. The work
+ * itself is started before this is called, so it never waits for the slide.
+ *
+ * [dismiss] runs however the slide ends, so a slide cut short (Back, a finger on the sheet, the
+ * screen leaving) never leaves a sheet behind with its buttons spent. [then] is what follows on
+ * the screen (a message, the next screen): it runs once, after [dismiss], and not at all when the
+ * screen itself has left, which is the one case where nothing is there to show it.
+ */
+internal suspend fun slideSheetAway(hide: suspend () -> Unit, dismiss: () -> Unit, then: () -> Unit = {}) {
+    try {
+        hide()
+    } finally {
+        // Read before anything else runs: a slide cut short leaves this coroutine alive, a screen that left does not
+        val screenIsThere = currentCoroutineContext().isActive
+        dismiss()
+        if (screenIsThere) then()
+    }
 }
 
 /**

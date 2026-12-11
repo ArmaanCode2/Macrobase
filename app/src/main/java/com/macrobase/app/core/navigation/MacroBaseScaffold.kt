@@ -114,6 +114,10 @@ fun MacroBaseScaffold(
 
     val chrome = remember { ScaffoldChrome() }
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    // True from a tap in the "+" sheet until the sheet has slid away. Not saved, and the saved flag
+    // goes false with the tap: the next screen is already open, so a rebuilt screen (a rotation)
+    // must not bring the sheet back over it with its first tap unused
+    var addSheetLeaving by remember { mutableStateOf(false) }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
     val density = LocalDensity.current
@@ -224,14 +228,21 @@ fun MacroBaseScaffold(
             )
         }
 
-        if (showAddSheet && homeViewModel != null) {
+        if ((showAddSheet || addSheetLeaving) && homeViewModel != null) {
             val onHome = routeBase == Screen.Home.route.routeBase()
             // On Home the day on screen is used, as Home's own add buttons do; elsewhere today
             fun logContext(meal: MealType = homeViewModel.currentMeal()) =
                 if (onHome) homeViewModel.logContext(meal) else LogContext(date = null, meal = meal)
             AddFoodSheet(
                 homeViewModel = homeViewModel,
-                onDismiss = { showAddSheet = false },
+                onDismiss = {
+                    showAddSheet = false
+                    addSheetLeaving = false
+                },
+                onLeaving = {
+                    addSheetLeaving = true
+                    showAddSheet = false
+                },
                 onSearch = { meal -> navController.navigate(logContext(meal).searchRoute) },
                 onScanLabel = openScanner,
                 onCreateCustomFood = { navController.navigate(Screen.EditCustomFood.createRoute()) },

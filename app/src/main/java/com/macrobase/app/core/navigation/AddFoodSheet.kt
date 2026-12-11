@@ -47,14 +47,20 @@ internal class FirstTapOnly {
 
 /**
  * C7 The "+" button's sheet: a meal chip row (starting on the meal for the time of day) that sets
- * the meal for the actions below it. Every action closes the sheet first. Copying yesterday's meal
- * fills the basket and opens it; with nothing logged for that meal yesterday the row is disabled.
+ * the meal for the actions below it. A row that opens a screen opens it at once, and the sheet
+ * slides away over it. Copying yesterday's meal waits for the sheet to close, then fills the basket
+ * and opens it; with nothing logged for that meal yesterday the row is disabled.
+ *
+ * [onLeaving] runs with the tap, before anything else: from then on the sheet is only on its way
+ * out, and a screen rebuilt in that time (a rotation) must not show it again. [onDismiss] runs
+ * once it has slid away, or as soon as the slide is cut short.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddFoodSheet(
     homeViewModel: HomeViewModel,
     onDismiss: () -> Unit,
+    onLeaving: () -> Unit,
     onSearch: (MealType) -> Unit,
     onScanLabel: () -> Unit,
     onCreateCustomFood: () -> Unit,
@@ -73,12 +79,17 @@ fun AddFoodSheet(
 
     val firstTap = remember { FirstTapOnly() }
 
-    // Slide the sheet away, then act. Only the first tap acts: two taps copied a meal twice (BUG-023)
-    fun go(action: () -> Unit) {
+    // Only the first tap acts: two taps copied a meal twice and stacked two screens (BUG-023).
+    // The action runs at once, so the next screen opens under the sheet while it slides away;
+    // with [afterSheet] it waits until the sheet has gone. The sheet is taken off the screen
+    // however its slide ends, so it is never left over the new screen
+    fun go(afterSheet: Boolean = false, action: () -> Unit) {
         if (!firstTap.claim()) return
+        onLeaving()
+        if (!afterSheet) action()
         scope.launch { sheetState.hide() }.invokeOnCompletion {
             onDismiss()
-            action()
+            if (afterSheet) action()
         }
     }
 
@@ -90,8 +101,8 @@ fun AddFoodSheet(
         }
         Column(modifier = Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MbRowTile(title = "Search foods", icon = Ph.MagnifyingGlass.light, onClick = { go { onSearch(meal) } })
-            MbRowTile(title = "Scan nutrition label", icon = Ph.Scan.light, onClick = { go(onScanLabel) })
-            MbRowTile(title = "Create custom food", icon = Ph.NotePencil.light, onClick = { go(onCreateCustomFood) })
+            MbRowTile(title = "Scan nutrition label", icon = Ph.Scan.light, onClick = { go(action = onScanLabel) })
+            MbRowTile(title = "Create custom food", icon = Ph.NotePencil.light, onClick = { go(action = onCreateCustomFood) })
             MbRowTile(title = "Log a recipe", icon = Ph.CookingPot.light, onClick = { go { onLogRecipe(meal) } })
             MbRowTile(
                 title = copyFromYesterdayLabel(meal),
@@ -100,15 +111,16 @@ fun AddFoodSheet(
                 onClick = if (yesterdayMealIsEmpty) null else {
                     {
                         val target = meal
-                        // The basket opens once the foods are in it; a failed copy shows its message instead (BUG-022)
-                        go { homeViewModel.copyMealFrom(yesterday, target, toMeal = target, onDone = onOpenBasket) }
+                        // The basket opens once the foods are in it; a failed copy shows its message instead (BUG-022).
+                        // Its order is as it was: the sheet closes, then the copy runs, then the basket opens
+                        go(afterSheet = true) { homeViewModel.copyMealFrom(yesterday, target, toMeal = target, onDone = onOpenBasket) }
                     }
                 },
                 showChevron = !yesterdayMealIsEmpty,
                 modifier = if (yesterdayMealIsEmpty) Modifier.alpha(0.5f) else Modifier
             )
-            MbRowTile(title = "Log water", icon = Ph.Drop.light, onClick = { go(onLogWater) })
-            MbRowTile(title = "Log weight", icon = Ph.Scales.light, onClick = { go(onLogWeight) })
+            MbRowTile(title = "Log water", icon = Ph.Drop.light, onClick = { go(action = onLogWater) })
+            MbRowTile(title = "Log weight", icon = Ph.Scales.light, onClick = { go(action = onLogWeight) })
         }
     }
 }
