@@ -68,6 +68,22 @@ private fun String.routeBase(): String = substringBefore("?").substringBefore("/
 /** The tab roots that Back leaves for Home while keeping them to come back to. */
 private val TabsKeptOnBack = setOf(Screen.Statistics, Screen.Rank, Screen.Preferences).map { it.route.routeBase() }.toSet()
 
+/** The gap between a message and the system bar or the keyboard under it. */
+private val MessageGap = 16.dp
+
+/**
+ * How far above the bottom of the screen a message sits: above the keyboard while it is up (the
+ * keyboard's own inset is added to this, and it already holds the system bar); above the dock on a
+ * tab root; above a pushed screen's pinned bar (Food Detail, the Basket), whose fade is the gap;
+ * above the system bar elsewhere.
+ */
+internal fun messageBottomInset(imeVisible: Boolean, isTabRoot: Boolean, dockInset: Dp, navBarBottom: Dp, pinnedBar: Dp): Dp = when {
+    imeVisible -> MessageGap
+    isTabRoot -> dockInset
+    pinnedBar > 0.dp -> navBarBottom + pinnedBar
+    else -> navBarBottom + MessageGap
+}
+
 /** Whether [route] is one of the five tab roots, whatever its arguments. */
 internal fun isTabRootRoute(route: String?): Boolean =
     route != null && Screen.bottomNavScreens.any { it.route.routeBase() == route.routeBase() }
@@ -189,19 +205,21 @@ fun MacroBaseScaffold(
             }
 
             // Drawn after the dock, so the dock's fade is never over it. Above the dock on a tab;
-            // above the keyboard while it is up (its inset already holds the system bar); above
-            // the system bar elsewhere
+            // above the keyboard while it is up (its inset already holds the system bar); above a
+            // pushed screen's pinned buttons; above the system bar elsewhere
             MbMessageHost(
                 messages = messages,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .imePadding()
                     .padding(
-                        bottom = when {
-                            imeVisible -> 16.dp
-                            isTabRoot -> dockInset
-                            else -> navBarBottom + 16.dp
-                        }
+                        bottom = messageBottomInset(
+                            imeVisible = imeVisible,
+                            isTabRoot = isTabRoot,
+                            dockInset = dockInset,
+                            navBarBottom = navBarBottom,
+                            pinnedBar = chrome.pinnedBottomBarFor(navBackStackEntry?.id)
+                        )
                     )
             )
         }

@@ -1,5 +1,13 @@
 package com.macrobase.app.feature.detail
 
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
+import com.macrobase.app.core.navigation.ReportPinnedBottomBar
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -163,6 +171,42 @@ fun parsePositiveQuantity(text: String): Double? =
 /** Shown next to a quantity field whose text [parsePositiveQuantity] rejects. */
 const val QUANTITY_INPUT_ERROR = "Enter an amount above 0"
 
+/** What a finished action on Food Detail did, for the confirmation shown once the screen has closed. */
+sealed interface FoodDetailDone {
+    /**
+     * A food went into the diary under [mealType] on [date]. [today] is the day by the ViewModel's
+     * clock when it was logged, so a food logged just after midnight is named right (BUG-040).
+     */
+    data class Logged(val mealType: MealType, val date: LocalDate, val today: LocalDate) : FoodDetailDone
+
+    /** A new food was put in the basket. */
+    data object AddedToBasket : FoodDetailDone
+
+    /** A food that was already in the basket was kept there with its changes. */
+    data object BasketUpdated : FoodDetailDone
+
+    /** A diary entry's changes were saved. */
+    data object ChangesSaved : FoodDetailDone
+}
+
+/** "Logged to Breakfast", or "Logged to Breakfast, Yesterday" for a day that is not today, as the basket words a day. */
+internal fun loggedToMessage(mealType: MealType, date: LocalDate, today: LocalDate): String {
+    val meal = mealLabel(mealType)
+    return if (date == today) "Logged to $meal" else "Logged to $meal, ${basketDateLabel(date, today)}"
+}
+
+/** The one-line confirmation for a finished action on Food Detail. */
+internal fun foodDetailDoneMessage(done: FoodDetailDone): String = when (done) {
+    is FoodDetailDone.Logged -> loggedToMessage(done.mealType, done.date, done.today)
+    FoodDetailDone.AddedToBasket -> "Added to basket"
+    FoodDetailDone.BasketUpdated -> "Basket updated"
+    FoodDetailDone.ChangesSaved -> "Changes saved"
+}
+
+/** The label of the action on "Added to basket", which opens the basket; the other confirmations have none. */
+internal fun foodDetailDoneActionLabel(done: FoodDetailDone): String? =
+    if (done == FoodDetailDone.AddedToBasket) "View" else null
+
 class FoodDetailViewModel(
     private val getFoodDetailsUseCase: GetFoodDetailsUseCase,
     private val calculateNutritionForServingUseCase: CalculateNutritionForServingUseCase,
@@ -231,9 +275,18 @@ class FoodDetailViewModel(
         return true
     }
 
+    private val _actionFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * One event for each Log, Save, Keep or Delete that failed, for the screen's "refused" tick.
+     * The message itself stays in the state; an event with no screen to hear it is dropped.
+     */
+    val actionFailures: SharedFlow<Unit> = _actionFailures.asSharedFlow()
+
     private fun actionFailed(message: String) {
         actionInFlight = false
         _uiState.update { it.copy(isSaving = false, actionError = message) }
+        _actionFailures.tryEmit(Unit)
     }
 
     /** The arguments the screen was opened with (BUG-038). */
@@ -524,7 +577,8 @@ class FoodDetailViewModel(
         saveCurrentStateToBasket()
     }
 
-    fun logFood(onSuccess: () -> Unit) {
+    /** [onSuccess] gets what was done, once, and only when it was saved. */
+    fun logFood(onSuccess: (FoodDetailDone) -> Unit) {
         refreshImplicitDate()
         val state = _uiState.value
         val food = state.food ?: return
@@ -571,7 +625,14 @@ class FoodDetailViewModel(
 
             result.onSuccess {
                 _uiState.update { it.copy(isSavedSuccess = true) }
-                onSuccess()
+                onSuccess(
+                    if (currentEditingEntryId != null && currentEditingEntryId > 0L) {
+                        FoodDetailDone.ChangesSaved
+                    } else {
+                        // The meal and day this log used, whatever the screen shows by now
+                        FoodDetailDone.Logged(state.targetMealType, state.targetDate, LocalDate.now(clock))
+                    }
+                )
             }.onFailure { error ->
                 actionFailed(
                     when {
@@ -585,7 +646,8 @@ class FoodDetailViewModel(
         }
     }
     
-    fun keepInBasket(onSuccess: () -> Unit) {
+    /** [onSuccess] gets what was done, once: a new food added to the basket, or its item updated. */
+    fun keepInBasket(onSuccess: (FoodDetailDone) -> Unit) {
         refreshImplicitDate()
         val state = _uiState.value
         val food = state.food ?: return
@@ -609,7 +671,7 @@ class FoodDetailViewModel(
             saveCurrentStateToBasket()
         }
         _uiState.update { it.copy(isSavedSuccess = true) }
-        onSuccess()
+        onSuccess(if (currentBasketItemId == null) FoodDetailDone.AddedToBasket else FoodDetailDone.BasketUpdated)
     }
 
     fun removeCurrentBasketItem(onSuccess: () -> Unit) {
@@ -699,13 +761,31 @@ fun FoodDetailScreen(
     entryId: Long?,
     basketItemId: String?,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Opens the basket, from the "View" on "Added to basket". It runs after this screen has closed. */
+    onOpenBasket: () -> Unit = {}
 ) {
     val viewModel: FoodDetailViewModel = org.koin.androidx.compose.koinViewModel()
     val uiState by viewModel.uiState.collectAsState()
     val dailyCalorieGoal by viewModel.dailyCalorieGoal.collectAsState()
+    val messages = LocalMbMessages.current
+    val haptics = rememberMbHaptics()
 
     BackHandler(onBack = onNavigateBack)
+
+    // Logged, added or saved: the message and the tick, then the screen closes. The message is the
+    // scaffold's, so it stays up on the screen underneath. The ViewModel calls this once, on success only
+    val onDone: (FoodDetailDone) -> Unit = { done ->
+        val actionLabel = foodDetailDoneActionLabel(done)
+        messages.show(foodDetailDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)
+        haptics.confirm()
+        onNavigateBack()
+    }
+
+    // A Log, Save, Keep or Delete that failed shows its text above the buttons, and is felt
+    LaunchedEffect(viewModel) {
+        viewModel.actionFailures.collect { haptics.reject() }
+    }
 
     LaunchedEffect(foodId, entryId, basketItemId) {
         viewModel.openFood(foodId, mealType, date, entryId, basketItemId)
@@ -884,11 +964,15 @@ fun FoodDetailScreen(
                 Spacer(modifier = Modifier.height(112.dp))
             }
 
-            // The action bar, pinned at the bottom over a short fade
+            // The action bar, pinned at the bottom over a short fade. The scaffold is told its
+            // height, so a message sits above it and never on its buttons
+            var actionBarHeightPx by remember { mutableStateOf(0) }
+            ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .onSizeChanged { actionBarHeightPx = it.height }
                     .background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to AppColors.Background, 1f to AppColors.Background))
                     .padding(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, top = 16.dp, bottom = 12.dp)
             ) {
@@ -946,7 +1030,7 @@ fun FoodDetailScreen(
                             )
                             MbButton(
                                 text = "Save changes",
-                                onClick = { viewModel.logFood { onNavigateBack() } },
+                                onClick = { viewModel.logFood(onDone) },
                                 enabled = canSave,
                                 modifier = Modifier.weight(1f)
                             )
@@ -964,11 +1048,11 @@ fun FoodDetailScreen(
                                 text = if (isBasketEdit) "Keep in basket" else "Add to basket",
                                 kind = MbButtonKind.Secondary,
                                 enabled = canSave,
-                                onClick = { viewModel.keepInBasket { onNavigateBack() } }
+                                onClick = { viewModel.keepInBasket(onDone) }
                             )
                             MbButton(
                                 text = "Log 1 food",
-                                onClick = { viewModel.logFood { onNavigateBack() } },
+                                onClick = { viewModel.logFood(onDone) },
                                 enabled = canSave,
                                 modifier = Modifier.weight(1f)
                             )

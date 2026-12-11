@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.navigation.ReportPinnedBottomBar
+import androidx.compose.ui.layout.onSizeChanged
 import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.feature.detail.steppedQuantity
@@ -273,11 +275,15 @@ fun BasketScreen(
                     Spacer(modifier = Modifier.height(112.dp))
                 }
 
-                // 5. Clear and "Log N foods", pinned at the bottom over a short fade
+                // 5. Clear and "Log N foods", pinned at the bottom over a short fade. The scaffold
+                // is told its height, so a message sits above it and never on its buttons
+                var actionBarHeightPx by remember { mutableStateOf(0) }
+                ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .onSizeChanged { actionBarHeightPx = it.height }
                         .background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to AppColors.Background, 1f to AppColors.Background))
                         .padding(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, top = 16.dp, bottom = 12.dp)
                 ) {

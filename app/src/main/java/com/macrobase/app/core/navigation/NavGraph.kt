@@ -290,7 +290,9 @@ fun NavGraph(
                 date = targetDate,
                 entryId = entryIdArg,
                 basketItemId = basketItemIdArg,
-                onNavigateBack = { navController.popIfCurrent(backStackEntry) }
+                onNavigateBack = { navController.popIfCurrent(backStackEntry) },
+                // Runs from the message's "View" after this screen has closed, so it holds only the app's navController
+                onOpenBasket = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } }
             )
         }
 
