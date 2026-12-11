@@ -1,5 +1,14 @@
 package com.macrobase.app.feature.dashboard
 
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import com.macrobase.app.core.designsystem.components.MbAnimatedNumber
 import kotlinx.coroutines.flow.asSharedFlow
@@ -232,11 +241,36 @@ class HomeViewModel(
     val revealedEntryId: StateFlow<Long?> = _revealedEntryId.asStateFlow()
 
     /**
-     * The day on screen. It starts as an empty, not yet loaded today; every day the diary answers
-     * with is loaded, so Home can tell the first real day from a change to it.
+     * The day as the diary holds it. It starts as an empty, not yet loaded today; every day the
+     * diary answers with is loaded, so Home can tell the first real day from a change to it.
      */
-    val day: StateFlow<HomeDay> = _selectedDate.flatMapLatest { date ->
+    private val diaryDay: StateFlow<HomeDay> = _selectedDate.flatMapLatest { date ->
         getDailyDiaryUseCase(date).map { HomeDay(summary = it, loaded = true) }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = HomeDay(summary = DailyNutritionSummary(date = LocalDate.now(clock)), loaded = false)
+    )
+
+    /**
+     * The entries Home leaves out of the day: the one whose delete can still be undone, and one
+     * whose real delete is running or has not reached the diary's flow yet.
+     */
+    private val hiddenEntryIds = MutableStateFlow<Set<Long>>(emptySet())
+
+    private val _pendingDeleteId = MutableStateFlow<Long?>(null)
+
+    /** The entry whose delete is waiting for its Undo, or null. At most one waits at a time. */
+    val pendingDeleteId: StateFlow<Long?> = _pendingDeleteId.asStateFlow()
+
+    /**
+     * The day on screen: the diary's day without the entries in [hiddenEntryIds], so a food whose
+     * delete is waiting is gone from its meal and from every total Home shows. The home-screen
+     * widget, Stats, Rank and the calendar read the diary itself, so they change only once the
+     * delete is real.
+     */
+    val day: StateFlow<HomeDay> = combine(diaryDay, hiddenEntryIds) { day, hidden ->
+        if (hidden.isEmpty()) day else day.copy(summary = summaryWithoutEntries(day.summary, hidden))
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -301,6 +335,8 @@ class HomeViewModel(
 
     private fun showDate(date: LocalDate) {
         _revealedEntryId.value = null
+        // Another day: the delete waiting on this one is made real
+        if (date != _selectedDate.value) commitPendingDelete()
         _selectedDate.value = date
         followsToday = date == today()
     }
@@ -319,7 +355,9 @@ class HomeViewModel(
 
     fun resetToToday(zoneId: ZoneId = clock.zone) {
         _revealedEntryId.value = null
-        _selectedDate.value = LocalDate.now(clock.withZone(zoneId))
+        val today = LocalDate.now(clock.withZone(zoneId))
+        if (today != _selectedDate.value) commitPendingDelete()
+        _selectedDate.value = today
         followsToday = true
     }
 
@@ -339,6 +377,7 @@ class HomeViewModel(
         if (_selectedDate.value == today) followsToday = true
         if (followsToday && _selectedDate.value != today) {
             _revealedEntryId.value = null
+            commitPendingDelete()
             _selectedDate.value = today
         }
     }
@@ -382,10 +421,97 @@ class HomeViewModel(
         _revealedEntryId.value = entryId
     }
 
-    /** [onDeleted] runs once the entry is gone; a delete that failed shows its message instead. */
+    /**
+     * Deletes the entry now, with no Undo. [onDeleted] runs once the entry is gone; a delete that
+     * failed shows its message instead. Home's swipe row uses [deleteEntryWithUndo].
+     */
     fun deleteEntry(entryId: Long, onDeleted: () -> Unit = {}) {
         _revealedEntryId.value = null
-        writes.launch(onSaved = onDeleted) { deleteDiaryEntryUseCase(entryId) }
+        // This very entry waiting for its Undo is deleted by this call; any other one is made real first
+        if (_pendingDeleteId.value == entryId) _pendingDeleteId.value = null else commitPendingDelete()
+        deleteNow(entryId, onDeleted)
+    }
+
+    /**
+     * Home's swipe Delete: the entry leaves the screen at once and is really deleted only when its
+     * Undo can no longer be used ([commitPendingDelete]).
+     *
+     * It is a delayed delete, never a delete followed by a re-insert: a diary entry is an immutable
+     * snapshot and new entries only come from the basket, so nothing is written while the delete
+     * waits. If the app is killed in that time the entry simply stays in the diary, which is the
+     * safe direction. One delete waits at a time: a second one makes the first real.
+     */
+    fun deleteEntryWithUndo(entryId: Long) {
+        _revealedEntryId.value = null
+        if (_pendingDeleteId.value == entryId) return
+        commitPendingDelete()
+        hiddenEntryIds.update { it + entryId }
+        _pendingDeleteId.value = entryId
+    }
+
+    /** Undo: the entry [entryId] comes back as it was, if its delete is still waiting. */
+    fun undoDelete(entryId: Long) {
+        if (_pendingDeleteId.value != entryId) return
+        _pendingDeleteId.value = null
+        hiddenEntryIds.update { it - entryId }
+    }
+
+    /**
+     * Really deletes the entry whose delete is waiting: its message left without Undo, a second
+     * entry was deleted, the day changed, Home was left or the app went to the background. With
+     * [entryId] it does so only when that entry is the one waiting. A delete that fails brings the
+     * row back and shows the write-failed message.
+     */
+    fun commitPendingDelete(entryId: Long? = null) {
+        val pending = _pendingDeleteId.value ?: return
+        if (entryId != null && entryId != pending) return
+        _pendingDeleteId.value = null
+        deleteNow(pending)
+    }
+
+    private fun deleteNow(entryId: Long, onDeleted: () -> Unit = {}) {
+        writes.launch(
+            onSaved = {
+                onDeleted()
+                showOnceTheDiaryDroppedIt(entryId)
+            },
+            onFailed = { hiddenEntryIds.update { it - entryId } }
+        ) {
+            // Started, it finishes even if this ViewModel is cleared meanwhile: the row is already gone for the user
+            withContext(NonCancellable) { deleteDiaryEntryUseCase(entryId) }
+        }
+    }
+
+    /**
+     * The diary's flow answers a moment after a delete returns. A hidden row shown again before
+     * that would flash back, so it stays hidden until the diary's day no longer has it.
+     */
+    private fun showOnceTheDiaryDroppedIt(entryId: Long) {
+        if (entryId !in hiddenEntryIds.value) return
+        viewModelScope.launch {
+            withTimeoutOrNull(HIDDEN_AFTER_DELETE_MS) { diaryDay.first { !it.summary.hasEntry(entryId) } }
+            hiddenEntryIds.update { it - entryId }
+        }
+    }
+
+    /**
+     * Home is gone for good with a delete still waiting: it is made real. Leaving Home and the
+     * app going to the background already did this, so it is the last line of defence.
+     * viewModelScope is cancelled by now, so the delete runs in a scope of its own; if the process
+     * ends first the entry stays in the diary.
+     */
+    override fun onCleared() {
+        val entryId = _pendingDeleteId.value ?: return
+        _pendingDeleteId.value = null
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            try {
+                deleteDiaryEntryUseCase(entryId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("HomeViewModel", "The delete left waiting could not be made: ${e.message}", e)
+            }
+        }
     }
 
     fun copyEntry(entry: DiaryEntry) {
@@ -405,8 +531,9 @@ class HomeViewModel(
     /** The meal to log to now, by this ViewModel's clock. */
     fun currentMeal(): MealType = mealForTime(LocalTime.now(clock))
 
-    /** The diary of any [date], for the "+" sheet's copy from yesterday. */
-    fun summaryFor(date: LocalDate): Flow<DailyNutritionSummary> = getDailyDiaryUseCase(date)
+    /** The diary of any [date], for the "+" sheet's copy from yesterday, without an entry whose delete is waiting. */
+    fun summaryFor(date: LocalDate): Flow<DailyNutritionSummary> =
+        getDailyDiaryUseCase(date).combine(hiddenEntryIds) { summary, hidden -> summaryWithoutEntries(summary, hidden) }
 
     /**
      * Puts the foods of [meal] on [date] in the basket, in the meal's order, already set to today
@@ -417,6 +544,8 @@ class HomeViewModel(
         _revealedEntryId.value = null
         writes.launch(onSaved = onDone, failedMessage = COPY_FAILED_MESSAGE) {
             val entries = getDailyDiaryUseCase(date).first().meals.firstOrNull { it.type == meal }?.entries.orEmpty()
+                // A food deleted on Home a moment ago is not copied, though its delete may still be waiting
+                .filterNot { it.id in hiddenEntryIds.value }
             val today = today()
             entries.forEach { addToBasket(it, date = today, mealType = toMeal) }
         }
@@ -455,6 +584,9 @@ class HomeViewModel(
         )
     }
 }
+
+/** How long a deleted row stays hidden while the diary's flow has not answered: far longer than the flow takes. */
+private const val HIDDEN_AFTER_DELETE_MS = 2_000L
 
 /** "Today", "Yesterday" or the date, for Home's day row. */
 internal fun homeDayLabel(date: LocalDate, today: LocalDate): String = when (date) {
@@ -502,6 +634,9 @@ fun HomeScreen(
     LaunchedEffect(viewModel) {
         viewModel.dayMarkedDone.collect { haptics.confirm() }
     }
+
+    // "Entry deleted" with its Undo, and what makes a waiting delete real
+    HomeDeleteUndoMessage(viewModel)
 
     var selectedMealForInfo by remember { mutableStateOf<Meal?>(null) }
     var showDailySummary by remember { mutableStateOf(false) }
@@ -638,7 +773,12 @@ fun HomeScreen(
                                 viewModel.setRevealedEntry(null)
                                 onNavigateToDetail(entry.food.id, meal.type, selectedDate.toEpochDay(), entry.id)
                             },
-                            onDelete = { viewModel.deleteEntry(entry.id) { haptics.confirm() } },
+                            onDelete = {
+                                // The row is gone for the user now, so the delete is felt now; it is
+                                // made real once its Undo can no longer be used
+                                haptics.confirm()
+                                viewModel.deleteEntryWithUndo(entry.id)
+                            },
                             onCopy = { viewModel.copyEntry(entry) },
                             modifier = homeRowMotion(rowsAnimate).padding(top = if (position == 0) 0.dp else 8.dp)
                         )
