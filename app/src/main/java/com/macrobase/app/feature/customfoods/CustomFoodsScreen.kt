@@ -264,11 +264,15 @@ class CustomFoodsViewModel(
                     ironMg = iron
                 )
             )
-            foodRepository.saveCustomFood(customFood)
+            lastSavedFoodId = foodRepository.saveCustomFood(customFood)
         }
     }
 
     private var saveInFlight = false
+
+    /** The id of the food the last save stored, set before its [saveCustomFood] onComplete runs; 0 before any. */
+    var lastSavedFoodId: Long = 0L
+        private set
 
     /** Saves and deletes, and the message of the last one that failed (BUG-022). */
     val writes = SafeWrites(viewModelScope)
@@ -531,7 +535,12 @@ fun EditCustomFoodScreen(
     viewModel: CustomFoodsViewModel,
     onScanLabelClick: () -> Unit = {},
     onSaveSuccess: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * Runs once the food is stored, with its id. Leaving without a save (Discard, Delete) is
+     * [onSaveSuccess] alone, which is also what a save does unless this says otherwise.
+     */
+    onSaved: (Long) -> Unit = { onSaveSuccess() }
 ) {
     val form by viewModel.form.collectAsState()
     val existingFood by viewModel.existingFood.collectAsState()
@@ -859,7 +868,7 @@ fun EditCustomFoodScreen(
                         iron = ironInput.value,
                         onComplete = {
                             viewModel.clearScannedDraft()
-                            onSaveSuccess()
+                            onSaved(viewModel.lastSavedFoodId)
                         }
                     )
                 }

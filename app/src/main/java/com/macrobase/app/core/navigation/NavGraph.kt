@@ -185,8 +185,9 @@ fun NavGraph(
                 basketCount = basketItems.size,
                 onOpenSearch = { navController.navigate(homeViewModel.logContext().searchRoute) },
                 onScanLabel = {
-                    // The scan fills a new custom food form: the form opens first, so the result lands in it
-                    navController.navigate(Screen.EditCustomFood.createRoute())
+                    // The scan fills a new custom food form: the form opens first, so the result lands in it.
+                    // Saved from there, the food's own page opens for the day on Home, ready for the basket
+                    navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = homeViewModel.logContext()))
                     navController.navigate(Screen.NutritionLabelScanner.route)
                 },
                 onOpenBasket = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } },
@@ -400,12 +401,32 @@ fun NavGraph(
         screen(
             navController = navController,
             route = Screen.EditCustomFood.route,
-            arguments = listOf(navArgument("foodId") {
-                type = NavType.LongType
-                defaultValue = 0L
-            })
+            arguments = listOf(
+                navArgument("foodId") {
+                    type = NavType.LongType
+                    defaultValue = 0L
+                },
+                // Set by a scan that was started to log a food, with the meal and day to log it to
+                navArgument("thenLog") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+                navArgument("mealType") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("dateEpochDay") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
         ) { backStackEntry ->
             val foodId = backStackEntry.arguments?.getLong("foodId") ?: 0L
+            val formStart = customFoodFormStart(thenLog = backStackEntry.arguments?.getBoolean("thenLog") ?: false, foodId = foodId)
+            val logMealArg = backStackEntry.arguments?.getString("mealType")
+            val logDayArg = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()
             val viewModel: CustomFoodsViewModel = koinViewModel()
 
             // Observe scanned draft returned from Scanner
@@ -424,7 +445,12 @@ fun NavGraph(
                 onScanLabelClick = {
                     navController.navigate(Screen.NutritionLabelScanner.route)
                 },
-                onSaveSuccess = { navController.popIfCurrent(backStackEntry) }
+                onSaveSuccess = { navController.popIfCurrent(backStackEntry) },
+                // A food scanned from Home or the "+" sheet opens its own page in place of this form;
+                // every other save goes back, and neither happens once this form is no longer on top (BUG-011)
+                onSaved = { savedFoodId ->
+                    navController.leaveCustomFoodForm(backStackEntry, afterCustomFoodSave(formStart, savedFoodId, logMealArg, logDayArg))
+                }
             )
         }
 

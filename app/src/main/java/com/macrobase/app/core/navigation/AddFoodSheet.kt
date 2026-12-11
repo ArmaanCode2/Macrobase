@@ -80,7 +80,7 @@ fun AddFoodSheet(
     onDismiss: () -> Unit,
     onLeaving: () -> Unit,
     onSearch: (MealType) -> Unit,
-    onScanLabel: () -> Unit,
+    onScanLabelFor: (MealType) -> Unit,
     onCreateCustomFood: () -> Unit,
     onLogRecipe: (MealType) -> Unit,
     onOpenBasket: () -> Unit,
@@ -96,6 +96,9 @@ fun AddFoodSheet(
     val yesterdayMealIsEmpty = yesterdayDiary?.meals?.firstOrNull { it.type == meal }?.entries.isNullOrEmpty()
 
     val firstTap = remember { FirstTapOnly() }
+
+    // The scan is for the meal the chips are on when its row is tapped, as Search and the recipes are
+    val onScanLabel: () -> Unit = { onScanLabelFor(meal) }
 
     // Only the first tap acts: two taps copied a meal twice and stacked two screens (BUG-023).
     // The action runs at once, so the next screen opens under the sheet while it slides away;

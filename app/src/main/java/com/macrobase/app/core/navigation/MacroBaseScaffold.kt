@@ -125,9 +125,10 @@ fun MacroBaseScaffold(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dockInset = if (isTabRoot) Dimensions.ContentBottomPadding + navBarBottom else 0.dp
 
-    val openScanner: () -> Unit = {
-        // The scan fills a new custom food form: the form opens first, so the result lands in it
-        navController.navigate(Screen.EditCustomFood.createRoute())
+    val openScanner: (LogContext) -> Unit = { context ->
+        // The scan fills a new custom food form: the form opens first, so the result lands in it.
+        // Saved from there, the food's own page opens for this meal and day, ready for the basket
+        navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = context))
         navController.navigate(Screen.NutritionLabelScanner.route)
     }
     // Its route has no arguments, so a second tap reuses the Basket on top (BUG-023)
@@ -244,7 +245,7 @@ fun MacroBaseScaffold(
                     showAddSheet = false
                 },
                 onSearch = { meal -> navController.navigate(logContext(meal).searchRoute) },
-                onScanLabel = openScanner,
+                onScanLabelFor = { meal -> openScanner(logContext(meal)) },
                 onCreateCustomFood = { navController.navigate(Screen.EditCustomFood.createRoute()) },
                 onLogRecipe = { meal ->
                     val context = logContext(meal)

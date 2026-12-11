@@ -80,8 +80,29 @@ sealed class Screen(
     }
     data object Statistics : Screen("statistics", "Statistics", Icons.Default.Assessment, isBottomNavTab = true)
     data object CustomFoods : Screen("custom_foods", "Custom Foods", Icons.Default.Fastfood, isBottomNavTab = true, isDrawerItem = true)
-    data object EditCustomFood : Screen("edit_custom_food?foodId={foodId}", "Edit Custom Food") {
-        fun createRoute(foodId: Long? = null) = if (foodId != null) "edit_custom_food?foodId=$foodId" else "edit_custom_food"
+    data object EditCustomFood : Screen(
+        "edit_custom_food?foodId={foodId}&thenLog={thenLog}&mealType={mealType}&dateEpochDay={dateEpochDay}",
+        "Edit Custom Food"
+    ) {
+        /**
+         * [logAfterSave] is for a form opened by a label scan that was started to log a food (Home's
+         * scan button, the "+" sheet): saving it opens the new food's page for that meal and day.
+         */
+        fun createRoute(foodId: Long? = null, logAfterSave: LogContext? = null) = buildString {
+            append("edit_custom_food")
+            val params = mutableListOf<String>()
+            if (foodId != null) params.add("foodId=$foodId")
+            if (logAfterSave != null) {
+                params.add("thenLog=true")
+                params.add("mealType=${logAfterSave.meal.name}")
+                // No day in the route means today when it is logged (BUG-040)
+                logAfterSave.date?.let { params.add("dateEpochDay=${it.toEpochDay()}") }
+            }
+            if (params.isNotEmpty()) {
+                append("?")
+                append(params.joinToString("&"))
+            }
+        }
     }
     data object NutritionLabelScanner : Screen("nutrition_label_scanner", "Scan Nutrition Label")
     data object Recipes : Screen("recipes", "My Recipes", Icons.Default.RestaurantMenu, isDrawerItem = true)
