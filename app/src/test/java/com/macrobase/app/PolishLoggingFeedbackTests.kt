@@ -1,7 +1,9 @@
 package com.macrobase.app
 
 import androidx.compose.ui.unit.dp
+import com.macrobase.app.core.navigation.BasketOpening
 import com.macrobase.app.core.navigation.ScaffoldChrome
+import com.macrobase.app.core.navigation.basketOpening
 import com.macrobase.app.core.navigation.messageBottomInset
 import com.macrobase.app.data.repository.basket.InMemoryBasketRepository
 import com.macrobase.app.domain.model.CalendarDaySummary
@@ -55,10 +57,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -340,19 +344,26 @@ class PolishLoggingFeedbackTests {
     @Test
     fun anEntryDeletedOnHomeIsConfirmedOnceItIsGone() = runTest(testDispatcher) {
         val diary = RecordingDiary()
+        diary.entries += loggedRice(id = 5L)
+        diary.entries += loggedRice(id = 6L)
         val vm = home(diary)
         var deleted = 0
 
         vm.deleteEntry(5L) { deleted++ }
+        // Not confirmed before it is gone
         assertEquals(0, deleted)
+        assertEquals(listOf(5L, 6L), diary.entries.map { it.id })
         advanceUntilIdle()
 
         assertEquals(1, deleted)
+        // That entry is really gone, and only that one
+        assertEquals(listOf(6L), diary.entries.map { it.id })
     }
 
     @Test
     fun anEntryThatCouldNotBeDeletedIsNotConfirmed() = runTest(testDispatcher) {
         val diary = RecordingDiary().apply { failDeletes = true }
+        diary.entries += loggedRice(id = 5L)
         val vm = home(diary)
         var deleted = 0
 
@@ -361,6 +372,64 @@ class PolishLoggingFeedbackTests {
 
         assertEquals(0, deleted)
         assertTrue(vm.writes.error.value != null)
+        assertEquals(listOf(5L), diary.entries.map { it.id })
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A write that failed is felt, once
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun eachFailedWriteIsReportedOnceForItsVibration() = runTest(testDispatcher) {
+        val diary = RecordingDiary().apply { failDeletes = true }
+        val vm = home(diary)
+        var felt = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.writes.failures.collect { felt++ } }
+
+        vm.deleteEntry(5L)
+        advanceUntilIdle()
+        assertEquals(1, felt)
+
+        // The message is closed and the same write fails again: felt again
+        vm.writes.dismiss()
+        vm.deleteEntry(5L)
+        advanceUntilIdle()
+        assertEquals(2, felt)
+
+        // A write that works is not felt as a failure
+        diary.failDeletes = false
+        vm.deleteEntry(5L)
+        advanceUntilIdle()
+        assertEquals(2, felt)
+    }
+
+    // Two places can show the same failure (a screen and the scaffold, or a screen drawn twice while it changes):
+    // the failure is still felt once
+    @Test
+    fun aFailureShownInTwoPlacesIsFeltOnce() = runTest(testDispatcher) {
+        val vm = home(RecordingDiary().apply { failDeletes = true })
+        var felt = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.writes.failures.collect { felt++ } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.writes.failures.collect { felt++ } }
+
+        vm.deleteEntry(5L)
+        advanceUntilIdle()
+
+        assertEquals(1, felt)
+    }
+
+    @Test
+    fun theNotSavedDialogGivesTheFailedVibrationFromAnEffectAndHomeUsesIt() {
+        val dialog = source("core/designsystem/components/WriteFailedDialog.kt")
+
+        assertTrue(dialog.contains("LaunchedEffect(writes, haptics) {\n        writes.failures.collect { haptics.reject() }\n    }"))
+        // Before the early return, so it listens while no failure is showing
+        assertTrue(dialog.indexOf("writes.failures.collect") < dialog.indexOf("val text = message ?: return"))
+        assertEquals(1, Regex("""haptics\.reject\(\)""").findAll(dialog).count())
+        // Home's swipe delete, water quick-add and "Done logging" all fail through this one
+        assertTrue(source("core/navigation/MacroBaseScaffold.kt").contains("WriteFailedDialog(homeViewModel.writes)"))
+        // Home itself gives no second one
+        assertFalse(source("feature/dashboard/HomeScreen.kt").contains("haptics.reject()"))
     }
 
     @Test
@@ -395,17 +464,188 @@ class PolishLoggingFeedbackTests {
         assertTrue(vm.writes.error.value != null)
     }
 
+    // Only the act of marking is felt: a day shown already marked says nothing, and the next real mark still does
     @Test
     fun steppingToADayThatIsAlreadyDoneReportsNothing() = runTest(testDispatcher) {
         val prefs = FinishedDaysPrefs(days = setOf(today.minusDays(1)))
         val vm = home(RecordingDiary(), prefs)
         var marked = 0
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.dayMarkedDone.collect { marked++ } }
+        val marks = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.finishedDays.collect { } }
 
         vm.onPreviousDay()
         advanceUntilIdle()
-
+        // The day on screen is marked, and nothing was reported for showing it
+        assertEquals(true, vm.finishedDays.value?.contains(vm.selectedDate.value))
         assertEquals(0, marked)
+
+        // The same listener does hear a real mark, so the silence above was not a deaf listener
+        vm.onNextDay()
+        vm.onToggleDayFinished()
+        advanceUntilIdle()
+        assertEquals(setOf(today.minusDays(1), today), prefs.days.value)
+        assertEquals(1, marked)
+        marks.cancel()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Opening the Basket: one on the stack, however it is opened
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun theBasketOpensOnTopWhenNoneIsOnTheStack() {
+        assertEquals(BasketOpening.OPEN, basketOpening(isCurrent = false, isOnBackStack = false))
+    }
+
+    // Home, Basket, Search: the header's basket button or a message's "View" goes back to that Basket
+    @Test
+    fun aBasketFurtherDownTheStackIsReturnedToAndNoSecondOneIsStacked() {
+        assertEquals(BasketOpening.RETURN, basketOpening(isCurrent = false, isOnBackStack = true))
+    }
+
+    // BUG-023: a double tap, or "View" while the Basket is already open
+    @Test
+    fun theBasketOnTopStaysAsItIs() {
+        assertEquals(BasketOpening.STAY, basketOpening(isCurrent = true, isOnBackStack = true))
+        assertEquals(BasketOpening.STAY, basketOpening(isCurrent = true, isOnBackStack = false))
+    }
+
+    @Test
+    fun everyWayToTheBasketGoesThroughTheOneHelper() {
+        val scaffold = source("core/navigation/MacroBaseScaffold.kt")
+        val graph = source("core/navigation/NavGraph.kt")
+        val helper = scaffold.substring(scaffold.indexOf("fun NavHostController.openBasket() {")).substringBefore("\n}\n")
+
+        assertTrue(helper.contains("val isCurrent = currentDestination?.route == Screen.Basket.route"))
+        assertTrue(helper.contains("val isOnBackStack = runCatching { getBackStackEntry(Screen.Basket.route) }.isSuccess"))
+        assertTrue(helper.contains("when (basketOpening(isCurrent, isOnBackStack)) {"))
+        assertTrue(helper.contains("BasketOpening.RETURN -> popBackStack(Screen.Basket.route, inclusive = false)"))
+        // The dock's button, Home's and Search's header buttons, and "View" from Food Detail
+        assertTrue(scaffold.contains("val openBasket: () -> Unit = { navController.openBasket() }"))
+        assertEquals(3, Regex("""onOpenBasket = \{ navController\.openBasket\(\) \}""").findAll(graph).count())
+        assertFalse(graph.contains("navigate(Screen.Basket.route)"))
+        // Nothing else in the app opens it by its route
+        val others = listOf("feature/detail/FoodDetailScreen.kt", "feature/search/SearchScreen.kt", "feature/basket/BasketScreen.kt", "feature/dashboard/HomeScreen.kt", "core/navigation/AddFoodSheet.kt")
+        for (path in others) assertFalse(path, source(path).contains("Screen.Basket"))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The wiring of the confirmations
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun foodDetailsThreeButtonsAllEndInTheMessageTheTickAndTheWayBack() {
+        val detail = source("feature/detail/FoodDetailScreen.kt")
+        val announce = detail.substring(detail.indexOf("val announce: (FoodDetailDone) -> Unit = { done ->")).substringBefore("\n    }\n")
+        val onDone = detail.substring(detail.indexOf("val onDone: (FoodDetailDone) -> Unit = { done ->")).substringBefore("\n    }\n")
+
+        assertTrue(announce.contains("messages.show(foodDetailDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)"))
+        assertTrue(announce.contains("haptics.confirm()"))
+        assertTrue(onDone.indexOf("announce(done)") in 0 until onDone.indexOf("onNavigateBack()"))
+        // "Save changes" and "Log 1 food", and "Add to basket" or "Keep in basket"
+        assertEquals(2, Regex("""onClick = \{ viewModel\.logFood\(onDone\) \},""").findAll(detail).count())
+        assertEquals(1, Regex("""onClick = \{ viewModel\.keepInBasket\(onDone\) \}""").findAll(detail).count())
+        // No button logs or keeps without it
+        assertEquals(2, Regex("""viewModel\.logFood\(""").findAll(detail).count())
+        assertEquals(1, Regex("""viewModel\.keepInBasket\(""").findAll(detail).count())
+    }
+
+    // "Copy" on a diary entry puts the food in the basket: it says so, with "View", and is felt, and the screen stays
+    @Test
+    fun copyingADiaryEntryInFoodDetailSaysAddedToBasket() {
+        val detail = source("feature/detail/FoodDetailScreen.kt")
+        val copy = detail.substring(detail.indexOf("viewModel.copyEntry {"), detail.indexOf("text = \"Save changes\","))
+
+        assertTrue(copy.indexOf("viewModel.loadFood(") in 0 until copy.indexOf("announce(FoodDetailDone.AddedToBasket)"))
+        assertFalse(copy.contains("onNavigateBack()"))
+        assertEquals("Added to basket", foodDetailDoneMessage(FoodDetailDone.AddedToBasket))
+        assertEquals("View", foodDetailDoneActionLabel(FoodDetailDone.AddedToBasket))
+    }
+
+    @Test
+    fun viewOpensTheBasketThroughTheHelperAndSearchHoldsTheBasketButton() {
+        val graph = source("core/navigation/NavGraph.kt")
+        val detailRoute = graph.substring(graph.indexOf("FoodDetailScreen("), graph.indexOf("// Food Logging Calendar"))
+        val search = source("feature/search/SearchScreen.kt")
+        val header = search.substring(search.indexOf("private fun SearchHeader("))
+
+        assertTrue(detailRoute.contains("onOpenBasket = { navController.openBasket() }"))
+        assertTrue(header.contains("MbBasketButton(count = basketCount, onClick = onOpenBasket)"))
+        assertTrue(search.contains("onOpenBasket = onOpenBasket"))
+    }
+
+    @Test
+    fun theScaffoldLiftsTheMessageOverThePinnedBarThatFoodDetailAndTheBasketReport() {
+        val scaffold = source("core/navigation/MacroBaseScaffold.kt")
+        val host = scaffold.substring(scaffold.indexOf("MbMessageHost("), scaffold.indexOf("if ((showAddSheet"))
+
+        assertTrue(host.contains("bottom = messageBottomInset("))
+        assertTrue(host.contains("pinnedBar = chrome.pinnedBottomBarFor(navBackStackEntry?.id),"))
+        for (path in listOf("feature/detail/FoodDetailScreen.kt", "feature/basket/BasketScreen.kt")) {
+            assertTrue(path, source(path).contains("ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })"))
+            assertTrue(path, source(path).contains(".onSizeChanged { actionBarHeightPx = it.height }"))
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // What else is felt: steps, removes, clears and deletes, once each and only when they happened
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun clearingTheBasketSaysWhetherItCleared() {
+        val env = BasketEnv()
+        env.add(MealType.BREAKFAST)
+
+        // Nothing was asked: nothing is cleared, so nothing is felt
+        assertFalse(env.viewModel.confirmClear())
+        assertEquals(1, env.basket.items.value.size)
+
+        env.viewModel.pendingClear.ask(Unit, "basket")
+        assertTrue(env.viewModel.confirmClear())
+        assertTrue(env.basket.items.value.isEmpty())
+        assertFalse(env.viewModel.confirmClear())
+    }
+
+    @Test
+    fun theBasketsStepsRemovesAndClearAreFelt() {
+        val basket = source("feature/basket/BasketScreen.kt")
+
+        // A tick only when the amount really moved, as Food Detail's stepper
+        assertTrue(basket.contains("val stepped = steppedQuantity(current, delta)"))
+        assertTrue(basket.contains("if (stepped != current) haptics.tick()"))
+        assertTrue(source("feature/detail/FoodDetailScreen.kt").contains("if (stepped != current) haptics.tick()"))
+        // Removed and cleared: confirm, after it happened
+        assertTrue(Regex("""viewModel\.removeItem\(item\.id\)\n\s+// [^\n]+\n\s+haptics\.confirm\(\)""").containsMatchIn(basket))
+        assertTrue(basket.contains("onConfirm = { if (viewModel.confirmClear()) haptics.confirm() },"))
+        // One confirm for each of the two, and the one for "Log N foods"
+        assertEquals(3, Regex("""haptics\.confirm\(\)""").findAll(basket).count())
+    }
+
+    @Test
+    fun removingFromTheBasketInFoodDetailIsFeltBeforeTheScreenCloses() {
+        val detail = source("feature/detail/FoodDetailScreen.kt")
+        val remove = detail.substring(detail.indexOf("viewModel.removeCurrentBasketItem {")).substringBefore("contentDescription = \"Remove from basket\"")
+
+        assertTrue(remove.indexOf("haptics.confirm()") in 0 until remove.indexOf("onNavigateBack()"))
+    }
+
+    // Each delete is felt once it has succeeded: the confirm runs from the write's own "saved" callback
+    @Test
+    fun deletingACustomFoodARecipeAWaterLogAndAWeighInIsFeltOnceItIsGone() {
+        val recipes = source("feature/recipes/RecipesScreen.kt")
+        val water = source("feature/water/WaterScreen.kt")
+        val weight = source("feature/weight/WeightScreen.kt")
+        val customFoods = source("feature/customfoods/CustomFoodsScreen.kt")
+
+        assertTrue(recipes.contains("onConfirm = { viewModel.confirmDelete { haptics.confirm() } },"))
+        assertTrue(recipes.contains("pendingDelete.confirm()?.let { deleteRecipe(it, onDeleted) }"))
+        assertTrue(water.contains("onConfirm = { viewModel.confirmDelete { deleteHaptics.confirm() } },"))
+        assertTrue(water.contains("writes.launch(onSaved = onDeleted) { deleteWaterEntryUseCase(entryId) }"))
+        assertTrue(weight.contains("onConfirm = { viewModel.confirmDelete { deleteHaptics.confirm() } },"))
+        assertTrue(weight.contains("writes.launch(onSaved = onDeleted) { deleteWeightEntryUseCase(date) }"))
+        assertTrue(Regex("""viewModel\.confirmDelete \{\n\s+haptics\.confirm\(\)\n\s+onDeleted\(\)\n\s+\}""").containsMatchIn(customFoods))
+        // A delete that fails is felt as a failure by the "Not saved" dialog each of these screens shows
+        for (screen in listOf(recipes, water, weight, customFoods)) assertTrue(screen.contains("WriteFailedDialog(viewModel.writes)"))
     }
 
     // ---------------------------------------------------------------------------------------
@@ -473,6 +713,21 @@ class PolishLoggingFeedbackTests {
         nutrition = Nutrition(calories = 130.0, proteinGrams = 2.7, carbsGrams = 28.0, fatGrams = 0.3),
         servings = listOf(Serving(id = 1, description = "100 g", quantity = 1.0, gramWeight = 100.0, isDefault = true))
     )
+
+    private fun loggedRice(id: Long) = DiaryEntry(
+        id = id,
+        uuid = "logged-rice-$id",
+        date = today,
+        mealType = MealType.LUNCH,
+        food = rice,
+        serving = rice.servings[0],
+        quantity = 1.0,
+        calculatedNutrition = rice.nutrition
+    )
+
+    private fun source(path: String): String =
+        listOf(File("src/main/java/com/macrobase/app/$path"), File("app/src/main/java/com/macrobase/app/$path"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
 
     private inner class FoodDetailEnv {
         val clock = SettableClock(Instant.parse("2026-12-11T19:30:00Z"))

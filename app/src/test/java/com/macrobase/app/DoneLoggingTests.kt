@@ -37,6 +37,7 @@ import com.macrobase.app.domain.usecase.GetStatisticsUseCase
 import com.macrobase.app.domain.usecase.basket.AddFoodToBasketUseCase
 import com.macrobase.app.feature.dashboard.HomeViewModel
 import com.macrobase.app.feature.dashboard.canMarkDayFinished
+import com.macrobase.app.feature.dashboard.dayFinishedMark
 import com.macrobase.app.feature.statistics.MacroInterval
 import com.macrobase.app.feature.statistics.StatisticsViewModel
 import com.macrobase.app.feature.statistics.averagesEmptyMessage
@@ -381,26 +382,45 @@ class DoneLoggingHomeTests {
     fun tappingMarksTheDayOnScreenAndTappingAgainUnmarksIt() = runBlocking {
         val prefs = FinishedDaysPrefs()
         val vm = viewModel(prefs)
-        val collector = CoroutineScope(testDispatcher).launch { vm.isDayFinished.collect { } }
+        // What Home's control reads: the marks, and from them the mark of the day it shows
+        fun marked() = dayFinishedMark(vm.selectedDate.value, vm.finishedDays.value)
+        // Before the marks have been read the control knows neither state
+        assertNull(marked())
+        val collector = CoroutineScope(testDispatcher).launch { vm.finishedDays.collect { } }
         vm.onPreviousDay()
         testDispatcher.scheduler.advanceUntilIdle()
-        assertFalse(vm.isDayFinished.value)
+        assertEquals(false, marked())
 
         vm.onToggleDayFinished()
         testDispatcher.scheduler.advanceUntilIdle()
         assertEquals(setOf(TODAY.minusDays(1)), prefs.days.value)
-        assertTrue(vm.isDayFinished.value)
+        assertEquals(true, marked())
 
         // Today is not marked by marking yesterday
         vm.onNextDay()
         testDispatcher.scheduler.advanceUntilIdle()
-        assertFalse(vm.isDayFinished.value)
+        assertEquals(false, marked())
 
         vm.onPreviousDay()
         vm.onToggleDayFinished()
         testDispatcher.scheduler.advanceUntilIdle()
         assertTrue(prefs.days.value.isEmpty())
-        assertFalse(vm.isDayFinished.value)
+        assertEquals(false, marked())
+        collector.cancel()
+    }
+
+    // A finished day must not read "not finished" just because the store has not answered yet
+    @Test
+    fun aFinishedDayIsNeverShownAsUnfinishedBeforeTheMarksAreRead() = runBlocking {
+        val vm = viewModel(FinishedDaysPrefs(days = setOf(TODAY)))
+
+        assertNull(vm.finishedDays.value)
+        assertNull(dayFinishedMark(TODAY, vm.finishedDays.value))
+        val collector = CoroutineScope(testDispatcher).launch { vm.finishedDays.collect { } }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(true, dayFinishedMark(TODAY, vm.finishedDays.value))
+        assertEquals(false, dayFinishedMark(TODAY.minusDays(1), vm.finishedDays.value))
         collector.cancel()
     }
 

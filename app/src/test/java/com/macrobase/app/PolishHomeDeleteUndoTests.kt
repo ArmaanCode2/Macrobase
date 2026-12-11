@@ -920,6 +920,36 @@ class HomeDeleteUndoTests {
         assertNull(vm.pendingDeleteId.value)
     }
 
+    // A screen reader's action and a tap can both land before the row has left: the real delete must run once
+    @Test
+    fun deleteTwiceOnARowOfTheDayJustLeftRunsTheRealDeleteOnce() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        vm.onPreviousDay()
+
+        vm.deleteEntryWithUndo(dal.id, date = today)
+        vm.deleteEntryWithUndo(dal.id, date = today)
+        advanceUntilIdle()
+
+        assertEquals(listOf(dal.id), diary.deleted)
+        assertNull(vm.writes.error.value)
+    }
+
+    // The same guard on the day on screen: once its delete is running, a second Delete neither waits nor deletes again
+    @Test
+    fun deleteOnAnEntryAlreadyBeingDeletedDoesNothing() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        diary.holdFlow = true
+
+        vm.deleteEntryWithUndo(dal.id, date = today)
+        vm.commitPendingDelete(dal.id)
+        runCurrent()
+        vm.deleteEntryWithUndo(dal.id, date = today)
+        advanceUntilIdle()
+
+        assertEquals(listOf(dal.id), diary.deleted)
+        assertNull(vm.pendingDeleteId.value)
+    }
+
     @Test
     fun deleteOnARowOfTheDayOnScreenWaitsForItsUndo() = runTest(testDispatcher) {
         val vm = homeOnScreen()

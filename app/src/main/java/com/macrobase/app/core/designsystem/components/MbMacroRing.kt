@@ -50,7 +50,9 @@ internal fun macroRingProgress(eaten: Double, target: Double): Float = when {
  * C12 Macro ring: a 78 dp ring with a 5 dp stroke. The arc in the macro colour starts at 12 o'clock
  * and runs clockwise; inside is "eaten/target" in whole grams with no unit, the label below. It fills
  * from empty when it first appears ([fillIn] false starts it at its value) and from the old value when
- * the numbers change.
+ * the numbers change. When [resetKey] changes it starts again as if it had just appeared: pass what
+ * the numbers belong to (the day), so with [fillIn] false another day's ring is simply at its value
+ * and never glides there from the day before or from an empty day still loading.
  */
 @Composable
 fun MbMacroRing(
@@ -59,14 +61,15 @@ fun MbMacroRing(
     targetGrams: Double,
     color: Color,
     modifier: Modifier = Modifier,
-    fillIn: Boolean = true
+    fillIn: Boolean = true,
+    resetKey: Any? = null
 ) {
     val eaten = eatenGrams.roundToInt()
     val target = targetGrams.roundToInt()
     val progress = macroRingProgress(eatenGrams, targetGrams)
     val reducedMotion = rememberReducedMotion()
-    val sweep = remember { Animatable(if (reducedMotion || !fillIn) progress else 0f) }
-    LaunchedEffect(progress, reducedMotion) {
+    val sweep = remember(resetKey) { Animatable(if (reducedMotion || !fillIn) progress else 0f) }
+    LaunchedEffect(progress, reducedMotion, resetKey) {
         if (reducedMotion) sweep.snapTo(progress) else sweep.animateTo(progress, tween(MbMotion.RingMs, easing = MbMotion.Ease))
     }
 

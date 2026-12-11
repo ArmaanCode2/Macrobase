@@ -13,6 +13,7 @@ import com.macrobase.app.feature.dashboard.HomeDay
 import com.macrobase.app.feature.dashboard.HomeShown
 import com.macrobase.app.feature.dashboard.HomeViewModel
 import com.macrobase.app.feature.dashboard.calorieBarShowsAtOnce
+import com.macrobase.app.feature.dashboard.dayFinishedMark
 import com.macrobase.app.feature.dashboard.homeChangeIsCounted
 import com.macrobase.app.feature.dashboard.homeCountKey
 import com.macrobase.app.feature.dashboard.homeDayOnOpen
@@ -470,6 +471,46 @@ class PolishHomeMotionTests {
         ).forEach { item -> assertTrue(item, home.contains(item)) }
         // The meal headers, the empty tile, the food rows, the done control and the trackers
         assertTrue(Regex("""homeRowMotion\(rowsAnimate\)""").findAll(home).count() >= 5)
+    }
+
+    // The number, the bar and the rings share one key: on another day, or once a day has loaded, all three start at
+    // their value; within a loaded day all three move together. The first loaded day still fills the rings from empty
+    @Test
+    fun theRingsTakeTheSameKeyAsTheNumberAndTheBar() {
+        val home = source("feature/dashboard/HomeScreen.kt")
+        val day = home.substring(home.indexOf("private fun CaloriesOfDay("), home.indexOf("internal fun calorieOverShare("))
+
+        assertEquals(3, Regex("""fillIn = ringsFillIn, resetKey = countKey\)""").findAll(day).count())
+        assertEquals(5, Regex("""resetKey = countKey""").findAll(day).count())
+        assertTrue(home.contains("SideEffect { if (day.loaded) ringsShown.value = true }"))
+        val ring = source("core/designsystem/components/MbMacroRing.kt")
+        assertTrue(ring.contains("resetKey: Any? = null"))
+        assertTrue(ring.contains("val sweep = remember(resetKey) { Animatable(if (reducedMotion || !fillIn) progress else 0f) }"))
+        assertTrue(ring.contains("LaunchedEffect(progress, reducedMotion, resetKey) {"))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The done control before the marks are read
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun theMarkOfADayIsUnknownUntilTheMarksAreRead() {
+        assertEquals(null, dayFinishedMark(today, finishedDays = null))
+        assertEquals(false, dayFinishedMark(today, finishedDays = emptySet()))
+        assertEquals(true, dayFinishedMark(today, finishedDays = setOf(yesterday, today)))
+        assertEquals(false, dayFinishedMark(today, finishedDays = setOf(yesterday)))
+    }
+
+    @Test
+    fun theDoneControlKeepsItsPlaceAndClaimsNeitherStateWhileUnknown() {
+        val home = source("feature/dashboard/HomeScreen.kt")
+        val control = home.substring(home.indexOf("private fun DoneLoggingControl(")).substringBefore("\n}\n")
+
+        assertTrue(control.contains("private fun DoneLoggingControl(finished: Boolean?, onToggle: () -> Unit, modifier: Modifier = Modifier)"))
+        // One height for the three states, and an empty first branch
+        assertTrue(control.contains(".heightIn(min = 48.dp),"))
+        assertTrue(control.indexOf("if (finished == null) {") in 0 until control.indexOf("} else if (finished) {"))
+        assertTrue(control.indexOf("if (finished == null) {") < control.indexOf("\"Day finished\""))
     }
 
     @Test

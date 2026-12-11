@@ -1,5 +1,9 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -45,6 +49,7 @@ private const val MESSAGE_BASE_MS = 1_600L
 private const val MESSAGE_PER_CHARACTER_MS = 40L
 private const val MESSAGE_LONGEST_MS = 4_000L
 private const val MESSAGE_ACCESSIBLE_LONGEST_MS = 10_000L
+private const val MESSAGE_WITH_ACTION_LONGEST_MS = 120_000L
 
 /**
  * How long a message stays: long enough to read its text, and the full four seconds when it
@@ -61,13 +66,23 @@ internal fun messageDurationMs(text: String, hasAction: Boolean): Long =
  * How long a message really stays, given what the phone recommends for its own [time] (a screen
  * reader, Switch Access or "Time to take action" asks for longer). Never shorter than [time]. A
  * message that only says something never stays past ten seconds, so it does not sit over the
- * screen's own buttons. One with an action ([hasAction]) stays as long as the phone asks: someone
- * who set thirty seconds to take action gets thirty seconds to reach Undo.
+ * screen's own buttons. One with an action ([hasAction]) stays as long as the phone asks, so
+ * someone who set thirty seconds to take action gets thirty seconds to reach Undo, but never past
+ * two minutes: older Android versions can answer "for ever" for a message with a button while a
+ * screen reader is on, and the pill would then never leave.
  */
 internal fun messageTimeoutMs(time: Long, recommended: Long?, hasAction: Boolean = false): Long {
-    val asked = (recommended ?: time).coerceAtLeast(time)
-    return if (hasAction) asked else asked.coerceAtMost(maxOf(time, MESSAGE_ACCESSIBLE_LONGEST_MS))
+    val longest = if (hasAction) MESSAGE_WITH_ACTION_LONGEST_MS else MESSAGE_ACCESSIBLE_LONGEST_MS
+    return (recommended ?: time).coerceIn(time, maxOf(time, longest))
 }
+
+/**
+ * What a screen reader is told when the message appears: its text, and the name of its action
+ * when it has one ("Entry deleted. Undo"), so someone who cannot see the pill hears that there is
+ * a button. The visible text stays as it is, and the action stays its own button.
+ */
+internal fun messageAnnouncement(text: String, actionLabel: String?): String =
+    if (actionLabel.isNullOrBlank()) text else "${text.trim().trimEnd('.')}. $actionLabel"
 
 /**
  * Whether the pill is on screen: there is a message, and it is not the one on its way out. A
@@ -76,6 +91,39 @@ internal fun messageTimeoutMs(time: Long, recommended: Long?, hasAction: Boolean
  */
 internal fun messagePillShown(current: MbMessage?, leavingId: Long?): Boolean =
     current != null && current.id != leavingId
+
+/**
+ * How a message leaves when its time is up or it is tapped away: the pill fades out first, and
+ * only then is the message dismissed. While it fades it is still [MbMessages.current], so its
+ * action (Undo) still works, once. A message acted on or replaced in that time is left alone.
+ */
+internal class MbMessageLeave(private val messages: MbMessages) {
+    /** The message that is fading out, or null. */
+    var leavingId: Long? by mutableStateOf(null)
+        private set
+
+    /** Whether the pill is on screen ([messagePillShown]). */
+    val pillShown: Boolean
+        get() = messagePillShown(messages.current, leavingId)
+
+    /** The whole way out of the message [id]: the fade, its time, the dismiss. */
+    suspend fun leave(id: Long) {
+        start(id)
+        delay(MbMotion.ExitMs.toLong())
+        finish(id)
+    }
+
+    /** The message [id] starts to fade out, if it is still the one on screen. It is not dismissed yet. */
+    fun start(id: Long) {
+        if (messages.current?.id == id) leavingId = id
+    }
+
+    /** The fade has had its time: the message [id] is dismissed, unless a newer one took its place or it was acted on. */
+    fun finish(id: Long) {
+        messages.dismiss(id)
+        if (leavingId == id) leavingId = null
+    }
+}
 
 /**
  * The app's messages. One shows at a time, and a new one replaces the one on screen: the newest
@@ -128,8 +176,9 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
     val accessibility = LocalAccessibilityManager.current
     // The message last shown stays drawn while it fades out, and is let go once it has
     var last by remember { mutableStateOf<MbMessage?>(null) }
-    // The message whose time is up or that was tapped away: it fades out, then it is dismissed
-    var leavingId by remember { mutableStateOf<Long?>(null) }
+    // A message whose time is up or that was tapped away fades out, then it is dismissed
+    val leave = remember(messages) { MbMessageLeave(messages) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(current?.id) {
         if (current != null) {
             last = current
@@ -147,22 +196,16 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
                     hasAction
                 )
             )
-            leavingId = current.id
+            leave.leave(current.id)
         } else {
             delay(MbMotion.ExitMs.toLong())
             last = null
         }
     }
-    LaunchedEffect(leavingId) {
-        val leaving = leavingId ?: return@LaunchedEffect
-        delay(MbMotion.ExitMs.toLong())
-        // Gone from the screen: only now is it dismissed. A newer message, or one already acted on, is left alone
-        messages.dismiss(leaving)
-    }
     val shown = current ?: last
 
     AnimatedVisibility(
-        visible = messagePillShown(current, leavingId),
+        visible = leave.pillShown,
         modifier = modifier,
         enter = fadeIn(tween(MbMotion.LabelMs, easing = MbMotion.Ease)) +
             slideInVertically(tween(MbMotion.LabelMs, easing = MbMotion.Ease)) { it / 2 },
@@ -172,7 +215,7 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
             MbMessagePill(
                 message = shown,
                 onAction = { messages.act(shown.id) },
-                onDismiss = { leavingId = shown.id }
+                onDismiss = { scope.launch { leave.leave(shown.id) } }
             )
         }
     }
@@ -198,7 +241,11 @@ internal fun MbMessagePill(
             .background(AppColors.ToastFill)
             .border(1.dp, AppColors.Edge2, shape)
             .mbClickable(pressedScale = 1f, role = null, onClickLabel = "Dismiss", onClick = onDismiss)
-            .semantics { liveRegion = LiveRegionMode.Polite }
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                // Announced with the action's name; the text below is the same words without it
+                contentDescription = messageAnnouncement(message.text, message.actionLabel)
+            }
             .padding(start = 18.dp, end = if (message.actionLabel != null) 6.dp else 18.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -212,6 +259,8 @@ internal fun MbMessagePill(
             modifier = Modifier
                 .weight(1f, fill = false)
                 .padding(vertical = 10.dp)
+                // Said by the pill's own description, so it is not read twice
+                .clearAndSetSemantics { }
         )
         if (message.actionLabel != null) {
             Text(

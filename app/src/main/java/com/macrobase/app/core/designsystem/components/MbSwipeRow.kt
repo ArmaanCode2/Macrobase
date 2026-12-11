@@ -70,15 +70,21 @@ internal fun swipeSettlesOpen(
     else -> offsetPx < -actionsWidthPx * SWIPE_ROW_OPEN_FRACTION
 }
 
-/** A row shifted no further than this many pixels counts as closed: a tap on it is a tap on the row's item. */
-internal const val SWIPE_ROW_OPEN_SLOP_PX = 10f
+/** A row shifted no further than this counts as closed for a tap: a tap on it is a tap on the row's item. */
+internal val SwipeRowOpenSlop: Dp = 4.dp
 
 /**
- * Whether a row at [offsetPx] (0 closed, negative towards open) counts as open, so a tap closes it
- * and does not open its item. A row in the last few pixels of sliding shut already looks closed,
- * so it counts as closed.
+ * Whether a row at [offsetPx] (0 closed, negative towards open) counts as open for a tap, so the
+ * tap closes it and does not open its item. A row within [slopPx] of shut already looks closed, so
+ * it counts as closed.
  */
-internal fun swipeRowIsOpen(offsetPx: Float): Boolean = offsetPx < -SWIPE_ROW_OPEN_SLOP_PX
+internal fun swipeRowIsOpen(offsetPx: Float, slopPx: Float): Boolean = offsetPx < -slopPx.coerceAtLeast(0f)
+
+/**
+ * Whether a row at [offsetPx] is off its closed place at all. While it is, its actions show at its
+ * right edge, so its right corners are drawn square against them, down to the last pixel.
+ */
+internal fun swipeRowIsMoved(offsetPx: Float): Boolean = offsetPx < 0f
 
 /** Whether a row at [offsetPx] is shut to within half a pixel, so there is nothing left to close. */
 internal fun swipeRowIsShut(offsetPx: Float): Boolean = abs(offsetPx) <= 0.5f
@@ -99,7 +105,18 @@ internal fun swipeRowCustomActions(actions: List<MbSwipeRowAction>): List<Custom
     }
 
 /** What a swipe row's content is given besides its two arguments. */
-class MbSwipeRowScope internal constructor(private val actions: () -> List<MbSwipeRowAction>) {
+class MbSwipeRowScope internal constructor(
+    private val actions: () -> List<MbSwipeRowAction>,
+    private val moved: () -> Boolean
+) {
+    /**
+     * True while the row is off its closed place at all: its actions show behind its right edge, so
+     * draw its right corners square. Not the same as the content's `isOpen`, which is only true
+     * once the row is far enough for a tap to close it.
+     */
+    val isMoved: Boolean
+        get() = moved()
+
     /**
      * Offers the row's accessibility actions on this element. Put it on the element that carries
      * the row's own click: a screen reader shows an element's actions only on the element it
@@ -117,9 +134,10 @@ class MbSwipeRowScope internal constructor(private val actions: () -> List<MbSwi
  * list can keep one row open at a time and close it when it scrolls.
  *
  * [content] draws the row itself (its fill, outline and click). It is told whether the row is open
- * (past its last few pixels, [swipeRowIsOpen]), so it can square its right corners against the
- * actions, and is given `close`, which slides the row shut and does nothing on a row that is shut
- * already. Its own tap should close a row that is open: `if (isOpen) close() else onClick()`.
+ * for a tap (past its last few dp, [swipeRowIsOpen]) and is given `close`, which slides the row
+ * shut and does nothing on a row that is shut already. Its own tap should close a row that is
+ * open: `if (isOpen) close() else onClick()`. For its shape it reads `isMoved`: square right
+ * corners while the row is off its closed place at all.
  *
  * A screen reader cannot swipe. Pass what the actions do as [accessibilityActions] and put
  * `Modifier.swipeRowActions()` on the content's clickable element, so they are in its actions menu.
@@ -145,9 +163,11 @@ fun MbSwipeRow(
     val offsetX = remember { Animatable(if (revealed) -actionsWidthPx else 0f) }
     val scope = rememberCoroutineScope()
     val settle = remember { tween<Float>(durationMillis = MbMotion.SwipeMs, easing = MbMotion.Ease) }
-    val isOpen by remember { derivedStateOf { swipeRowIsOpen(offsetX.value) } }
+    val openSlopPx = with(density) { SwipeRowOpenSlop.toPx() }
+    val isOpen by remember(openSlopPx) { derivedStateOf { swipeRowIsOpen(offsetX.value, openSlopPx) } }
+    val isMoved by remember { derivedStateOf { swipeRowIsMoved(offsetX.value) } }
     val offeredActions by rememberUpdatedState(accessibilityActions)
-    val rowScope = remember { MbSwipeRowScope { offeredActions } }
+    val rowScope = remember { MbSwipeRowScope(actions = { offeredActions }, moved = { isMoved }) }
     val haptics = rememberMbHaptics()
     val reveal by rememberUpdatedState(onRevealChange)
     // Whether letting go now would open the row, so the tick plays once as a drag reaches that point
@@ -169,7 +189,7 @@ fun MbSwipeRow(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer { alpha = if (offsetX.value < 0f) 1f else 0f }
+                .graphicsLayer { alpha = if (swipeRowIsMoved(offsetX.value)) 1f else 0f }
         ) {
             // Left to right in every layout direction, as the row itself slides: the last action
             // is always the one a short swipe uncovers first

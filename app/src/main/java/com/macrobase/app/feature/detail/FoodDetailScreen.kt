@@ -775,10 +775,13 @@ fun FoodDetailScreen(
 
     // Logged, added or saved: the message and the tick, then the screen closes. The message is the
     // scaffold's, so it stays up on the screen underneath. The ViewModel calls this once, on success only
-    val onDone: (FoodDetailDone) -> Unit = { done ->
+    val announce: (FoodDetailDone) -> Unit = { done ->
         val actionLabel = foodDetailDoneActionLabel(done)
         messages.show(foodDetailDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)
         haptics.confirm()
+    }
+    val onDone: (FoodDetailDone) -> Unit = { done ->
+        announce(done)
         onNavigateBack()
     }
 
@@ -1032,6 +1035,9 @@ fun FoodDetailScreen(
                                             entryId = 0L,
                                             basketItemId = newBasketItemId
                                         )
+                                        // The copy is in the basket: said and felt as "Add to basket" is, with
+                                        // "View". This screen stays open on the copy
+                                        announce(FoodDetailDone.AddedToBasket)
                                     }
                                 }
                             )
@@ -1045,7 +1051,13 @@ fun FoodDetailScreen(
                         else -> {
                             if (isBasketEdit) {
                                 MbDangerGhostButton(
-                                    onClick = { viewModel.removeCurrentBasketItem { onNavigateBack() } },
+                                    onClick = {
+                                        // Removed: the tick, then the screen closes
+                                        viewModel.removeCurrentBasketItem {
+                                            haptics.confirm()
+                                            onNavigateBack()
+                                        }
+                                    },
                                     contentDescription = "Remove from basket",
                                     enabled = !uiState.isSaving
                                 )

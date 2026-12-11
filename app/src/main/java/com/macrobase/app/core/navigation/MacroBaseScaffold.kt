@@ -142,7 +142,7 @@ fun MacroBaseScaffold(
         navController.navigate(Screen.NutritionLabelScanner.route)
     }
     // Its route has no arguments, so a second tap reuses the Basket on top (BUG-023)
-    val openBasket: () -> Unit = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } }
+    val openBasket: () -> Unit = { navController.openBasket() }
 
     // The app's one-line confirmations, shown above the dock on every screen
     val messages = remember { MbMessages() }
@@ -400,6 +400,41 @@ fun NavHostController.navigateToTopLevel(screen: Screen, homeViewModel: HomeView
  * the dashboard. With [keepTabLeft] (the Home tab) the tab being left is saved, so Stats, Rank or
  * Profile come back with their ViewModel, figures and scroll position instead of loading again.
  */
+/** What opening the Basket does to the back stack. */
+internal enum class BasketOpening {
+    /** The Basket is the screen on top already: nothing happens, so a double tap opens one Basket (BUG-023). */
+    STAY,
+
+    /** A Basket is further down the stack: the screens above it are closed and that Basket is shown again. */
+    RETURN,
+
+    /** There is no Basket on the stack: one is opened on top. */
+    OPEN
+}
+
+/**
+ * The Basket is on the back stack once at most. Opened from a screen that was itself opened from
+ * the Basket (its "Add food" opens Search, where the header's basket button and a message's "View"
+ * both open the Basket), the Basket underneath is returned to. A second one on top would make
+ * Home, Basket, Search, Basket, and with an empty basket that loop has no end.
+ */
+internal fun basketOpening(isCurrent: Boolean, isOnBackStack: Boolean): BasketOpening = when {
+    isCurrent -> BasketOpening.STAY
+    isOnBackStack -> BasketOpening.RETURN
+    else -> BasketOpening.OPEN
+}
+
+/** Opens the Basket from anywhere: every basket button and "View" goes through here ([basketOpening]). */
+fun NavHostController.openBasket() {
+    val isCurrent = currentDestination?.route == Screen.Basket.route
+    val isOnBackStack = runCatching { getBackStackEntry(Screen.Basket.route) }.isSuccess
+    when (basketOpening(isCurrent, isOnBackStack)) {
+        BasketOpening.STAY -> Unit
+        BasketOpening.RETURN -> popBackStack(Screen.Basket.route, inclusive = false)
+        BasketOpening.OPEN -> navigate(Screen.Basket.route) { launchSingleTop = true }
+    }
+}
+
 fun NavHostController.navigateToTodayDashboard(homeViewModel: HomeViewModel?, keepTabLeft: Boolean = false) {
     homeViewModel?.resetToToday()
     val save = keepTabLeft && savesTabLeft(openRoutes())

@@ -138,6 +138,20 @@ internal class HomePage(first: HomeShown) {
 }
 
 /**
+ * Whether the list shows the day picked. For the two frames after a day change it still shows the
+ * day before: what is drawn for that day (the done control, a meal's info button) then does
+ * nothing when tapped, so a tap never acts on a day other than the one it was drawn for.
+ */
+internal fun homeListIsCurrent(listDate: LocalDate, pickedDate: LocalDate): Boolean = listDate == pickedDate
+
+/**
+ * The "Done logging" mark of [date]: true or false once the marks are known, and null while they
+ * have not been read yet ([finishedDays] is null). Until then the control shows neither state and
+ * takes no tap: an unread store looks like "no marks", and a tap on that would un-mark a finished day.
+ */
+internal fun dayFinishedMark(date: LocalDate, finishedDays: Set<LocalDate>?): Boolean? = finishedDays?.let { date in it }
+
+/**
  * Whether the calories panel stays where the swipe pulled it once the finger lifts: only when the
  * swipe stepped a day ([step] is not 0). It is let go when the page shows that day, so it never
  * goes back carrying the old day, which reads as a swipe that was refused. A swipe too short to

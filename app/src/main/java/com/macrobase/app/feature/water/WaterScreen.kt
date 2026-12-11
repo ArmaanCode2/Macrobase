@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.water
 
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.feature.dashboard.homeRowMotion
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
 import com.macrobase.app.core.designsystem.components.rememberMbListShown
@@ -192,12 +193,13 @@ class WaterViewModel(
     /** Names this ViewModel's lifetime: text typed in the dialog is restored only while it lives. */
     val dialogSession: String = java.util.UUID.randomUUID().toString()
 
-    fun confirmDelete() {
-        pendingDelete.confirm()?.let { deleteWaterEntry(it) }
+    /** [onDeleted] runs once the entry is gone; a delete that failed shows its message instead. */
+    fun confirmDelete(onDeleted: () -> Unit = {}) {
+        pendingDelete.confirm()?.let { deleteWaterEntry(it, onDeleted) }
     }
 
-    fun deleteWaterEntry(entryId: Long) {
-        writes.launch { deleteWaterEntryUseCase(entryId) }
+    fun deleteWaterEntry(entryId: Long, onDeleted: () -> Unit = {}) {
+        writes.launch(onSaved = onDeleted) { deleteWaterEntryUseCase(entryId) }
     }
 }
 
@@ -221,13 +223,15 @@ fun WaterScreen(
     }
 
     WriteFailedDialog(viewModel.writes)
+    val deleteHaptics = rememberMbHaptics()
     val deleteRequest by viewModel.pendingDelete.request.collectAsState()
     deleteRequest?.let {
         MbConfirmDialog(
             title = "Delete ${it.label}?",
             text = "This cannot be undone.",
             confirmText = "Delete",
-            onConfirm = { viewModel.confirmDelete() },
+            // Deleted: felt once it is gone
+            onConfirm = { viewModel.confirmDelete { deleteHaptics.confirm() } },
             onDismiss = { viewModel.pendingDelete.cancel() }
         )
     }

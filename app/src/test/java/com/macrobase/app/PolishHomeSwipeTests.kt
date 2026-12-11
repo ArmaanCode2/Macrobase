@@ -9,6 +9,7 @@ import com.macrobase.app.feature.dashboard.daySwipeHoldsPanel
 import com.macrobase.app.feature.dashboard.daySwipePull
 import com.macrobase.app.feature.dashboard.daySwipeStep
 import com.macrobase.app.feature.dashboard.homeCountKey
+import com.macrobase.app.feature.dashboard.homeListIsCurrent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -154,8 +155,10 @@ class PolishHomeSwipeTests {
             assertTrue(row.contains("revealed = isRevealed,"))
             assertTrue(row.contains("onRevealChange = onRevealChange,"))
             assertTrue(row.contains("MbSwipeAction(text = \"Delete\", fill = AppColors.DangerFill, onClick = delete)"))
-            // The rows keep their look: 16 dp corners, squared on the right while open
-            assertTrue(row.contains("if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)"))
+            // The rows keep their look: 16 dp corners, squared on the right for as long as the row is off its place,
+            // which is not the same question as "open enough for a tap to close it"
+            assertTrue(row.contains("if (isMoved) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)"))
+            assertFalse(row.contains("if (isOpen) RoundedCornerShape"))
             assertTrue(row.contains(".border(1.dp, AppColors.Edge, rowShape)"))
             // No gesture code of their own any more
             assertFalse(row.contains("detectHorizontalDragGestures"))
@@ -222,9 +225,12 @@ class PolishHomeSwipeTests {
         // After a swipe that stepped a day the panel is held until the list shows that day, then let go
         val end = gesture.substring(gesture.indexOf("onDragEnd = {"), gesture.indexOf("onHorizontalDrag = {"))
         assertTrue(end.contains("if (daySwipeHoldsPanel(step)) {"))
-        assertTrue(end.contains("snapshotFlow { listDate == viewModel.selectedDate.value }.first { it }"))
+        // Both sides of the wait are snapshot state, so stepping back before the list moved lets the panel go at once
+        assertTrue(end.contains("snapshotFlow { homeListIsCurrent(listDate, pickedNow) }.first { it }"))
+        assertFalse(end.contains("viewModel.selectedDate.value"))
         assertTrue(end.indexOf("snapshotFlow {") < end.indexOf("panelPull.animateTo(0f, DaySwipeSettle)"))
         assertTrue(home.contains("val listDate by rememberUpdatedState(selectedDate)"))
+        assertTrue(home.contains("val pickedNow by rememberUpdatedState(pickedDate)"))
         assertTrue(home.contains("private val DaySwipePullCap = 32.dp"))
         assertTrue(home.contains("private val DaySwipeSettle = tween<Float>(MbMotion.SwipeMs, easing = MbMotion.Ease)"))
         // With animations removed the panel stays put
@@ -265,10 +271,33 @@ class PolishHomeSwipeTests {
         assertEquals(2, Regex("""onAddFoodClick = \{ onNavigateToSearch\(meal\.type, viewModel\.dateForNewLog\(\)\?\.toEpochDay\(\)\) \}""").findAll(screen).count())
         // The list's own day is only for what belongs to the list: no action passes it on
         assertFalse(screen.contains("selectedDate.toEpochDay()"))
-        // The done control shows the mark of the day the list shows, and a tap while the list is behind marks nothing
-        assertTrue(screen.contains("val dayFinished = selectedDate in finishedDays"))
-        assertTrue(screen.contains("onToggle = { if (selectedDate == pickedDate) viewModel.onToggleDayFinished() },"))
-        assertFalse(screen.contains("viewModel.isDayFinished"))
+        // The done control shows the mark of the day the list shows; a tap while the list is behind, or before the
+        // marks have been read, marks nothing
+        assertTrue(screen.contains("val dayFinished = dayFinishedMark(selectedDate, finishedDays)"))
+        assertTrue(screen.contains("onToggle = { if (homeListIsCurrent(selectedDate, pickedDate) && dayFinished != null) viewModel.onToggleDayFinished() },"))
+        assertFalse(screen.contains("isDayFinished"))
+        assertFalse(home.contains("isDayFinished"))
+    }
+
+    // The meal's (i) is drawn for the list's day too: tapped while the list is behind it opens nothing, and
+    // the card keeps the day it was opened for, so an empty meal is never given another day's name
+    @Test
+    fun aMealsInfoButtonFollowsTheSameRuleAndItsCardKeepsItsDay() {
+        val home = source("feature/dashboard/HomeScreen.kt")
+        val info = home.substring(home.indexOf("onInfoClick = {"), home.indexOf("modifier = homeRowMotion(rowsAnimate).padding(top = if (index == 0)"))
+
+        assertTrue(info.contains("if (homeListIsCurrent(selectedDate, pickedDate)) {"))
+        assertTrue(info.indexOf("if (homeListIsCurrent(selectedDate, pickedDate)) {") < info.indexOf("selectedMealForInfo = meal"))
+        assertTrue(info.contains("selectedMealDay = selectedDate"))
+        assertTrue(home.contains("day = selectedMealDay ?: selectedDate,"))
+        assertFalse(home.contains("meal.entries.firstOrNull()?.date ?: selectedDate"))
+    }
+
+    @Test
+    fun theListIsBehindOnlyWhileItShowsAnotherDayThanTheOnePicked() {
+        assertTrue(homeListIsCurrent(listDate = today, pickedDate = today))
+        assertFalse(homeListIsCurrent(listDate = today, pickedDate = today.plusDays(1)))
+        assertFalse(homeListIsCurrent(listDate = today, pickedDate = today.minusDays(1)))
     }
 
     @Test

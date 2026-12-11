@@ -152,7 +152,8 @@ fun BasketScreen(
             title = "Clear the basket?",
             text = "Nothing in it has been logged yet, so these foods will be removed.",
             confirmText = "Clear",
-            onConfirm = { viewModel.confirmClear() },
+            // Cleared: felt once it has happened
+            onConfirm = { if (viewModel.confirmClear()) haptics.confirm() },
             onDismiss = { viewModel.pendingClear.cancel() }
         )
     }
@@ -223,6 +224,8 @@ fun BasketScreen(
                                     },
                                     onDelete = {
                                         viewModel.removeItem(item.id)
+                                        // Removed: felt once, from the button and from a screen reader's action alike
+                                        haptics.confirm()
                                     },
                                     isQuantityInvalid = item.id in invalidQuantityIds,
                                     onQuantityTextReset = { viewModel.onQuantityTextReset(item.id) },
@@ -380,6 +383,7 @@ fun BasketItemRow(
         }
     }
 
+    val haptics = rememberMbHaptics()
     // What Delete does, for the button behind the row and for a screen reader's actions menu alike
     val delete = {
         onRevealChange(false)
@@ -398,7 +402,8 @@ fun BasketItemRow(
         accessibilityActions = listOf(MbSwipeRowAction("Delete", delete))
     ) { isOpen, close ->
         // The item: an opaque row that slides left over Delete, its right corners squared against it
-        val rowShape = if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
+        // for as long as it is off its place at all
+        val rowShape = if (isMoved) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -466,7 +471,10 @@ fun BasketItemRow(
                     },
                     onStep = { delta ->
                         val current = parseQuantityInput(quantityInputText) ?: item.quantity
-                        val newText = formatQuantityForInput(steppedQuantity(current, delta))
+                        val stepped = steppedQuantity(current, delta)
+                        // A step is felt when the amount moves, as on Food Detail; minus at 0 moves nothing
+                        if (stepped != current) haptics.tick()
+                        val newText = formatQuantityForInput(stepped)
                         quantityInputText = newText
                         onQuantityChange(newText)
                     }

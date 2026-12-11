@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.core.designsystem.components.slideSheetAway
 import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import com.macrobase.app.core.designsystem.components.MbDialogButtonRow
@@ -292,8 +293,9 @@ class RecipesViewModel(
     /** The recipe a delete button asked about, by row id. */
     val pendingDelete = PendingDelete<Long>()
 
-    fun confirmDelete() {
-        pendingDelete.confirm()?.let { deleteRecipe(it) {} }
+    /** [onDeleted] runs once the recipe is gone; a delete that failed shows its message instead. */
+    fun confirmDelete(onDeleted: () -> Unit = {}) {
+        pendingDelete.confirm()?.let { deleteRecipe(it, onDeleted) }
     }
 
     fun deleteRecipe(recipeId: Long, onComplete: () -> Unit) {
@@ -428,6 +430,7 @@ fun RecipesScreen(
     var recipeToLog by remember { mutableStateOf<Recipe?>(null) }
     // The app's shared message pill, above the dock: "added to basket" reads as every other confirmation does
     val messages = LocalMbMessages.current
+    val haptics = rememberMbHaptics()
     val listState = rememberLazyListState()
     ReportContentScrolled(listState.rememberIsScrolled())
 
@@ -438,7 +441,8 @@ fun RecipesScreen(
             title = "Delete ${it.label}?",
             text = "Its ingredient list goes with it, and this cannot be undone. Entries already in your diary stay as they are.",
             confirmText = "Delete",
-            onConfirm = { viewModel.confirmDelete() },
+            // Deleted: felt once it is gone
+            onConfirm = { viewModel.confirmDelete { haptics.confirm() } },
             onDismiss = { viewModel.pendingDelete.cancel() }
         )
     }

@@ -190,7 +190,7 @@ fun NavGraph(
                     navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = homeViewModel.logContext()))
                     navController.navigate(Screen.NutritionLabelScanner.route)
                 },
-                onOpenBasket = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } },
+                onOpenBasket = { navController.openBasket() },
                 onOpenProfile = { navController.navigateToTopLevel(Screen.Preferences, homeViewModel) },
                 onLogWeight = { dateEpochDay ->
                     navController.navigate(Screen.Weight.createRoute(dateEpochDay, openLog = true))
@@ -249,7 +249,7 @@ fun NavGraph(
                 },
                 onNavigateBack = { navController.popIfCurrent(backStackEntry) },
                 basketCount = basketItems.size,
-                onOpenBasket = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } }
+                onOpenBasket = { navController.openBasket() }
             )
         }
 
@@ -298,7 +298,7 @@ fun NavGraph(
                 basketItemId = basketItemIdArg,
                 onNavigateBack = { navController.popIfCurrent(backStackEntry) },
                 // Runs from the message's "View" after this screen has closed, so it holds only the app's navController
-                onOpenBasket = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } }
+                onOpenBasket = { navController.openBasket() }
             )
         }
 

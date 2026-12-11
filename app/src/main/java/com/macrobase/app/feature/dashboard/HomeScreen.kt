@@ -412,26 +412,18 @@ class HomeViewModel(
         }
     }
 
-    /** True when the day on screen is marked "Done logging". */
-    val isDayFinished: StateFlow<Boolean> = combine(
-        _selectedDate,
-        preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet())
-    ) { date, finishedDays -> date in finishedDays }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = false
-        )
-
     /**
-     * Every day marked "Done logging". Home's page reads the mark of the day its list shows from
-     * here, so the control never shows another day's mark while a day change is on its way.
+     * Every day marked "Done logging", and null until the marks have been read. Home's page reads
+     * the mark of the day its list shows from here ([dayFinishedMark]), so the control never shows
+     * another day's mark while a day change is on its way, and never shows "not finished" for a
+     * finished day just because the store has not answered yet.
      */
-    val finishedDays: StateFlow<Set<LocalDate>> = (preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet()))
+    val finishedDays: StateFlow<Set<LocalDate>?> = (preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet()))
+        .map<Set<LocalDate>, Set<LocalDate>?> { it }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptySet()
+            initialValue = null
         )
 
     /**
@@ -484,7 +476,9 @@ class HomeViewModel(
      */
     fun deleteEntryWithUndo(entryId: Long, date: LocalDate? = null) {
         _revealedEntryId.value = null
-        if (_pendingDeleteId.value == entryId) return
+        // Already waiting for its Undo, or already being deleted (a screen reader's action and a tap
+        // can both land before the row has left): the first call stands, a second does nothing
+        if (entryId in hiddenEntryIds.value) return
         commitPendingDelete()
         hiddenEntryIds.update { it + entryId }
         if (date != null && date != _selectedDate.value) {
@@ -682,11 +676,13 @@ fun HomeScreen(
     val profile by viewModel.homeProfile.collectAsState()
     val revealedEntryId by viewModel.revealedEntryId.collectAsState()
     val finishedDays by viewModel.finishedDays.collectAsState()
-    // The mark of the day the list shows
-    val dayFinished = selectedDate in finishedDays
+    // The mark of the day the list shows; null until the marks have been read
+    val dayFinished = dayFinishedMark(selectedDate, finishedDays)
     val showSetTarget = shown.setTargetCard == true
-    // The list's day for the day swipe, which waits for it before it lets the panel go
+    // The list's day and the day picked for the day swipe, which waits for the one to reach the
+    // other before it lets the panel go
     val listDate by rememberUpdatedState(selectedDate)
+    val pickedNow by rememberUpdatedState(pickedDate)
     val haptics = rememberMbHaptics()
     val reducedMotion = rememberReducedMotion()
     val scope = rememberCoroutineScope()
@@ -701,6 +697,9 @@ fun HomeScreen(
     HomeDeleteUndoMessage(viewModel)
 
     var selectedMealForInfo by remember { mutableStateOf<Meal?>(null) }
+    // The day of the meal whose card is open, kept from the tap: an empty meal has no entry to
+    // say which day it is, and it must never be given another day's name
+    var selectedMealDay by remember { mutableStateOf<LocalDate?>(null) }
     var showDailySummary by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
 
@@ -785,7 +784,7 @@ fun HomeScreen(
                                             // Held where the swipe left it until the list shows the day stepped to
                                             // (two frames at most; the limit is only a net under it)
                                             withTimeoutOrNull(DAY_SWIPE_HOLD_LIMIT_MS) {
-                                                snapshotFlow { listDate == viewModel.selectedDate.value }.first { it }
+                                                snapshotFlow { homeListIsCurrent(listDate, pickedNow) }.first { it }
                                             }
                                         }
                                         panelPull.animateTo(0f, DaySwipeSettle)
@@ -806,7 +805,8 @@ fun HomeScreen(
                         // Moved by its layer, after the gesture is read, so the pull redraws the panel and lays out nothing
                         .graphicsLayer { translationX = panelPull.value }
                 )
-                SideEffect { ringsShown.value = true }
+                // Once the first loaded day is drawn: until then the rings still have their fill from empty to play
+                SideEffect { if (day.loaded) ringsShown.value = true }
             }
 
             // The day on screen, between its arrows: its name opens the date picker, the arrows step a day
@@ -871,7 +871,14 @@ fun HomeScreen(
                     MealHeader(
                         meal = meal,
                         onAddFoodClick = { onNavigateToSearch(meal.type, viewModel.dateForNewLog()?.toEpochDay()) },
-                        onInfoClick = { selectedMealForInfo = meal },
+                        onInfoClick = {
+                            // Nothing while the list is a frame behind the day picked: the card would
+                            // open the day before's meal under the new day's name
+                            if (homeListIsCurrent(selectedDate, pickedDate)) {
+                                selectedMealForInfo = meal
+                                selectedMealDay = selectedDate
+                            }
+                        },
                         modifier = homeRowMotion(rowsAnimate).padding(top = if (index == 0) 10.dp else 18.dp),
                         countKey = countKey
                     )
@@ -915,8 +922,9 @@ fun HomeScreen(
                     DoneLoggingControl(
                         finished = dayFinished,
                         // The ViewModel marks the day picked. For the two frames a list can be behind
-                        // it, the control still shows the day before, and a tap then marks nothing
-                        onToggle = { if (selectedDate == pickedDate) viewModel.onToggleDayFinished() },
+                        // it, the control still shows the day before, and a tap then marks nothing.
+                        // Nor does a tap before the marks have been read
+                        onToggle = { if (homeListIsCurrent(selectedDate, pickedDate) && dayFinished != null) viewModel.onToggleDayFinished() },
                         modifier = homeRowMotion(rowsAnimate).padding(top = 18.dp)
                     )
                 }
@@ -969,7 +977,7 @@ fun HomeScreen(
     selectedMealForInfo?.let { meal ->
         MealCardDialog(
             meal = meal,
-            day = meal.entries.firstOrNull()?.date ?: selectedDate,
+            day = selectedMealDay ?: selectedDate,
             today = viewModel.today(),
             // The sheet slides away after an action and then calls this; the actions only start their work
             onDismiss = { selectedMealForInfo = null },
@@ -997,15 +1005,18 @@ fun HomeScreen(
  * check with "Day finished" and an Undo tap once marked.
  */
 @Composable
-private fun DoneLoggingControl(finished: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+private fun DoneLoggingControl(finished: Boolean?, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = Dimensions.MinTouchTarget),
+            // One height for all three states, so nothing below moves when the marks arrive
+            .heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (finished) {
+        if (finished == null) {
+            // The marks have not been read yet: its place is kept, and neither state is claimed
+        } else if (finished) {
             MbIcon(icon = Ph.CheckCircleFill, contentDescription = null, size = 16.dp, tint = AppColors.Accent)
             Text(
                 text = "Day finished",
@@ -1207,6 +1218,8 @@ private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean) {
     // The day and its loaded flag, read from the same state as the totals: a new day shows at once
     val countKey = homeCountKey(day)
     val (proteinTarget, carbTarget, fatTarget) = macroTargetGrams(summary)
+    // The number, the bar and the rings all take countKey: on another day, or once a day has loaded,
+    // all three start at their value; within a loaded day all three move together
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.padding(end = 48.dp)) {
             // Counts to a new total over the rings' 700 ms (the default), so it moves together with them
@@ -1238,9 +1251,9 @@ private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean) {
                 .padding(top = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MbMacroRing(label = "Protein", eatenGrams = summary.totalProteinGrams, targetGrams = proteinTarget, color = AppColors.MacroProtein, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
-            MbMacroRing(label = "Carbs", eatenGrams = summary.totalCarbsGrams, targetGrams = carbTarget, color = AppColors.MacroCarbs, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
-            MbMacroRing(label = "Fat", eatenGrams = summary.totalFatGrams, targetGrams = fatTarget, color = AppColors.MacroFat, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
+            MbMacroRing(label = "Protein", eatenGrams = summary.totalProteinGrams, targetGrams = proteinTarget, color = AppColors.MacroProtein, modifier = Modifier.weight(1f), fillIn = ringsFillIn, resetKey = countKey)
+            MbMacroRing(label = "Carbs", eatenGrams = summary.totalCarbsGrams, targetGrams = carbTarget, color = AppColors.MacroCarbs, modifier = Modifier.weight(1f), fillIn = ringsFillIn, resetKey = countKey)
+            MbMacroRing(label = "Fat", eatenGrams = summary.totalFatGrams, targetGrams = fatTarget, color = AppColors.MacroFat, modifier = Modifier.weight(1f), fillIn = ringsFillIn, resetKey = countKey)
         }
     }
 }
@@ -1396,7 +1409,8 @@ private fun EmptyMealTile(mealName: String, onAddFoodClick: () -> Unit, modifier
 
 /**
  * A logged food on Home, on the shared swipe row: dragging or flicking it left uncovers Delete and
- * Copy, and a tap on a row that is open or still settling closes it instead of opening the food.
+ * Copy. A tap on a row that is open closes it; a tap on one that is shut, or within its last few
+ * dp of sliding shut, opens the food. A screen reader finds Copy and Delete in the row's actions.
  */
 @Composable
 fun DashboardFoodItemRow(
@@ -1431,8 +1445,9 @@ fun DashboardFoodItemRow(
         modifier = modifier,
         accessibilityActions = listOf(MbSwipeRowAction("Copy", copy), MbSwipeRowAction("Delete", delete))
     ) { isOpen, close ->
-        // The food: an opaque row that slides left over its actions, its right corners squared against them
-        val rowShape = if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
+        // The food: an opaque row that slides left over its actions, its right corners squared against
+        // them for as long as it is off its place at all
+        val rowShape = if (isMoved) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()

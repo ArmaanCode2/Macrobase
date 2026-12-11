@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.customfoods
 
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.foundation.text.KeyboardActions
@@ -392,13 +393,20 @@ fun CustomFoodsScreen(
 /** Asks before deleting what [CustomFoodsViewModel.pendingDelete] holds; [onDeleted] runs once it is gone. */
 @Composable
 private fun ConfirmDeleteCustomFood(viewModel: CustomFoodsViewModel, onDeleted: () -> Unit = {}) {
+    val haptics = rememberMbHaptics()
     val request by viewModel.pendingDelete.request.collectAsState()
     request?.let {
         MbConfirmDialog(
             title = "Delete ${it.label}?",
             text = "This cannot be undone. Entries already in your diary stay as they are.",
             confirmText = "Delete",
-            onConfirm = { viewModel.confirmDelete(onDeleted) },
+            // Deleted: felt once it is gone
+            onConfirm = {
+                viewModel.confirmDelete {
+                    haptics.confirm()
+                    onDeleted()
+                }
+            },
             onDismiss = { viewModel.pendingDelete.cancel() }
         )
     }

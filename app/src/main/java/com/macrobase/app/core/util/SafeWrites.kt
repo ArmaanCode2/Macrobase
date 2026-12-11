@@ -1,5 +1,8 @@
 package com.macrobase.app.core.util
 
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.Channel
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +24,15 @@ class SafeWrites(private val scope: CoroutineScope) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _failures = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * One event for each write that failed, for the "failed" vibration. Each event goes to one
+     * collector only, so a failure is felt once however many places show its message, and it is
+     * not felt again when the screen is rebuilt while the message is still up.
+     */
+    val failures: Flow<Unit> = _failures.receiveAsFlow()
+
     fun dismiss() {
         _error.value = null
     }
@@ -40,6 +52,7 @@ class SafeWrites(private val scope: CoroutineScope) {
                 Log.w(TAG, "A write failed: ${e.message}", e)
                 onFailed()
                 _error.value = failedMessage
+                _failures.trySend(Unit)
                 return@launch
             }
             onSaved()

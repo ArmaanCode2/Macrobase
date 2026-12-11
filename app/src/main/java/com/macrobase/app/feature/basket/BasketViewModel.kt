@@ -169,8 +169,11 @@ class BasketViewModel(
     /** Set while "Clear" waits for the user to confirm. */
     val pendingClear = PendingDelete<Unit>()
 
-    fun confirmClear() {
-        if (pendingClear.confirm() != null) clearBasket()
+    /** Clears the basket if "Clear" was waiting to be confirmed. True when it cleared. */
+    fun confirmClear(): Boolean {
+        val asked = pendingClear.confirm() != null
+        if (asked) clearBasket()
+        return asked
     }
 
     fun clearBasket() {
