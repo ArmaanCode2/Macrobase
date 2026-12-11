@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -92,7 +91,6 @@ internal fun MbDialogSurface(
             .clip(shape)
             .background(AppColors.SheetFill)
             .border(1.dp, AppColors.Edge2, shape)
-            .semantics { paneTitle = title }
             .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)
     ) {
         Text(

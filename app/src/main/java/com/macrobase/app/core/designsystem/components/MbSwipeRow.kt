@@ -1,5 +1,8 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -118,14 +121,18 @@ fun MbSwipeRow(
                 .matchParentSize()
                 .graphicsLayer { alpha = if (offsetX.value < 0f) 1f else 0f }
         ) {
-            Row(
-                modifier = Modifier
-                    .align(AbsoluteAlignment.CenterRight)
-                    .width(actionsWidth)
-                    .fillMaxHeight(),
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions
-            )
+            // Left to right in every layout direction, as the row itself slides: the last action
+            // is always the one a short swipe uncovers first
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier
+                        .align(AbsoluteAlignment.CenterRight)
+                        .width(actionsWidth)
+                        .fillMaxHeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions
+                )
+            }
         }
 
         Box(

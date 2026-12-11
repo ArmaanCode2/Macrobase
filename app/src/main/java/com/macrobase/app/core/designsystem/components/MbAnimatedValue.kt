@@ -47,9 +47,12 @@ internal fun wholeNumberText(value: Double): String =
  * A number that counts to its new value when [value] changes, over [durationMs] (the rings' time
  * by default, so a total beside a ring moves with it). It first shows [value] as it is. When
  * [resetKey] changes it shows the new value at once with no count: pass what the number belongs
- * to (the day on screen, whether the figures have loaded), so it never counts up from an empty
- * first state or from one day's total to another's. A screen reader hears the true value, not the
- * numbers on the way. With animations removed in the system it changes at once.
+ * to, so it never counts up from an empty first state or from one day's total to another's. The
+ * key must arrive in the same state as the value (the day and the loaded flag of the summary the
+ * number is read from, not a separate "selected day" that changes a frame earlier), or the reset
+ * happens on the old value and the new one is counted to. A value that is not a number shows a
+ * dash. A screen reader hears the true value, not the numbers on the way. With animations
+ * removed in the system it changes at once.
  *
  * [color] is left to [style] unless given.
  */
@@ -67,7 +70,12 @@ fun MbAnimatedNumber(
     var target by remember(resetKey) { mutableDoubleStateOf(value) }
     val progress = remember(resetKey) { Animatable(1f) }
     LaunchedEffect(value, resetKey) {
-        if (value != target) {
+        if (value.isNaN() || value.isInfinite() || target.isNaN() || target.isInfinite()) {
+            // To or from a value that is not a number there is nothing to count through
+            from = value
+            target = value
+            progress.snapTo(1f)
+        } else if (value != target) {
             // From wherever the count has got to, so a second change mid-count does not jump back
             from = countingValue(from, target, progress.value)
             target = value
@@ -75,9 +83,10 @@ fun MbAnimatedNumber(
             progress.animateTo(1f, tween(durationMs, easing = MbMotion.Ease))
         }
     }
-    val spoken = format(value)
+    val isNumber = !value.isNaN() && !value.isInfinite()
+    val spoken = if (isNumber) format(value) else "-"
     Text(
-        text = format(countingValue(from, target, progress.value)),
+        text = if (isNumber) format(countingValue(from, target, progress.value)) else "-",
         style = style,
         color = color,
         maxLines = 1,

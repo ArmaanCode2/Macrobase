@@ -31,8 +31,11 @@ internal fun scrubMove(movedX: Float, movedY: Float, slop: Float): ScrubMove = w
  * Lets a finger pick a chart's points. A tap picks the point nearest to it; a drag along the chart
  * moves to each point in turn. [onSelect] is told an index only when it changes, so a tick on each
  * new point plays once per point. A drag that goes up or down picks nothing and is left to the
- * page's scroll. [onScrubEnd] runs when the finger lifts after picking, for a caller that wants
- * the selection cleared then.
+ * page's scroll. [onScrubEnd] runs when the finger lifts after a drag along the chart, for a
+ * caller that wants the selection cleared then; a tap's pick stays until the caller clears it.
+ *
+ * A tap always picks the nearest point, however far away it is: a caller that wants a tap away
+ * from every point to clear the selection decides that in [onSelect] from the tap it is given.
  *
  * [pointXs] gives the points' x positions as last drawn. The callbacks may change between
  * recompositions without stopping a drag in progress.
@@ -80,7 +83,8 @@ fun Modifier.chartScrub(
                     pick(change.position.x)
                 }
             }
-            if (picked != null) end()
+            // Only a drag ends: a tap's point stays picked, or it would show and clear in one go
+            if (picked != null && move == ScrubMove.SIDEWAYS) end()
         }
     }
 }

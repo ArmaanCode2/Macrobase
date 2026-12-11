@@ -44,6 +44,7 @@ data class MbMessage(
 private const val MESSAGE_BASE_MS = 1_600L
 private const val MESSAGE_PER_CHARACTER_MS = 40L
 private const val MESSAGE_LONGEST_MS = 4_000L
+private const val MESSAGE_ACCESSIBLE_LONGEST_MS = 10_000L
 
 /**
  * How long a message stays: long enough to read its text, and the full four seconds when it
@@ -55,6 +56,15 @@ internal fun messageDurationMs(text: String, hasAction: Boolean): Long =
     } else {
         (MESSAGE_BASE_MS + MESSAGE_PER_CHARACTER_MS * text.length).coerceAtMost(MESSAGE_LONGEST_MS)
     }
+
+/**
+ * How long a message really stays, given what the phone recommends for its own [time] (a screen
+ * reader or Switch Access asks for longer). Never shorter than [time], and never past ten
+ * seconds: the phone can answer "for ever" for a message with a button, and a pill that never
+ * leaves would sit over the screen's own buttons.
+ */
+internal fun messageTimeoutMs(time: Long, recommended: Long?): Long =
+    (recommended ?: time).coerceIn(time, maxOf(time, MESSAGE_ACCESSIBLE_LONGEST_MS))
 
 /**
  * The app's messages. One shows at a time, and a new one replaces the one on screen: the newest
@@ -110,11 +120,14 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
             val time = messageDurationMs(current.text, hasAction)
             // Longer when the phone asks for it (a screen reader, Switch Access), as a snackbar does
             delay(
-                accessibility?.calculateRecommendedTimeoutMillis(
-                    originalTimeoutMillis = time,
-                    containsText = true,
-                    containsControls = hasAction
-                ) ?: time
+                messageTimeoutMs(
+                    time,
+                    accessibility?.calculateRecommendedTimeoutMillis(
+                        originalTimeoutMillis = time,
+                        containsText = true,
+                        containsControls = hasAction
+                    )
+                )
             )
             messages.dismiss(current.id)
         } else {

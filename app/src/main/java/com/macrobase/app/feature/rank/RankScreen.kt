@@ -66,7 +66,6 @@ import com.macrobase.app.domain.model.rank.Tier
 import com.macrobase.app.domain.model.rank.ratingToRankTier
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 

@@ -155,6 +155,8 @@ data class WeightUiState(
     val targetWeightKg: Double? = null,
     val selectedDateWeight: WeightEntry? = null,
     val isLoading: Boolean = false,
+    /** True once the day's own figures have arrived; the first state is drawn before they do. */
+    val isLoaded: Boolean = false,
     val today: LocalDate = LocalDate.now()
 ) {
     val hasSufficientDataForGraph: Boolean
@@ -212,6 +214,7 @@ class WeightViewModel(
                 targetWeightKg = prefs.targetWeightKg,
                 selectedDateWeight = dateEntry,
                 isLoading = false,
+                isLoaded = true,
                 today = params.today
             )
         }
@@ -357,8 +360,10 @@ fun WeightScreen(
     // "Log weight" from Home or the "+" sheet opens the dialog once; coming back to this screen
     // later must not open it again
     var startLogHandled by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(openLogOnStart) {
-        if (openLogOnStart && !startLogHandled) {
+    // Only once the day's figures have arrived, so the dialog opens knowing whether the day
+    // already has a weight (it then shows it, and does not open the keyboard over an empty field)
+    LaunchedEffect(openLogOnStart, uiState.isLoaded) {
+        if (openLogOnStart && !startLogHandled && uiState.isLoaded) {
             startLogHandled = true
             showLogDialog = true
         }
@@ -1005,7 +1010,8 @@ private val WEIGHT_AXIS_STEPS = listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100
 
 /**
  * The axis for weights from [lowest] to [highest], in the unit shown: the smallest round step that
- * covers them in at most five gridlines. A flat line gets a gridline below and above it.
+ * covers them in at most five gridlines, for every weight a screen accepts. A flat line gets a
+ * gridline below and above it.
  */
 internal fun weightAxis(lowest: Double, highest: Double): WeightAxis {
     val low = minOf(lowest, highest)

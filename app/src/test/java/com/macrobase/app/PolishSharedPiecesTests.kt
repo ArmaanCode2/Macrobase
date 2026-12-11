@@ -7,6 +7,7 @@ import com.macrobase.app.core.designsystem.components.MbMotion
 import com.macrobase.app.core.designsystem.components.confirmFeedback
 import com.macrobase.app.core.designsystem.components.countingValue
 import com.macrobase.app.core.designsystem.components.messageDurationMs
+import com.macrobase.app.core.designsystem.components.messageTimeoutMs
 import com.macrobase.app.core.designsystem.components.nearestIndexByX
 import com.macrobase.app.core.designsystem.components.rejectFeedback
 import com.macrobase.app.core.designsystem.components.ScrubMove
@@ -34,6 +35,17 @@ class PolishSharedPiecesTests {
     @Test
     fun aMessageWithAnActionStaysTheFullTimeSoTheActionCanBeReached() {
         assertEquals(4_000L, messageDurationMs("Entry deleted", hasAction = true))
+    }
+
+    // With a screen reader on, the phone can answer "for ever" for a message with a button
+    @Test
+    fun aMessageStaysLongerWhenThePhoneAsksButNeverForEver() {
+        assertEquals(4_000L, messageTimeoutMs(time = 4_000L, recommended = null))
+        assertEquals(6_500L, messageTimeoutMs(time = 4_000L, recommended = 6_500L))
+        assertEquals(10_000L, messageTimeoutMs(time = 4_000L, recommended = Long.MAX_VALUE))
+        assertEquals(10_000L, messageTimeoutMs(time = 4_000L, recommended = 120_000L))
+        // Never shorter than its own time
+        assertEquals(4_000L, messageTimeoutMs(time = 4_000L, recommended = 1_000L))
     }
 
     @Test
