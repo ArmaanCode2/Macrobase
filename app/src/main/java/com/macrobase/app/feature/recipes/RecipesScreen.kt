@@ -881,6 +881,8 @@ fun EditRecipeScreen(
         MbDialog(
             onDismiss = { viewModel.closeIngredientPicker() },
             title = "Add ingredient",
+            // The results are the one thing that scrolls, so the search field stays in view above them
+            scrollContent = false,
             // "Add to recipe" is there only once a food is chosen; before that, Cancel alone
             buttons = {
                 MbDialogButtonRow {
@@ -912,8 +914,8 @@ fun EditRecipeScreen(
                         Text(text = error, style = AppTypography.Body2, color = AppColors.Error)
                     }
 
-                    // A fixed height: the dialog scrolls its content, and a list needs a height of its own inside that
-                    LazyColumn(modifier = Modifier.height(220.dp)) {
+                    // 220 dp when there is room, and what is left under the field when the keyboard takes the rest
+                    LazyColumn(modifier = Modifier.weight(1f, fill = false).height(220.dp)) {
                         items(current.results) { food ->
                             Row(
                                 modifier = Modifier
@@ -929,33 +931,36 @@ fun EditRecipeScreen(
                         }
                     }
                 } else {
-                    Text(text = chosen.name, style = AppTypography.Header3)
-                    Spacer(modifier = Modifier.height(AppSpacing.md))
+                    // This step has no list, so it scrolls as a whole when the screen is short
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Text(text = chosen.name, style = AppTypography.Header3)
+                        Spacer(modifier = Modifier.height(AppSpacing.md))
 
-                    MbTextField(
-                        value = current.quantityText,
-                        onValueChange = { viewModel.onIngredientQuantity(it) },
-                        label = "Quantity",
-                        errorText = if (current.quantity == null) QUANTITY_INPUT_ERROR else null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    // The amount in grams, so 250 typed against "100 g" reads as 25000 g (BUG-019)
-                    current.totalGrams?.let { grams ->
-                        Text(
-                            text = gramsTotalLabel(grams),
-                            style = AppTypography.Body2,
-                            color = AppColors.TextSecondary,
-                            modifier = Modifier.padding(top = 6.dp)
+                        MbTextField(
+                            value = current.quantityText,
+                            onValueChange = { viewModel.onIngredientQuantity(it) },
+                            label = "Quantity",
+                            errorText = if (current.quantity == null) QUANTITY_INPUT_ERROR else null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        // The amount in grams, so 250 typed against "100 g" reads as 25000 g (BUG-019)
+                        current.totalGrams?.let { grams ->
+                            Text(
+                                text = gramsTotalLabel(grams),
+                                style = AppTypography.Body2,
+                                color = AppColors.TextSecondary,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        ServingChoice(
+                            food = chosen,
+                            servings = current.servings,
+                            selected = current.serving,
+                            onSelect = { viewModel.selectIngredientServing(it) },
+                            modifier = Modifier.padding(top = 12.dp)
                         )
                     }
-                    ServingChoice(
-                        food = chosen,
-                        servings = current.servings,
-                        selected = current.serving,
-                        onSelect = { viewModel.selectIngredientServing(it) },
-                        modifier = Modifier.padding(top = 12.dp)
-                    )
                 }
             }
         }

@@ -114,6 +114,61 @@ class PolishDialogTests {
         val guard = picker.indexOf("if (current.food != null) {", cancel)
         val add = picker.indexOf("text = \"Add to recipe\"", guard)
         assertTrue(cancel in 0 until guard && guard < add)
-        assertTrue(picker.contains("LazyColumn(modifier = Modifier.height(220.dp))"))
+    }
+
+    // With the keyboard up on a short screen, a dialog that scrolls as a whole lets the search field scroll out of view
+    @Test
+    fun addIngredientKeepsItsSearchFieldInViewWhileTheResultsScroll() {
+        val recipes = source("feature/recipes/RecipesScreen.kt")
+        val picker = recipes.substring(recipes.indexOf("val picker by viewModel.ingredientPicker.collectAsState()"))
+        val dialog = source("core/designsystem/components/MbDialog.kt")
+
+        // The dialog does not scroll this content, so the list is the one thing that does
+        assertTrue(picker.contains("scrollContent = false,"))
+        // 220 dp when there is room, less when the keyboard takes it: the weight lets it give way, the field does not
+        assertTrue(picker.contains("LazyColumn(modifier = Modifier.weight(1f, fill = false).height(220.dp))"))
+        // The step without a list scrolls by itself
+        val chosen = picker.substring(picker.indexOf("} else {", picker.indexOf("LazyColumn(")))
+        assertTrue(chosen.contains("Column(modifier = Modifier.verticalScroll(rememberScrollState()))"))
+        // Every other dialog still scrolls: the default is on, and off really leaves the scroll out
+        assertEquals(2, Regex("""scrollContent: Boolean = true,""").findAll(dialog).count())
+        assertTrue(dialog.contains(".then(if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier)"))
+        assertEquals(1, Regex("""scrollContent = false""").findAll(recipes).count())
+    }
+
+    // "Restoring your data" must not be dismissable (BUG-010): what its call site asks for has to reach the window
+    @Test
+    fun bothFormsOfTheDialogPassTheirDismissRulesToTheWindow() {
+        val dialog = source("core/designsystem/components/MbDialog.kt")
+        val window = "properties = DialogProperties(dismissOnBackPress = dismissOnBackPress, dismissOnClickOutside = dismissOnClickOutside)"
+
+        assertEquals(2, Regex(Regex.escape(window)).findAll(dialog).count())
+        // The form with its own buttons, which the restore dialog uses
+        val ownButtons = dialog.between("buttons: (@Composable ColumnScope.() -> Unit)?,", "MbDialogPanel(")
+        assertTrue(ownButtons.contains("dismissOnBackPress: Boolean = true,"))
+        assertTrue(ownButtons.contains("dismissOnClickOutside: Boolean = true,"))
+        assertTrue(ownButtons.contains("onDismissRequest = onDismiss,"))
+        assertTrue(ownButtons.contains(window))
+    }
+
+    // Material's dialog is announced as "Dialog" when it opens; ours says the same, and its title stays a heading
+    @Test
+    fun aScreenReaderIsToldADialogOpened() {
+        val panel = source("core/designsystem/components/MbDialog.kt").let { it.substring(it.indexOf("internal fun MbDialogPanel(")) }
+
+        assertTrue(panel.contains(".semantics { paneTitle = \"Dialog\" }"))
+        assertTrue(panel.contains("modifier = Modifier.semantics { heading() }"))
+        assertFalse(panel.contains("paneTitle = title"))
+    }
+
+    // Water's Add is the standard dialog: its confirm button is off while an add is running
+    @Test
+    fun watersAddDialogIsTheStandardOneAndItsButtonIsOffWhileAdding() {
+        val add = source("feature/water/WaterScreen.kt").between("title = \"Add custom water amount\"", "// 6. Edit Entry Dialog")
+
+        assertTrue(add.contains("confirmText = \"Add\","))
+        assertTrue(add.contains("onConfirm = addCustom,"))
+        assertTrue(add.contains("confirmEnabled = !addingWater"))
+        assertFalse(add.contains("buttons ="))
     }
 }

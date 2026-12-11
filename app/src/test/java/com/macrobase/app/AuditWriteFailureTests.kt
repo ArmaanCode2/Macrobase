@@ -214,7 +214,8 @@ class WriteFailureTests {
         assertFalse(saved)
         assertTrue(failed)
         val screen = source("feature/water/WaterScreen.kt")
-        assertTrue(screen.contains("enabled = !addingWater"))
+        // The Add button is off while an add is running: the app dialog's name for its confirm button's "enabled"
+        assertTrue(screen.contains("confirmEnabled = !addingWater"))
         assertTrue(screen.contains("onFailed = { addingWater = false }"))
     }
 

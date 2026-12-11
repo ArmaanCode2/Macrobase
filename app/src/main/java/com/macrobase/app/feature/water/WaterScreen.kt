@@ -1,7 +1,5 @@
 package com.macrobase.app.feature.water
 
-import com.macrobase.app.core.designsystem.components.MbButtonKind
-import com.macrobase.app.core.designsystem.components.MbDialogButtonRow
 import com.macrobase.app.core.designsystem.components.MbDialog
 import com.macrobase.app.core.designsystem.components.rememberSearchFocus
 import androidx.compose.ui.focus.focusRequester
@@ -59,7 +57,6 @@ import com.macrobase.app.core.designsystem.AppShapes
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Ph
-import com.macrobase.app.core.designsystem.components.MbButton
 import com.macrobase.app.core.designsystem.components.MbConfirmDialog
 import com.macrobase.app.core.designsystem.components.MbIcon
 import com.macrobase.app.core.designsystem.components.MbIconButton
@@ -409,16 +406,10 @@ fun WaterScreen(
         MbDialog(
             onDismiss = { showCustomAmountDialog = false },
             title = "Add custom water amount",
-            buttons = {
-                MbDialogButtonRow {
-                    MbButton(text = "Cancel", kind = MbButtonKind.Secondary, onClick = { showCustomAmountDialog = false })
-                    MbButton(
-                        text = "Add",
-                        enabled = !addingWater,
-                        onClick = addCustom
-                    )
-                }
-            }
+            confirmText = "Add",
+            onConfirm = addCustom,
+            // Off while a log saves: the dialog stays open, and a second tap must not add a second log
+            confirmEnabled = !addingWater
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                 // The empty field takes focus as the dialog opens, so the keyboard needs no

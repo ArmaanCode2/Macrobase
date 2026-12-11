@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +34,8 @@ import com.macrobase.app.core.designsystem.AppTypography
 /**
  * A dialog in the app's own look, for a decision that must interrupt: the sheet fill with the
  * sheets' outline, a title, the content and a row of the app's buttons, the confirming one last.
- * The content scrolls when it is taller than the screen allows, so it must not scroll by itself.
+ * The content scrolls when it is taller than the screen allows, so nothing in it scrolls the same
+ * way by itself.
  *
  * [dismissText] null leaves out the second button. [dismissOnBackPress] and
  * [dismissOnClickOutside] false keep it open while something must finish. Two buttons too wide to
@@ -79,6 +81,11 @@ fun MbDialog(
  * fit: a stack of choices, a button that is there only some of the time. [buttons] sits where the
  * pair would; [MbDialogButtonRow] lays a row out as the pair is. [buttons] null leaves the dialog
  * without any, for work that has to finish before it closes.
+ *
+ * [scrollContent] false leaves the content in the height the screen allows without scrolling it,
+ * for a dialog with a list of its own: the list is then the one thing that scrolls, and what sits
+ * above it (a search field) stays in view. Such content gives its list a weight, and scrolls any
+ * other tall part itself.
  */
 @Composable
 fun MbDialog(
@@ -89,13 +96,21 @@ fun MbDialog(
     dismissOnBackPress: Boolean = true,
     dismissOnClickOutside: Boolean = true,
     icon: (@Composable () -> Unit)? = null,
+    scrollContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnBackPress = dismissOnBackPress, dismissOnClickOutside = dismissOnClickOutside)
     ) {
-        MbDialogPanel(title = title, buttons = buttons, modifier = modifier, icon = icon, content = content)
+        MbDialogPanel(
+            title = title,
+            buttons = buttons,
+            modifier = modifier,
+            icon = icon,
+            scrollContent = scrollContent,
+            content = content
+        )
     }
 }
 
@@ -129,13 +144,17 @@ internal fun MbDialogSurface(
     )
 }
 
-/** The panel with any buttons: the icon, the title, the scrolling content, then [buttons]. */
+/**
+ * The panel with any buttons: the icon, the title, the content (scrolling unless [scrollContent]
+ * is false), then [buttons].
+ */
 @Composable
 internal fun MbDialogPanel(
     title: String,
     buttons: (@Composable ColumnScope.() -> Unit)?,
     modifier: Modifier = Modifier,
     icon: (@Composable () -> Unit)? = null,
+    scrollContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = AppShapes.Dialog
@@ -148,6 +167,8 @@ internal fun MbDialogPanel(
                 .clip(shape)
                 .background(AppColors.SheetFill)
                 .border(1.dp, AppColors.Edge2, shape)
+                // A screen reader says "Dialog" as it opens, as it does for Material's; the title is its heading
+                .semantics { paneTitle = "Dialog" }
                 .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)
         ) {
             if (icon != null) {
@@ -164,7 +185,7 @@ internal fun MbDialogPanel(
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
+                    .then(if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                 content = content
             )
             if (buttons != null) {

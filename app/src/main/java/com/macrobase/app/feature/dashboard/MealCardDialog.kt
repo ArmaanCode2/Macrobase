@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import androidx.compose.animation.core.updateTransition
 import kotlinx.coroutines.launch
 import com.macrobase.app.core.designsystem.components.slideSheetAway
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
@@ -65,6 +66,14 @@ internal fun mealSummaryLine(meal: Meal, day: LocalDate, today: LocalDate): Stri
 internal fun isMealMoveChange(fromDate: LocalDate, fromMeal: MealType, toDate: LocalDate, toMeal: MealType): Boolean =
     toDate != fromDate || toMeal != fromMeal
 
+/** The meal card's mode change: how far the new mode rises as it fades in, and how long each way takes. */
+internal val MealCardModeRise = 10.dp
+internal const val MEAL_CARD_MODE_ENTER_MS = MbMotion.TabEnterMs
+internal const val MEAL_CARD_MODE_EXIT_MS = MbMotion.ExitMs
+
+/** How far the new mode rises, in pixels: [risePx], or nothing with animations removed. */
+internal fun mealCardRisePx(reducedMotion: Boolean, risePx: Int): Int = if (reducedMotion) 0 else risePx
+
 /**
  * How the meal card changes between its totals, the move picker and the delete check: the new one
  * fades in and rises [risePx] while the old one fades out, more quickly. With [reducedMotion] it
@@ -72,18 +81,36 @@ internal fun isMealMoveChange(fromDate: LocalDate, fromMeal: MealType, toDate: L
  * shrinks in one move instead of jumping.
  */
 internal fun mealCardModeChange(reducedMotion: Boolean, risePx: Int): ContentTransform {
-    val fadeIn = fadeIn(tween(MbMotion.TabEnterMs, easing = MbMotion.Ease))
-    val enter = if (reducedMotion) {
+    val fadeIn = fadeIn(tween(MEAL_CARD_MODE_ENTER_MS, easing = MbMotion.Ease))
+    val rise = mealCardRisePx(reducedMotion, risePx)
+    val enter = if (rise == 0) {
         fadeIn
     } else {
-        fadeIn + slideInVertically(tween(MbMotion.TabEnterMs, easing = MbMotion.Ease)) { risePx }
+        fadeIn + slideInVertically(tween(MEAL_CARD_MODE_ENTER_MS, easing = MbMotion.Ease)) { rise }
     }
     return ContentTransform(
         targetContentEnter = enter,
-        initialContentExit = fadeOut(tween(MbMotion.ExitMs, easing = MbMotion.Ease)),
-        sizeTransform = SizeTransform(clip = false) { _, _ -> tween(MbMotion.TabEnterMs, easing = MbMotion.Ease) }
+        initialContentExit = fadeOut(tween(MEAL_CARD_MODE_EXIT_MS, easing = MbMotion.Ease)),
+        sizeTransform = SizeTransform(clip = false) { _, _ -> tween(MEAL_CARD_MODE_ENTER_MS, easing = MbMotion.Ease) }
     )
 }
+
+/**
+ * Whether a tap on something drawn for the [shown] mode counts. While the card changes mode the
+ * old mode's buttons stay on screen for their fade under the new ones, and a tap that reaches
+ * one of them must do nothing: [target] is the mode the card is in now.
+ */
+internal fun mealCardTapCounts(shown: MealCardMode, target: MealCardMode): Boolean = shown == target
+
+/**
+ * Whether Copy, Save or Delete acts. Each ends the card, and each can appear under a finger that
+ * has just tapped something else (the trash icon sits where the "Delete" check lands, "Cancel"
+ * where "Copy" lands), so besides [mealCardTapCounts] the change to its mode must have finished:
+ * [settled] is the mode the card last finished changing to. A double tap therefore cannot
+ * confirm a delete it never showed.
+ */
+internal fun mealCardActionCounts(shown: MealCardMode, target: MealCardMode, settled: MealCardMode): Boolean =
+    mealCardTapCounts(shown, target) && settled == target
 
 /**
  * The sheet the meal's (i) opens: its calories and macros and, for a meal with food in it, Copy
@@ -122,7 +149,10 @@ internal fun MealCardDialog(
     )
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
-    val risePx = with(LocalDensity.current) { 10.dp.roundToPx() }
+    val risePx = with(LocalDensity.current) { MealCardModeRise.roundToPx() }
+    // One change for the content and the buttons. Its current state is the mode the card last
+    // finished changing to, and it equals the target at once when nothing is animating
+    val modeChange = updateTransition(targetState = mode, label = "mealCardMode")
 
     // Cancel returns to the totals and forgets the move choice
     fun backToTotals() {
@@ -132,9 +162,17 @@ internal fun MealCardDialog(
         moveToDate = day
     }
 
+    // A tap on a button drawn for [shown]: nothing from a mode on its way out, nothing while the sheet slides away
+    fun onTap(shown: MealCardMode, change: () -> Unit) {
+        if (closing || !mealCardTapCounts(shown, mode)) return
+        change()
+    }
+
+    // Copy, Save or Delete, from the row drawn for [shown], once the card has finished changing to it.
     // The work starts now and never waits for the slide; then the sheet slides away instead of vanishing
-    fun actThenSlideAway(action: () -> Unit) {
+    fun actThenSlideAway(shown: MealCardMode, action: () -> Unit) {
         if (closing) return
+        if (!mealCardActionCounts(shown, target = mode, settled = modeChange.currentState)) return
         closing = true
         action()
         scope.launch { slideSheetAway(hide = { sheetState.hide() }, dismiss = onDismiss) }
@@ -154,13 +192,12 @@ internal fun MealCardDialog(
             null
         } else {
             {
-                AnimatedContent(
-                    targetState = mode,
+                modeChange.AnimatedContent(
                     modifier = Modifier.weight(1f),
-                    transitionSpec = { mealCardModeChange(reducedMotion, risePx) },
-                    label = "mealCardActions"
+                    transitionSpec = { mealCardModeChange(reducedMotion, risePx) }
                 ) { shown ->
-                    // Only this lambda's mode is read inside, so the buttons on their way out stay as they were
+                    // Only this lambda's mode is drawn inside, so the buttons on their way out stay as they
+                    // were. They are still under a finger for their fade, so every tap says which mode it is from
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -170,34 +207,35 @@ internal fun MealCardDialog(
                             MealCardMode.INFO -> {
                                 MbButton(
                                     text = "Copy",
-                                    onClick = { actThenSlideAway(onCopy) },
+                                    onClick = { actThenSlideAway(shown, onCopy) },
                                     kind = MbButtonKind.Secondary,
                                     icon = Ph.Copy.light,
                                     modifier = Modifier.weight(1f)
                                 )
                                 MbButton(
                                     text = "Move",
-                                    onClick = { if (!closing) mode = MealCardMode.MOVE },
+                                    onClick = { onTap(shown) { mode = MealCardMode.MOVE } },
                                     kind = MbButtonKind.Secondary,
                                     icon = Ph.ArrowsLeftRight.light,
                                     modifier = Modifier.weight(1f)
                                 )
-                                MbDangerGhostButton(onClick = { if (!closing) mode = MealCardMode.DELETE }, contentDescription = "Delete")
+                                MbDangerGhostButton(onClick = { onTap(shown) { mode = MealCardMode.DELETE } }, contentDescription = "Delete")
                             }
                             MealCardMode.MOVE -> {
-                                MbButton(text = "Cancel", onClick = { backToTotals() }, kind = MbButtonKind.Secondary)
+                                MbButton(text = "Cancel", onClick = { onTap(shown) { backToTotals() } }, kind = MbButtonKind.Secondary)
                                 MbButton(
                                     text = "Save",
-                                    onClick = { actThenSlideAway { onMove(moveToDate, moveToMeal) } },
+                                    onClick = { actThenSlideAway(shown) { onMove(moveToDate, moveToMeal) } },
                                     enabled = isMealMoveChange(day, meal.type, moveToDate, moveToMeal),
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                             MealCardMode.DELETE -> {
-                                MbButton(text = "Cancel", onClick = { backToTotals() }, kind = MbButtonKind.Secondary)
+                                MbButton(text = "Cancel", onClick = { onTap(shown) { backToTotals() } }, kind = MbButtonKind.Secondary)
                                 MbButton(
                                     text = "Delete",
-                                    onClick = { actThenSlideAway(onDelete) },
+                                    // Only once the check has finished appearing: a double tap on the trash icon lands here
+                                    onClick = { actThenSlideAway(shown, onDelete) },
                                     kind = MbButtonKind.Danger,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -208,11 +246,9 @@ internal fun MealCardDialog(
             }
         }
     ) {
-        AnimatedContent(
-            targetState = mode,
+        modeChange.AnimatedContent(
             transitionSpec = { mealCardModeChange(reducedMotion, risePx) },
-            contentAlignment = Alignment.TopStart,
-            label = "mealCardMode"
+            contentAlignment = Alignment.TopStart
         ) { shown ->
             Column(modifier = Modifier.fillMaxWidth()) {
                 when (shown) {
@@ -244,8 +280,8 @@ internal fun MealCardDialog(
                             selectedMeal = moveToMeal,
                             selectedDate = moveToDate,
                             today = today,
-                            onMealSelected = { moveToMeal = it },
-                            onDateSelected = { moveToDate = it },
+                            onMealSelected = { picked -> onTap(shown) { moveToMeal = picked } },
+                            onDateSelected = { picked -> onTap(shown) { moveToDate = picked } },
                             header = "To: ${basketDateLabel(moveToDate, today)}, ${mealLabel(moveToMeal)}"
                         )
                     }

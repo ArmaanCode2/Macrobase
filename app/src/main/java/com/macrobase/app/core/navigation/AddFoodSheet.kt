@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,23 @@ internal class FirstTapOnly {
 }
 
 /**
+ * One tap of the "+" sheet, after its first-tap check. [action] runs at once, so the next screen
+ * opens under the sheet while it slides away ([hide]); with [afterSheet] it runs once the slide
+ * has ended instead. [dismiss] takes the sheet off the screen when the slide ends.
+ *
+ * "Ends" is any ending: the slide finished, it was cut short (Back, a finger on the sheet), or
+ * this scope was cancelled (the screen was rebuilt). [dismiss] and a waiting [action] run in all
+ * three, so the sheet is never left on screen and a copy that was asked for is not dropped.
+ */
+internal fun CoroutineScope.leaveAddSheet(afterSheet: Boolean, hide: suspend () -> Unit, dismiss: () -> Unit, action: () -> Unit) {
+    if (!afterSheet) action()
+    launch { hide() }.invokeOnCompletion {
+        dismiss()
+        if (afterSheet) action()
+    }
+}
+
+/**
  * C7 The "+" button's sheet: a meal chip row (starting on the meal for the time of day) that sets
  * the meal for the actions below it. A row that opens a screen opens it at once, and the sheet
  * slides away over it. Copying yesterday's meal waits for the sheet to close, then fills the basket
@@ -81,16 +99,13 @@ fun AddFoodSheet(
 
     // Only the first tap acts: two taps copied a meal twice and stacked two screens (BUG-023).
     // The action runs at once, so the next screen opens under the sheet while it slides away;
-    // with [afterSheet] it waits until the sheet has gone. The sheet is taken off the screen
-    // however its slide ends, so it is never left over the new screen
+    // with [afterSheet] it waits until the sheet has gone.
+    // Known cost, not checked on a phone: during the slide the sheet's window still takes Back and
+    // touches, so a Back press in that time closes the sheet and a second press leaves the new screen
     fun go(afterSheet: Boolean = false, action: () -> Unit) {
         if (!firstTap.claim()) return
         onLeaving()
-        if (!afterSheet) action()
-        scope.launch { sheetState.hide() }.invokeOnCompletion {
-            onDismiss()
-            if (afterSheet) action()
-        }
+        scope.leaveAddSheet(afterSheet, hide = { sheetState.hide() }, dismiss = onDismiss, action = action)
     }
 
     MbSheet(onDismiss = onDismiss, title = "Add food", sheetState = sheetState) {
