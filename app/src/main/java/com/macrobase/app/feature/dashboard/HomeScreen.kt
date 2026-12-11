@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.dashboard
 
+import kotlinx.coroutines.flow.map
+import com.macrobase.app.core.designsystem.components.MbAnimatedNumber
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -229,13 +231,24 @@ class HomeViewModel(
     private val _revealedEntryId = MutableStateFlow<Long?>(null)
     val revealedEntryId: StateFlow<Long?> = _revealedEntryId.asStateFlow()
 
-    val dailySummary: StateFlow<DailyNutritionSummary> = _selectedDate.flatMapLatest { date ->
-        getDailyDiaryUseCase(date)
+    /**
+     * The day on screen. It starts as an empty, not yet loaded today; every day the diary answers
+     * with is loaded, so Home can tell the first real day from a change to it.
+     */
+    val day: StateFlow<HomeDay> = _selectedDate.flatMapLatest { date ->
+        getDailyDiaryUseCase(date).map { HomeDay(summary = it, loaded = true) }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DailyNutritionSummary(date = LocalDate.now(clock))
+        initialValue = HomeDay(summary = DailyNutritionSummary(date = LocalDate.now(clock)), loaded = false)
     )
+
+    /**
+     * The day Home drew last, kept while Home is away (this ViewModel outlives the screen). Coming
+     * back to the same day, Home starts from this picture, so its rings stay filled and a food
+     * logged in between moves the numbers from the old values to the new ones.
+     */
+    var lastDrawnDay: HomeDay? = null
 
     val selectedDateWeight: StateFlow<WeightEntry?> = _selectedDate.flatMapLatest { date ->
         getWeightForDateUseCase?.invoke(date) ?: kotlinx.coroutines.flow.flowOf(null)
@@ -472,8 +485,15 @@ fun HomeScreen(
     onOpenProfile: () -> Unit = {},
     onLogWeight: (Long) -> Unit = {}
 ) {
-    val selectedDate by viewModel.selectedDate.collectAsState()
-    val summary by viewModel.dailySummary.collectAsState()
+    // Read before the first frame records what it draws
+    val returnsToItsDay = remember { homeReturnsToItsDay(viewModel.lastDrawnDay, viewModel.selectedDate.value) }
+    val shown = rememberHomeShown(viewModel)
+    val day = shown.day
+    val summary = day.summary
+    // The day on screen is the summary's own, so the day's name and every row change in one step with it
+    val selectedDate = summary.date
+    val rowsAnimate = shown.rowsAnimate
+    val countKey = homeCountKey(day)
     val profile by viewModel.homeProfile.collectAsState()
     val revealedEntryId by viewModel.revealedEntryId.collectAsState()
     val dayFinished by viewModel.isDayFinished.collectAsState()
@@ -489,9 +509,9 @@ fun HomeScreen(
 
     val visibleMeals = MealConfiguration.getVisibleMeals(summary.meals)
     val dockInset = LocalDockInset.current
-    // The macro rings fill from empty when Home opens; a list item is rebuilt when it scrolls back
-    // into view, and the rings then start where they are
-    val ringsShown = remember { mutableStateOf(false) }
+    // The macro rings fill from empty when Home opens. They start where they are when a list item is
+    // rebuilt as it scrolls back into view, and when Home comes back to the day it drew last
+    val ringsShown = remember { mutableStateOf(returnsToItsDay) }
     val listState = rememberLazyListState()
     val pageScrolled = remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
@@ -515,7 +535,7 @@ fun HomeScreen(
 
             item(key = "calories", contentType = "calories") {
                 CaloriesPanel(
-                    summary = summary,
+                    day = day,
                     onDailySummary = { showDailySummary = true },
                     onSearch = onOpenSearch,
                     onScan = onScanLabel,
@@ -602,11 +622,12 @@ fun HomeScreen(
                         meal = meal,
                         onAddFoodClick = { onNavigateToSearch(meal.type, viewModel.dateForNewLog()?.toEpochDay()) },
                         onInfoClick = { selectedMealForInfo = meal },
-                        modifier = Modifier.padding(top = if (index == 0) 10.dp else 18.dp)
+                        modifier = homeRowMotion(rowsAnimate).padding(top = if (index == 0) 10.dp else 18.dp),
+                        countKey = countKey
                     )
                 }
                 if (meal.entries.isEmpty()) {
-                    item(key = "empty-${meal.type}", contentType = "emptyMeal") { EmptyMealTile() }
+                    item(key = "empty-${meal.type}", contentType = "emptyMeal") { EmptyMealTile(modifier = homeRowMotion(rowsAnimate)) }
                 } else {
                     itemsIndexed(meal.entries, key = { _, entry -> "entry-${entry.id}" }, contentType = { _, _ -> "entry" }) { position, entry ->
                         DashboardFoodItemRow(
@@ -619,7 +640,7 @@ fun HomeScreen(
                             },
                             onDelete = { viewModel.deleteEntry(entry.id) { haptics.confirm() } },
                             onCopy = { viewModel.copyEntry(entry) },
-                            modifier = Modifier.padding(top = if (position == 0) 0.dp else 8.dp)
+                            modifier = homeRowMotion(rowsAnimate).padding(top = if (position == 0) 0.dp else 8.dp)
                         )
                     }
                 }
@@ -631,7 +652,7 @@ fun HomeScreen(
                     DoneLoggingControl(
                         finished = dayFinished,
                         onToggle = { viewModel.onToggleDayFinished() },
-                        modifier = Modifier.padding(top = 18.dp)
+                        modifier = homeRowMotion(rowsAnimate).padding(top = 18.dp)
                     )
                 }
             }
@@ -639,7 +660,7 @@ fun HomeScreen(
             // Water and weight: the tracker's icon, then its quick action
             item(key = "trackers", contentType = "trackers") {
                 Row(
-                    modifier = Modifier
+                    modifier = homeRowMotion(rowsAnimate)
                         .fillMaxWidth()
                         .padding(top = AppSpacing.sectionGap),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -865,23 +886,29 @@ private fun AvatarRing(firstName: String, onClick: () -> Unit) {
  */
 @Composable
 private fun CaloriesPanel(
-    summary: DailyNutritionSummary,
+    day: HomeDay,
     onDailySummary: () -> Unit,
     onSearch: () -> Unit,
     onScan: () -> Unit,
     modifier: Modifier = Modifier,
     ringsFillIn: Boolean = true
 ) {
+    val summary = day.summary
+    // The day and its loaded flag, read from the same state as the totals: a new day shows at once
+    val countKey = homeCountKey(day)
     val (proteinTarget, carbTarget, fatTarget) = macroTargetGrams(summary)
     MbPanel(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(end = 48.dp)) {
-                    Text(
-                        text = formatKcal(summary.totalCaloriesIntake),
+                    // Counts to a new total as the rings glide to theirs
+                    MbAnimatedNumber(
+                        value = summary.totalCaloriesIntake,
                         style = AppTypography.Hero,
                         color = AppColors.TextPrimary,
-                        modifier = Modifier.alignByBaseline()
+                        modifier = Modifier.alignByBaseline(),
+                        resetKey = countKey,
+                        format = ::formatKcal
                     )
                     Text(
                         text = "/ ${formatKcal(summary.calorieGoal)} kcal",
@@ -894,7 +921,8 @@ private fun CaloriesPanel(
                 CalorieBar(
                     eaten = summary.totalCaloriesIntake,
                     goal = summary.calorieGoal,
-                    modifier = Modifier.padding(top = 14.dp)
+                    modifier = Modifier.padding(top = 14.dp),
+                    resetKey = countKey
                 )
                 Row(
                     modifier = Modifier
@@ -955,13 +983,21 @@ internal fun calorieBarStops(over: Float): List<Pair<Float, Color>> = when {
     else -> AppBrushes.BrandGradientStops.map { (at, _) -> at to lerp(AppColors.Warning, AppColors.ProgressOver, over * 2 - 1) }
 }
 
-/** The 6 dp calorie bar in the brand gradient, turning amber then red step by step past the target: 10 kcal over is a touch. */
+/**
+ * The 6 dp calorie bar in the brand gradient, turning amber then red step by step past the target: 10 kcal over is a touch.
+ * Its fill glides to a new value as the rings do. When [resetKey] changes (another day, or the first
+ * day to load) and while the day is over its target, the fill shows at once.
+ */
 @Composable
-private fun CalorieBar(eaten: Double, goal: Double, modifier: Modifier = Modifier) {
-    val fraction = calorieBarFill(eaten, goal)
+private fun CalorieBar(eaten: Double, goal: Double, modifier: Modifier = Modifier, resetKey: Any? = null) {
     val stops = calorieBarStops(calorieOverShare(eaten, goal))
     val brush = remember(stops) { Brush.horizontalGradient(*stops.toTypedArray()) }
     val shape = RoundedCornerShape(6.dp)
+    val fill = rememberGlidingFill(
+        target = calorieBarFill(eaten, goal),
+        resetKey = resetKey,
+        atOnce = calorieBarShowsAtOnce(eaten, goal)
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -969,15 +1005,14 @@ private fun CalorieBar(eaten: Double, goal: Double, modifier: Modifier = Modifie
             .clip(shape)
             .background(AppColors.BarTrack)
     ) {
-        if (fraction > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(fraction)
-                    .fillMaxHeight()
-                    .clip(shape)
-                    .background(brush)
-            )
-        }
+        // Always there, as wide as the fill has got to: an emptied day's fill glides away too
+        Box(
+            modifier = Modifier
+                .fractionOfWidth(fill)
+                .fillMaxHeight()
+                .clip(shape)
+                .background(brush)
+        )
     }
 }
 
@@ -986,7 +1021,13 @@ private const val SWIPE_OPEN_FRACTION = 0.4f
 
 /** A meal's name, its add and info buttons, and its total. */
 @Composable
-private fun MealHeader(meal: Meal, onAddFoodClick: () -> Unit, onInfoClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun MealHeader(
+    meal: Meal,
+    onAddFoodClick: () -> Unit,
+    onInfoClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    countKey: Any? = null
+) {
     val name = mealLabel(meal.type)
     Row(
         modifier = modifier
@@ -1005,7 +1046,14 @@ private fun MealHeader(meal: Meal, onAddFoodClick: () -> Unit, onInfoClick: () -
             size = 40.dp,
             iconSize = 19.dp
         )
-        Text(text = "${meal.totalCalories.roundToInt()}", style = AppTypography.Body1, color = AppColors.TextPrimary)
+        // Counts to the meal's new total; another day's total shows at once
+        MbAnimatedNumber(
+            value = meal.totalCalories,
+            style = AppTypography.Body1,
+            color = AppColors.TextPrimary,
+            resetKey = countKey,
+            format = ::formatKcal
+        )
         Text(text = " kcal", style = AppTypography.Caption, color = AppColors.TextMuted)
     }
 }
@@ -1035,9 +1083,9 @@ private fun AddToMealButton(onClick: () -> Unit, contentDescription: String) {
 
 /** A meal with nothing logged: a dashed outline. */
 @Composable
-private fun EmptyMealTile() {
+private fun EmptyMealTile(modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .drawBehind {
                 val stroke = 1.dp.toPx()

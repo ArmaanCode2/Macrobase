@@ -1,0 +1,84 @@
+package com.macrobase.app.feature.dashboard
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.IntOffset
+import com.macrobase.app.core.designsystem.components.MbMotion
+import kotlin.math.roundToInt
+
+// One spec of each kind for every row, so a row's modifier is equal from one composition to the next
+private val HomeRowFadeIn: FiniteAnimationSpec<Float> = tween(MbMotion.LabelMs, easing = MbMotion.Ease)
+private val HomeRowPlacement: FiniteAnimationSpec<IntOffset> = tween(MbMotion.SwipeMs, easing = MbMotion.Ease)
+private val HomeRowFadeOut: FiniteAnimationSpec<Float> = tween(MbMotion.ExitMs, easing = MbMotion.Ease)
+
+/**
+ * How a row of Home's list moves when the list changes: a new row fades in, the rows below slide
+ * to their new place and a removed row fades out. With [animate] false every change shows at once,
+ * which is how a whole day is swapped for another ([homeShownNext]).
+ */
+internal fun LazyItemScope.homeRowMotion(animate: Boolean): Modifier =
+    if (animate) {
+        Modifier.animateItem(fadeInSpec = HomeRowFadeIn, placementSpec = HomeRowPlacement, fadeOutSpec = HomeRowFadeOut)
+    } else {
+        Modifier
+    }
+
+/**
+ * The day Home draws, one step of [homeShownNext] a frame behind the diary. The frame in between
+ * is what lets a day be swapped in one piece, and lets Home open on the picture it drew last
+ * before it moves to what the diary holds now.
+ */
+@Composable
+internal fun rememberHomeShown(viewModel: HomeViewModel): HomeShown {
+    val current by viewModel.day.collectAsState()
+    val selectedDate by viewModel.selectedDate.collectAsState()
+    var shown by remember { mutableStateOf(HomeShown(homeDayOnOpen(viewModel.lastDrawnDay, current, selectedDate))) }
+    LaunchedEffect(shown, current, selectedDate) {
+        val next = homeShownNext(shown, current, selectedDate)
+        if (next != shown) {
+            // The step waits for the next frame, so this frame is laid out as it is first
+            withFrameNanos { }
+            shown = next
+        }
+    }
+    SideEffect { viewModel.lastDrawnDay = shown.day }
+    return shown
+}
+
+/**
+ * A bar's fill that glides to [target] over the rings' time. When [resetKey] changes, and while
+ * [atOnce] is true, it shows [target] at once. With animations removed in the system it always
+ * changes at once.
+ */
+@Composable
+internal fun rememberGlidingFill(target: Float, resetKey: Any?, atOnce: Boolean): State<Float> {
+    val fill = remember(resetKey) { Animatable(target) }
+    LaunchedEffect(target, atOnce, resetKey) {
+        if (atOnce) fill.snapTo(target) else fill.animateTo(target, tween(MbMotion.RingMs, easing = MbMotion.Ease))
+    }
+    return fill.asState()
+}
+
+/**
+ * As wide as [fraction] of the space it is given. The fraction is read while laying out, so a fill
+ * that moves every frame lays out this one box and recomposes nothing.
+ */
+internal fun Modifier.fractionOfWidth(fraction: State<Float>): Modifier = layout { measurable, constraints ->
+    val width = if (constraints.hasBoundedWidth) (constraints.maxWidth * fraction.value.coerceIn(0f, 1f)).roundToInt() else 0
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(width, placeable.height) { placeable.place(0, 0) }
+}
