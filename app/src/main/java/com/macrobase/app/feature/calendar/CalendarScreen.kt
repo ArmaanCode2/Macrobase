@@ -81,7 +81,9 @@ data class CalendarDayCellModel(
     val isFuture: Boolean,
     val loggedCalories: Double,
     val calorieGoal: Double,
-    val performanceCategory: CalendarPerformanceConfig.PerformanceCategory
+    val performanceCategory: CalendarPerformanceConfig.PerformanceCategory,
+    /** A day drawn before its month has loaded: its number and place are known, how it went is not. */
+    val isPlaceholder: Boolean = false
 )
 
 data class CalendarUiState(
@@ -89,8 +91,58 @@ data class CalendarUiState(
     val dayCells: List<CalendarDayCellModel> = emptyList(),
     val daysMissed: Int = 0,
     val greenPercentage: Int = 0,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    /** True once the month's days have arrived; the first state is drawn before they do. */
+    val isLoaded: Boolean = false,
+    val today: LocalDate = LocalDate.now()
 )
+
+/**
+ * The days of [yearMonth]'s grid in order, Sunday first: the last days of the month before that
+ * fill its first week, the month itself, and the first days of the next month that fill its last
+ * week. Always whole weeks, so it also says how many rows the grid has ([calendarWeekRows]).
+ */
+internal fun calendarGridDates(yearMonth: YearMonth): List<LocalDate> {
+    val first = yearMonth.atDay(1)
+    // Sunday = 0, Monday = 1, ..., Saturday = 6
+    val leading = first.dayOfWeek.value % 7
+    val filled = leading + yearMonth.lengthOfMonth()
+    val trailing = (7 - filled % 7) % 7
+    return (-leading until yearMonth.lengthOfMonth() + trailing).map { first.plusDays(it.toLong()) }
+}
+
+/** How many week rows [yearMonth]'s grid has: 4, 5 or 6. */
+internal fun calendarWeekRows(yearMonth: YearMonth): Int = calendarGridDates(yearMonth).size / 7
+
+/**
+ * [yearMonth]'s grid before its days have loaded: every day in its place with its number, none
+ * judged yet. The grid has its final size from the first frame, and the days only take their colours.
+ */
+internal fun calendarPlaceholderCells(yearMonth: YearMonth, today: LocalDate): List<CalendarDayCellModel> =
+    calendarGridDates(yearMonth).map { date ->
+        CalendarDayCellModel(
+            date = date,
+            dayNumber = date.dayOfMonth,
+            isCurrentMonth = YearMonth.from(date) == yearMonth,
+            isToday = date == today,
+            isFuture = date.isAfter(today),
+            loggedCalories = 0.0,
+            calorieGoal = 0.0,
+            performanceCategory = CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED,
+            isPlaceholder = true
+        )
+    }
+
+/** The cells the grid draws for [state]: its days once they have loaded, their placeholders until then. */
+internal fun calendarCellsToShow(state: CalendarUiState): List<CalendarDayCellModel> =
+    if (state.dayCells.isNotEmpty()) state.dayCells else calendarPlaceholderCells(state.displayedYearMonth, state.today)
+
+/** The "Days missed" tile's value; a dash until the month has loaded, never "0 days". */
+internal fun calendarMissedText(daysMissed: Int, loaded: Boolean): String =
+    if (loaded) "$daysMissed ${if (daysMissed == 1) "day" else "days"}" else "-"
+
+/** The "Days on target" tile's value; a dash until the month has loaded, never "0%". */
+internal fun calendarOnTargetText(greenPercentage: Int, loaded: Boolean): String = if (loaded) "$greenPercentage%" else "-"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CalendarViewModel(
@@ -110,7 +162,8 @@ class CalendarViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = CalendarUiState()
+        // The month and today are known before any day is: the grid is drawn for them at once
+        initialValue = CalendarUiState(displayedYearMonth = YearMonth.now(clock), today = LocalDate.now(clock))
     )
 
     fun onPreviousMonth() {
@@ -156,82 +209,45 @@ class CalendarViewModel(
         val firstGoal = summaries.firstOrNull()?.calorieGoal ?: 0.0
         val lastGoal = summaries.lastOrNull()?.calorieGoal ?: 0.0
 
-        val totalDays = yearMonth.lengthOfMonth()
         val firstDayOfMonth = yearMonth.atDay(1)
 
-        // Sunday-Saturday alignment: Sunday = 0, Monday = 1, ..., Saturday = 6
-        // DayOfWeek.SUNDAY.value % 7 = 0
-        val leadingEmptyCount = firstDayOfMonth.dayOfWeek.value % 7
-
-        val cellModels = mutableListOf<CalendarDayCellModel>()
-
-        // 1. Leading padding days from previous month
-        val prevMonth = yearMonth.minusMonths(1)
-        val prevMonthDays = prevMonth.lengthOfMonth()
-        for (i in (leadingEmptyCount - 1) downTo 0) {
-            val d = prevMonthDays - i
-            val date = prevMonth.atDay(d)
-            cellModels.add(
+        // The same days, in the same places, as the grid drawn before this month had loaded
+        val cellModels = calendarGridDates(yearMonth).map { date ->
+            val isFuture = date.isAfter(today)
+            if (YearMonth.from(date) != yearMonth) {
+                // A padding day of the month before or after
                 CalendarDayCellModel(
                     date = date,
-                    dayNumber = d,
+                    dayNumber = date.dayOfMonth,
                     isCurrentMonth = false,
                     isToday = date == today,
-                    isFuture = date.isAfter(today),
+                    isFuture = isFuture,
                     loggedCalories = 0.0,
-                    calorieGoal = firstGoal,
+                    calorieGoal = if (date.isBefore(firstDayOfMonth)) firstGoal else lastGoal,
                     performanceCategory = CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED
                 )
-            )
-        }
-
-        // 2. Current month days
-        for (d in 1..totalDays) {
-            val date = yearMonth.atDay(d)
-            val isToday = date == today
-            val isFuture = date.isAfter(today)
-            val summary = summariesMap[d]
-            val loggedCal = summary?.loggedCalories ?: 0.0
-            val dayGoal = summary?.calorieGoal ?: 0.0
-
-            val category = if (isFuture && loggedCal <= 0.0) {
-                CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED
             } else {
-                CalendarPerformanceConfig.evaluatePerformance(loggedCal, dayGoal)
-            }
+                val summary = summariesMap[date.dayOfMonth]
+                val loggedCal = summary?.loggedCalories ?: 0.0
+                val dayGoal = summary?.calorieGoal ?: 0.0
 
-            cellModels.add(
+                val category = if (isFuture && loggedCal <= 0.0) {
+                    CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED
+                } else {
+                    CalendarPerformanceConfig.evaluatePerformance(loggedCal, dayGoal)
+                }
+
                 CalendarDayCellModel(
                     date = date,
-                    dayNumber = d,
+                    dayNumber = date.dayOfMonth,
                     isCurrentMonth = true,
-                    isToday = isToday,
+                    isToday = date == today,
                     isFuture = isFuture,
                     loggedCalories = loggedCal,
                     calorieGoal = dayGoal,
                     performanceCategory = category
                 )
-            )
-        }
-
-        // 3. Trailing padding days to fill 7-column rows
-        val remainder = cellModels.size % 7
-        val trailingEmptyCount = if (remainder != 0) 7 - remainder else 0
-        val nextMonth = yearMonth.plusMonths(1)
-        for (d in 1..trailingEmptyCount) {
-            val date = nextMonth.atDay(d)
-            cellModels.add(
-                CalendarDayCellModel(
-                    date = date,
-                    dayNumber = d,
-                    isCurrentMonth = false,
-                    isToday = date == today,
-                    isFuture = date.isAfter(today),
-                    loggedCalories = 0.0,
-                    calorieGoal = lastGoal,
-                    performanceCategory = CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED
-                )
-            )
+            }
         }
 
         // Metrics Calculation:
@@ -253,7 +269,9 @@ class CalendarViewModel(
             dayCells = cellModels,
             daysMissed = daysMissed,
             greenPercentage = greenPercentage,
-            isLoading = false
+            isLoading = false,
+            isLoaded = true,
+            today = today
         )
     }
 }
@@ -364,8 +382,9 @@ fun FoodLoggingCalendar(
         ) {
             CalendarWeekHeader()
 
-            // 7-column grid of day cells
-            uiState.dayCells.chunked(7).forEach { rowCells ->
+            // 7-column grid of day cells. Before the month's days arrive it is already this tall:
+            // the days are in their places, and only their colours are still to come
+            calendarCellsToShow(uiState).chunked(7).forEach { rowCells ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(CalendarCellGap)
@@ -391,7 +410,8 @@ fun FoodLoggingCalendar(
         // 4. The month's summary
         CalendarPerformanceSummary(
             daysMissed = uiState.daysMissed,
-            greenPercentage = uiState.greenPercentage
+            greenPercentage = uiState.greenPercentage,
+            loaded = uiState.isLoaded
         )
 
         // 5. The hint
@@ -467,10 +487,12 @@ fun CalendarWeekHeader(modifier: Modifier = Modifier) {
 /**
  * A day's fill and number colour (design.txt section 2, calendar cells). Days of the next or
  * previous month are padding and show their number faintly with no fill; an upcoming day with
- * nothing logged has no fill yet; every other day takes its performance colour.
+ * nothing logged has no fill yet; every other day takes its performance colour. A day whose month
+ * has not loaded has no fill either: the "Missed" fill would say something not known yet.
  */
 internal fun calendarCellColors(cell: CalendarDayCellModel): Pair<Color, Color> = when {
     !cell.isCurrentMonth -> Color.Transparent to AppColors.TextMuted.copy(alpha = 0.35f)
+    cell.isPlaceholder -> Color.Transparent to AppColors.TextMuted
     cell.isFuture && cell.performanceCategory == CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED ->
         Color.Transparent to AppColors.TextMuted
     else -> CalendarPerformanceConfig.getColorForCategory(cell.performanceCategory) to
@@ -552,7 +574,9 @@ fun CalendarLegend(modifier: Modifier = Modifier) {
 fun CalendarPerformanceSummary(
     daysMissed: Int,
     greenPercentage: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** False until the month has loaded: both tiles then show a dash, never "0 days" and "0%". */
+    loaded: Boolean = true
 ) {
     Row(
         modifier = modifier
@@ -562,16 +586,20 @@ fun CalendarPerformanceSummary(
     ) {
         CalendarSummaryTile(
             label = "Days missed",
-            value = "${daysMissed} ${if (daysMissed == 1) "day" else "days"}",
-            valueColor = if (daysMissed > 0) AppColors.TextPrimary else AppColors.AccentStrong,
+            value = calendarMissedText(daysMissed, loaded),
+            valueColor = when {
+                !loaded -> AppColors.TextMuted
+                daysMissed > 0 -> AppColors.TextPrimary
+                else -> AppColors.AccentStrong
+            },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
         )
         CalendarSummaryTile(
             label = "Days on target",
-            value = "$greenPercentage%",
-            valueColor = AppColors.AccentStrong,
+            value = calendarOnTargetText(greenPercentage, loaded),
+            valueColor = if (loaded) AppColors.AccentStrong else AppColors.TextMuted,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()

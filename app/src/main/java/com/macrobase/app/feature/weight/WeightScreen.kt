@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import com.macrobase.app.core.designsystem.components.MbDialog
 import com.macrobase.app.core.designsystem.components.rememberSearchFocus
 import androidx.compose.ui.focus.focusRequester
@@ -316,6 +317,30 @@ internal fun weightButtonLabel(hasEntry: Boolean, date: LocalDate, today: LocalD
 internal fun weightIntervalChipLabel(interval: WeightTimeInterval): String =
     interval.label.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) }
 
+/** What the graph's panel holds. */
+internal enum class WeightGraphPanel { LOADING, GRAPH, NEEDS_MORE }
+
+/**
+ * The graph's panel for [entryCount] weigh-ins. Until the first answer it is a quiet placeholder
+ * of the graph's height, never the "log at least 2" line: that line is for a range known to hold
+ * fewer than two.
+ */
+internal fun weightGraphPanel(loaded: Boolean, entryCount: Int): WeightGraphPanel = when {
+    !loaded -> WeightGraphPanel.LOADING
+    entryCount >= 2 -> WeightGraphPanel.GRAPH
+    else -> WeightGraphPanel.NEEDS_MORE
+}
+
+/** The logs heading: with the count once the range has loaded, and without a "(0)" before that. */
+internal fun weightLogsTitle(count: Int, loaded: Boolean): String = if (loaded) "Weight logs ($count)" else "Weight logs"
+
+/** The line shown in place of the logs: only for a loaded range with none, never while it is still loading. */
+internal fun weightLogsEmptyText(count: Int, loaded: Boolean): String? =
+    if (loaded && count == 0) "No weight logs for this interval." else null
+
+/** The height of the weight graph, and of its placeholder while the weigh-ins load. */
+private val WeightGraphHeight = 200.dp
+
 /** Which end of the custom range the date picker sets. */
 private enum class RangeEnd { FROM, TO }
 
@@ -460,16 +485,21 @@ fun WeightScreen(
                 .padding(top = 8.dp),
             contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
         ) {
-            if (uiState.hasSufficientDataForGraph) {
-                WeightLineGraph(
+            when (weightGraphPanel(uiState.isLoaded, uiState.entries.size)) {
+                // The graph's own height, so the panel does not grow when the weigh-ins arrive
+                WeightGraphPanel.LOADING -> MbDelayedProgress(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(WeightGraphHeight)
+                )
+                WeightGraphPanel.GRAPH -> WeightLineGraph(
                     entries = uiState.entries,
                     isImperial = isImperial,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
+                        .height(WeightGraphHeight)
                 )
-            } else {
-                Text(
+                WeightGraphPanel.NEEDS_MORE -> Text(
                     text = "Log at least 2 weight entries to generate progress graph",
                     style = AppTypography.Body2,
                     color = AppColors.TextSecondary,
@@ -497,9 +527,10 @@ fun WeightScreen(
         )
 
         // 7. Weight Entries List
-        TrackerSection(title = "Weight logs (${uiState.entries.size})", modifier = margin) {
-            if (uiState.entries.isEmpty()) {
-                Text(text = "No weight logs for this interval.", style = AppTypography.Body2, color = AppColors.TextMuted)
+        TrackerSection(title = weightLogsTitle(uiState.entries.size, uiState.isLoaded), modifier = margin) {
+            val emptyText = weightLogsEmptyText(uiState.entries.size, uiState.isLoaded)
+            if (emptyText != null) {
+                Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextMuted)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
                     uiState.entries.reversed().forEach { entry ->

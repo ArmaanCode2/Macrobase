@@ -99,7 +99,9 @@ data class WaterUiState(
     val dailyGoalMl: Double = 2500.0,
     val unitSystem: UnitSystem = UnitSystem.METRIC,
     val entries: List<WaterEntry> = emptyList(),
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    /** True once the day's own figures have arrived; the first state is drawn before they do. */
+    val isLoaded: Boolean = false
 ) {
     val progressRatio: Float
         get() = if (dailyGoalMl > 0) (totalIntakeMl / dailyGoalMl).toFloat().coerceIn(0f, 1f) else 0f
@@ -140,7 +142,8 @@ class WaterViewModel(
                 dailyGoalMl = prefs.dailyWaterGoalMl,
                 unitSystem = prefs.unitSystem,
                 entries = entries,
-                isLoading = false
+                isLoading = false,
+                isLoaded = true
             )
         }
     }.stateIn(
@@ -239,18 +242,9 @@ fun WaterScreen(
 
     val isImperial = uiState.unitSystem == UnitSystem.IMPERIAL
 
-    // The hero shows the number large and the goal (with its unit) small after it
-    val totalNumber = if (isImperial) {
-        UnitConversions.mlToFlOz(uiState.totalIntakeMl).roundToInt()
-    } else {
-        uiState.totalIntakeMl.roundToInt()
-    }
-
-    val displayGoal = if (isImperial) {
-        "${UnitConversions.mlToFlOz(uiState.dailyGoalMl).roundToInt()} fl oz"
-    } else {
-        "${uiState.dailyGoalMl.roundToInt()} mL"
-    }
+    // The hero shows the number large and the goal (with its unit) small after it; dashes until
+    // the day's figures have arrived
+    val hero = waterHeroText(uiState)
 
     // The three quick amounts; the chip's "+" icon stands for the "+" of "+250 mL"
     val quickAddList = if (isImperial) {
@@ -293,20 +287,20 @@ fun WaterScreen(
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = "$totalNumber",
+                    text = hero.total,
                     style = AppTypography.BigStat,
                     color = AppColors.TextPrimary,
                     modifier = Modifier.alignByBaseline()
                 )
                 Text(
-                    text = " / $displayGoal",
+                    text = " / ${hero.goal}",
                     style = AppTypography.HeroUnit,
                     color = AppColors.TextSecondary,
                     modifier = Modifier.alignByBaseline()
                 )
             }
             Text(
-                text = "${uiState.progressPercentage}% of your daily goal",
+                text = hero.share,
                 style = AppTypography.Body2,
                 color = AppColors.TextSecondary,
                 modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
@@ -338,13 +332,10 @@ fun WaterScreen(
         }
 
         // 4. The day's logs
-        TrackerSection(title = "Water logs (${uiState.entries.size})") {
-            if (uiState.entries.isEmpty()) {
-                Text(
-                    text = "No water logged for this date. Use quick add above to log water.",
-                    style = AppTypography.Body2,
-                    color = AppColors.TextMuted
-                )
+        TrackerSection(title = waterLogsTitle(uiState.entries.size, uiState.isLoaded)) {
+            val emptyText = waterLogsEmptyText(uiState.entries.size, uiState.isLoaded)
+            if (emptyText != null) {
+                Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextMuted)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
                     uiState.entries.forEach { entry ->
@@ -580,6 +571,30 @@ private fun QuickAddChip(text: String, @DrawableRes icon: Int, onClickLabel: Str
         Text(text = text, style = AppTypography.Chip, color = AppColors.ChipInk, maxLines = 1)
     }
 }
+
+/** The hero's three texts: the day's total, its goal with the unit, and the share line. */
+internal data class WaterHeroText(val total: String, val goal: String, val share: String)
+
+/**
+ * What the hero shows for [state]. Until the day's figures have arrived every number is a dash:
+ * the first state holds no intake and the default goal, which would read as "0 of 2500 mL".
+ */
+internal fun waterHeroText(state: WaterUiState): WaterHeroText {
+    if (!state.isLoaded) return WaterHeroText(total = "-", goal = "-", share = "-% of your daily goal")
+    val imperial = state.unitSystem == UnitSystem.IMPERIAL
+    return WaterHeroText(
+        total = if (imperial) "${UnitConversions.mlToFlOz(state.totalIntakeMl).roundToInt()}" else "${state.totalIntakeMl.roundToInt()}",
+        goal = if (imperial) "${UnitConversions.mlToFlOz(state.dailyGoalMl).roundToInt()} fl oz" else "${state.dailyGoalMl.roundToInt()} mL",
+        share = "${state.progressPercentage}% of your daily goal"
+    )
+}
+
+/** The logs heading: with the count once the day has loaded, and without a "(0)" before that. */
+internal fun waterLogsTitle(count: Int, loaded: Boolean): String = if (loaded) "Water logs ($count)" else "Water logs"
+
+/** The line shown in place of the logs: only for a loaded day with none, never while the day is still loading. */
+internal fun waterLogsEmptyText(count: Int, loaded: Boolean): String? =
+    if (loaded && count == 0) "No water logged for this date. Use quick add above to log water." else null
 
 /**
  * A water amount for an editable field. Metric shows the exact stored mL; imperial shows fl oz to

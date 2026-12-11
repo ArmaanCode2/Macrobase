@@ -144,6 +144,10 @@ class CustomFoodsViewModel(
     /** The stored food the form edits; null for a new one, and until it has loaded. */
     val existingFood: StateFlow<CustomFood?> = _existingFood.asStateFlow()
 
+    private val _editLoadFinished = MutableStateFlow(false)
+    /** True once [openForEdit] has its answer, whether the food was found or not. */
+    val editLoadFinished: StateFlow<Boolean> = _editLoadFinished.asStateFlow()
+
     fun updateForm(change: (CustomFoodForm) -> CustomFoodForm) {
         savedState[FORM_KEY] = change(form.value)
     }
@@ -152,9 +156,13 @@ class CustomFoodsViewModel(
     fun openForEdit(foodId: Long) {
         if (foodId <= 0L || _existingFood.value != null) return
         viewModelScope.launch {
-            val found = foodRepository.getCustomFood(foodId) ?: return@launch
-            _existingFood.value = found
-            if (form.value == CustomFoodForm()) savedState[FORM_KEY] = CustomFoodForm.from(found)
+            val found = foodRepository.getCustomFood(foodId)
+            if (found != null) {
+                _existingFood.value = found
+                if (form.value == CustomFoodForm()) savedState[FORM_KEY] = CustomFoodForm.from(found)
+            }
+            // After the form is filled, so the fields are first drawn with the food in them
+            _editLoadFinished.value = true
         }
     }
 
@@ -477,6 +485,22 @@ fun CustomFoodRow(
     }
 }
 
+/**
+ * Whether the form edits a stored food. Opened with a food's id it is an edit form from the first
+ * frame, before that food has loaded; once the answer is in, only if the food is still there
+ * (a deleted one leaves a form for a new food, as before).
+ */
+internal fun customFoodFormIsEditing(foodId: Long, loadFinished: Boolean, foodFound: Boolean): Boolean =
+    foodId > 0L && (!loadFinished || foodFound)
+
+/**
+ * Whether the form's fields are drawn. A new food's are, at once. An edit form's wait for the
+ * stored food, so they never show empty and then fill; a form brought back with what was typed
+ * ([formHasContent]) has nothing to wait for.
+ */
+internal fun customFoodFormShowsFields(foodId: Long, loadFinished: Boolean, formHasContent: Boolean): Boolean =
+    foodId <= 0L || loadFinished || formHasContent
+
 /** Protein, carbohydrates and fat have no "not stated", so a blank one saves as 0 and the form says so (BUG-013). */
 internal fun blankMacroHelp(text: String): String? = if (text.isBlank()) "Left blank, this saves as 0 g" else null
 
@@ -512,6 +536,7 @@ fun EditCustomFoodScreen(
     val form by viewModel.form.collectAsState()
     val existingFood by viewModel.existingFood.collectAsState()
     val scannedDraft by viewModel.scannedDraft.collectAsState()
+    val editLoadFinished by viewModel.editLoadFinished.collectAsState()
     var showDiscardPrompt by remember { mutableStateOf(false) }
 
     LaunchedEffect(foodId) { viewModel.openForEdit(foodId) }
@@ -533,7 +558,9 @@ fun EditCustomFoodScreen(
         )
     }
 
-    val isEditing = foodId > 0L && existingFood != null
+    // Decided from the route's food id, so an edit form says "Edit" before its food has loaded
+    val isEditing = customFoodFormIsEditing(foodId, editLoadFinished, foodFound = existingFood != null)
+    val showsFields = customFoodFormShowsFields(foodId, editLoadFinished, formHasContent = form != CustomFoodForm())
     val servingSizeInput = form.read(CustomFoodForm::servingSize, largeAmount = true)
     val caloriesInput = form.read(CustomFoodForm::calories, largeAmount = true)
     val proteinInput = readFormNumber(form.protein)
@@ -570,275 +597,284 @@ fun EditCustomFoodScreen(
         Text(text = if (isEditing) "Edit custom food" else "Create custom food", style = AppTypography.Header1)
         Spacer(modifier = Modifier.height(AppSpacing.lg))
 
-        // Optional on-device scanner option (for new foods)
-        if (!isEditing) {
-            MbButton(
-                text = "Scan nutrition label",
-                onClick = onScanLabelClick,
-                kind = MbButtonKind.Secondary,
-                icon = Ph.Scan.light,
-                modifier = Modifier.fillMaxWidth()
+        if (!showsFields) {
+            // The stored food is on its way: its fields are drawn once it is here, never empty first
+            MbDelayedProgress(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
             )
-            Spacer(modifier = Modifier.height(AppSpacing.lg))
-        }
+        } else {
+            // Optional on-device scanner option (for new foods)
+            if (!isEditing) {
+                MbButton(
+                    text = "Scan nutrition label",
+                    onClick = onScanLabelClick,
+                    kind = MbButtonKind.Secondary,
+                    icon = Ph.Scan.light,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(AppSpacing.lg))
+            }
 
-        // Detected values review banner
-        val draft = scannedDraft
-        if (draft != null && !isEditing) {
-            MbPanel(modifier = Modifier.fillMaxWidth()) {
+            // Detected values review banner
+            val draft = scannedDraft
+            if (draft != null && !isEditing) {
+                MbPanel(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MbIcon(icon = Ph.Scan.light, contentDescription = null, size = 20.dp, tint = AppColors.CalorieText)
+                        Spacer(modifier = Modifier.width(AppSpacing.sm))
+                        Text(
+                            text = "Values detected (${draft.detectedBasis.displayName})",
+                            style = AppTypography.Header3,
+                            color = AppColors.CalorieText,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MbIconButton(
+                            icon = Ph.X.light,
+                            contentDescription = "Dismiss",
+                            onClick = { viewModel.clearScannedDraft() },
+                            size = 36.dp,
+                            iconSize = 16.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(AppSpacing.xs))
+                    Text(
+                        text = "Values detected from nutrition label. Please review before creating.",
+                        style = AppTypography.Body2,
+                        color = AppColors.TextSecondary
+                    )
+                    if (!draft.normalizationNote.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(AppSpacing.xs))
+                        Text(
+                            text = draft.normalizationNote!!,
+                            style = AppTypography.Caption,
+                            color = AppColors.Primary
+                        )
+                    }
+                    // A value no food can have, or calories that do not match the macros (BUG-042)
+                    if (draft.criticalWarnings.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(AppSpacing.xs))
+                        draft.criticalWarnings.forEach { warning ->
+                            Text(
+                                text = "\u2022 $warning",
+                                style = AppTypography.Caption,
+                                color = AppColors.Error
+                            )
+                        }
+                    }
+                    if (draft.warnings.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(AppSpacing.xs))
+                        draft.warnings.forEach { warning ->
+                            Text(
+                                text = "\u2022 $warning",
+                                style = AppTypography.Caption,
+                                color = AppColors.Warning
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(AppSpacing.md))
+            }
+
+            FormSection("Required information") {
+                // The keyboard's Next walks down the form field by field; the last field has Done
+                val formFocus = LocalFocusManager.current
+                MbTextField(
+                    value = form.name,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
+                    label = "Food name *",
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.brand,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(brand = text) } },
+                    label = "Brand / Origin (Optional)",
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
                 ) {
-                    MbIcon(icon = Ph.Scan.light, contentDescription = null, size = 20.dp, tint = AppColors.CalorieText)
-                    Spacer(modifier = Modifier.width(AppSpacing.sm))
-                    Text(
-                        text = "Values detected (${draft.detectedBasis.displayName})",
-                        style = AppTypography.Header3,
-                        color = AppColors.CalorieText,
+                    MbTextField(
+                        value = form.servingSize,
+                        onValueChange = { text -> viewModel.updateForm { it.copy(servingSize = text) } },
+                        label = "Serving size *",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                        // Down to the next field, past the unit picker beside this one
+                        keyboardActions = KeyboardActions(onNext = { formFocus.moveFocus(FocusDirection.Down) }),
+                        errorText = servingSizeInput.error,
                         modifier = Modifier.weight(1f)
                     )
-                    MbIconButton(
-                        icon = Ph.X.light,
-                        contentDescription = "Dismiss",
-                        onClick = { viewModel.clearScannedDraft() },
-                        size = 36.dp,
-                        iconSize = 16.dp
+                    ServingUnitPicker(
+                        selected = form.servingUnit,
+                        onSelect = { unit -> viewModel.updateForm { it.copy(servingUnit = unit) } },
+                        modifier = Modifier.weight(1.5f)
                     )
                 }
-                Spacer(modifier = Modifier.height(AppSpacing.xs))
-                Text(
-                    text = "Values detected from nutrition label. Please review before creating.",
-                    style = AppTypography.Body2,
-                    color = AppColors.TextSecondary
-                )
-                if (!draft.normalizationNote.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(AppSpacing.xs))
-                    Text(
-                        text = draft.normalizationNote!!,
-                        style = AppTypography.Caption,
-                        color = AppColors.Primary
+                if (form.servingUnit == ServingUnit.CUSTOM) {
+                    MbTextField(
+                        value = form.customUnitName,
+                        onValueChange = { text -> viewModel.updateForm { it.copy(customUnitName = text) } },
+                        label = "Custom unit name * (e.g. roti, slice, bowl, scoop)",
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-                // A value no food can have, or calories that do not match the macros (BUG-042)
-                if (draft.criticalWarnings.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(AppSpacing.xs))
-                    draft.criticalWarnings.forEach { warning ->
-                        Text(
-                            text = "\u2022 $warning",
-                            style = AppTypography.Caption,
-                            color = AppColors.Error
-                        )
-                    }
-                }
-                if (draft.warnings.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(AppSpacing.xs))
-                    draft.warnings.forEach { warning ->
-                        Text(
-                            text = "\u2022 $warning",
-                            style = AppTypography.Caption,
-                            color = AppColors.Warning
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(AppSpacing.md))
-        }
-
-        FormSection("Required information") {
-            // The keyboard's Next walks down the form field by field; the last field has Done
-            val formFocus = LocalFocusManager.current
-            MbTextField(
-                value = form.name,
-                onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
-                label = "Food name *",
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.brand,
-                onValueChange = { text -> viewModel.updateForm { it.copy(brand = text) } },
-                label = "Brand / Origin (Optional)",
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
-            ) {
                 MbTextField(
-                    value = form.servingSize,
-                    onValueChange = { text -> viewModel.updateForm { it.copy(servingSize = text) } },
-                    label = "Serving size *",
+                    value = form.calories,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(calories = text) } },
+                    label = "Calories (kcal) *",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                    // Down to the next field, past the unit picker beside this one
-                    keyboardActions = KeyboardActions(onNext = { formFocus.moveFocus(FocusDirection.Down) }),
-                    errorText = servingSizeInput.error,
-                    modifier = Modifier.weight(1f)
-                )
-                ServingUnitPicker(
-                    selected = form.servingUnit,
-                    onSelect = { unit -> viewModel.updateForm { it.copy(servingUnit = unit) } },
-                    modifier = Modifier.weight(1.5f)
-                )
-            }
-            if (form.servingUnit == ServingUnit.CUSTOM) {
-                MbTextField(
-                    value = form.customUnitName,
-                    onValueChange = { text -> viewModel.updateForm { it.copy(customUnitName = text) } },
-                    label = "Custom unit name * (e.g. roti, slice, bowl, scoop)",
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    errorText = caloriesInput.error,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            MbTextField(
-                value = form.calories,
-                onValueChange = { text -> viewModel.updateForm { it.copy(calories = text) } },
-                label = "Calories (kcal) *",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = caloriesInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
 
-        FormSection("Macronutrients (per serving)") {
-            MbTextField(
-                value = form.protein,
-                onValueChange = { text -> viewModel.updateForm { it.copy(protein = text) } },
-                label = "Protein (g)",
-                helpText = blankMacroHelp(form.protein),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = proteinInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.carbs,
-                onValueChange = { text -> viewModel.updateForm { it.copy(carbs = text) } },
-                label = "Carbohydrates (g)",
-                helpText = blankMacroHelp(form.carbs),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = carbsInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.fat,
-                onValueChange = { text -> viewModel.updateForm { it.copy(fat = text) } },
-                label = "Fat (g)",
-                helpText = blankMacroHelp(form.fat),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = fatInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        FormSection("Additional nutrients (optional)") {
-            Text(
-                text = "Saturated fat, fiber, sugar and sodium count toward your rank's food quality. " +
-                    "A blank field counts as unknown.",
-                style = AppTypography.Body2.copy(fontSize = 13.sp),
-                color = AppColors.TextSecondary
-            )
-            MbTextField(
-                value = form.saturatedFat,
-                onValueChange = { text -> viewModel.updateForm { it.copy(saturatedFat = text) } },
-                label = "Saturated fat (g)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = saturatedFatInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.fiber,
-                onValueChange = { text -> viewModel.updateForm { it.copy(fiber = text) } },
-                label = "Dietary fiber (g)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = fiberInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.sugar,
-                onValueChange = { text -> viewModel.updateForm { it.copy(sugar = text) } },
-                label = "Total sugars (g)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = sugarInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.sodium,
-                onValueChange = { text -> viewModel.updateForm { it.copy(sodium = text) } },
-                label = "Sodium (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = sodiumInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            // A scanned label's minerals land here, where they can be checked (BUG-040)
-            MbTextField(
-                value = form.potassium,
-                onValueChange = { text -> viewModel.updateForm { it.copy(potassium = text) } },
-                label = "Potassium (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = potassiumInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.calcium,
-                onValueChange = { text -> viewModel.updateForm { it.copy(calcium = text) } },
-                label = "Calcium (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                errorText = calciumInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MbTextField(
-                value = form.iron,
-                onValueChange = { text -> viewModel.updateForm { it.copy(iron = text) } },
-                label = "Iron (mg)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                errorText = ironInput.error,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Spacer(modifier = Modifier.height(AppSpacing.xl))
-
-        PrimaryButton(
-            text = if (isEditing) "Update custom food" else "Save custom food",
-            enabled = isFormValid,
-            onClick = {
-                viewModel.saveCustomFood(
-                    id = existingFood?.id ?: 0L,
-                    uuid = existingFood?.uuid ?: UUID.randomUUID().toString(),
-                    name = form.name,
-                    brand = form.brand,
-                    servingSize = servingSizeInput.value ?: 1.0,
-                    servingUnit = form.servingUnit,
-                    customUnitName = if (form.servingUnit == ServingUnit.CUSTOM) form.customUnitName else null,
-                    calories = caloriesInput.value ?: 0.0,
-                    protein = proteinInput.value ?: 0.0,
-                    carbs = carbsInput.value ?: 0.0,
-                    fat = fatInput.value ?: 0.0,
-                    saturatedFat = saturatedFatInput.value,
-                    fiber = fiberInput.value,
-                    sugar = sugarInput.value,
-                    sodium = sodiumInput.value,
-                    potassium = potassiumInput.value,
-                    calcium = calciumInput.value,
-                    iron = ironInput.value,
-                    onComplete = {
-                        viewModel.clearScannedDraft()
-                        onSaveSuccess()
-                    }
+            FormSection("Macronutrients (per serving)") {
+                MbTextField(
+                    value = form.protein,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(protein = text) } },
+                    label = "Protein (g)",
+                    helpText = blankMacroHelp(form.protein),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = proteinInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.carbs,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(carbs = text) } },
+                    label = "Carbohydrates (g)",
+                    helpText = blankMacroHelp(form.carbs),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = carbsInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.fat,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(fat = text) } },
+                    label = "Fat (g)",
+                    helpText = blankMacroHelp(form.fat),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = fatInput.error,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-        )
 
-        if (isEditing) {
-            Spacer(modifier = Modifier.height(AppSpacing.md))
-            MbButton(
-                text = "Delete custom food",
-                onClick = { existingFood?.let { viewModel.pendingDelete.ask(it.id, it.name) } },
-                kind = MbButtonKind.Danger,
-                icon = Ph.Trash.light,
-                modifier = Modifier.fillMaxWidth()
+            FormSection("Additional nutrients (optional)") {
+                Text(
+                    text = "Saturated fat, fiber, sugar and sodium count toward your rank's food quality. " +
+                        "A blank field counts as unknown.",
+                    style = AppTypography.Body2.copy(fontSize = 13.sp),
+                    color = AppColors.TextSecondary
+                )
+                MbTextField(
+                    value = form.saturatedFat,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(saturatedFat = text) } },
+                    label = "Saturated fat (g)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = saturatedFatInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.fiber,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(fiber = text) } },
+                    label = "Dietary fiber (g)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = fiberInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.sugar,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(sugar = text) } },
+                    label = "Total sugars (g)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = sugarInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.sodium,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(sodium = text) } },
+                    label = "Sodium (mg)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = sodiumInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                // A scanned label's minerals land here, where they can be checked (BUG-040)
+                MbTextField(
+                    value = form.potassium,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(potassium = text) } },
+                    label = "Potassium (mg)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = potassiumInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.calcium,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(calcium = text) } },
+                    label = "Calcium (mg)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    errorText = calciumInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MbTextField(
+                    value = form.iron,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(iron = text) } },
+                    label = "Iron (mg)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    errorText = ironInput.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(AppSpacing.xl))
+
+            PrimaryButton(
+                text = if (isEditing) "Update custom food" else "Save custom food",
+                enabled = isFormValid,
+                onClick = {
+                    viewModel.saveCustomFood(
+                        id = existingFood?.id ?: 0L,
+                        uuid = existingFood?.uuid ?: UUID.randomUUID().toString(),
+                        name = form.name,
+                        brand = form.brand,
+                        servingSize = servingSizeInput.value ?: 1.0,
+                        servingUnit = form.servingUnit,
+                        customUnitName = if (form.servingUnit == ServingUnit.CUSTOM) form.customUnitName else null,
+                        calories = caloriesInput.value ?: 0.0,
+                        protein = proteinInput.value ?: 0.0,
+                        carbs = carbsInput.value ?: 0.0,
+                        fat = fatInput.value ?: 0.0,
+                        saturatedFat = saturatedFatInput.value,
+                        fiber = fiberInput.value,
+                        sugar = sugarInput.value,
+                        sodium = sodiumInput.value,
+                        potassium = potassiumInput.value,
+                        calcium = calciumInput.value,
+                        iron = ironInput.value,
+                        onComplete = {
+                            viewModel.clearScannedDraft()
+                            onSaveSuccess()
+                        }
+                    )
+                }
             )
+
+            if (isEditing) {
+                Spacer(modifier = Modifier.height(AppSpacing.md))
+                MbButton(
+                    text = "Delete custom food",
+                    onClick = { existingFood?.let { viewModel.pendingDelete.ask(it.id, it.name) } },
+                    kind = MbButtonKind.Danger,
+                    icon = Ph.Trash.light,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(AppSpacing.xxl))
