@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.detail
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -990,6 +992,8 @@ fun FoodDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
+                            // Read out when it appears or changes, as the line above Profile's Save is
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
                 Row(

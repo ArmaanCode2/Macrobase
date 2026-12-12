@@ -1,5 +1,10 @@
 package com.macrobase.app.feature.scanner
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.launch
@@ -118,6 +123,13 @@ import com.macrobase.app.domain.model.scanner.NutritionLabelDraft
 internal fun shutterEnabled(state: ScannerUiState, cameraBound: Boolean, captureInProgress: Boolean): Boolean =
     cameraBound && !state.cameraUnavailable && !state.isAnalyzing && !captureInProgress && !state.hasOpenModal
 
+/**
+ * Whether the camera's controls are hidden from a screen reader: while a modal is open or a label
+ * is being analysed. They are off then (BUG-037), and a screen reader must not still reach them
+ * behind the modal or the overlay.
+ */
+internal fun scannerControlsHidden(state: ScannerUiState): Boolean = state.hasOpenModal || state.isAnalyzing
+
 internal enum class PermissionButton { REQUEST, OPEN_SETTINGS }
 
 /**
@@ -207,297 +219,310 @@ fun NutritionLabelScannerScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        if (hasCameraPermission) {
-            // 1. CameraX PreviewView
-            AndroidView(
-                factory = { ctx ->
-                    val previewView = PreviewView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        scaleType = PreviewView.ScaleType.FILL_CENTER
-                    }
-
-                    val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                    cameraProviderFuture.addListener({
-                        try {
-                            val cameraProvider = cameraProviderFuture.get()
-
-                            val preview = Preview.Builder().build().also {
-                                it.setSurfaceProvider(previewView.surfaceProvider)
-                            }
-
-                            val resolutionSelector = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
-                                .setResolutionStrategy(
-                                    androidx.camera.core.resolutionselector.ResolutionStrategy(
-                                        android.util.Size(1920, 1080),
-                                        androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                                    )
-                                )
-                                .build()
-                            val imageCapture = ImageCapture.Builder()
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                .setTargetRotation(previewView.display?.rotation ?: 0)
-                                .setResolutionSelector(resolutionSelector)
-                                .build()
-                            val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-
-                            cameraProvider.unbindAll()
-                            cameraInstance = cameraProvider.bindToLifecycle(
-                                lifecycleOwner,
-                                cameraSelector,
-                                preview,
-                                imageCapture
+        // Behind an open modal or the analysing overlay the camera's controls are off, and they are
+        // hidden from a screen reader too, so it reaches only what the modal or the overlay offers
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (scannerControlsHidden(uiState)) Modifier.clearAndSetSemantics { } else Modifier)
+        ) {
+            if (hasCameraPermission) {
+                // 1. CameraX PreviewView
+                AndroidView(
+                    factory = { ctx ->
+                        val previewView = PreviewView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
                             )
-                            // Only a bound camera can take the picture, so the shutter waits for this (BUG-038)
-                            imageCaptureUseCase = imageCapture
-                            viewModel.onCameraBound()
-                        } catch (e: Throwable) {
-                            // No back camera, or CameraX could not start: say so and offer a photo (BUG-038)
-                            viewModel.onCameraBindFailed(e.localizedMessage ?: e.javaClass.simpleName)
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
                         }
-                    }, ContextCompat.getMainExecutor(ctx))
 
-                    previewView
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                        val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                        cameraProviderFuture.addListener({
+                            try {
+                                val cameraProvider = cameraProviderFuture.get()
 
-            // 2. Framing Guide Overlay (with cutout and glowing green brackets)
-            ScannerFramingOverlay(
-                modifier = Modifier.fillMaxSize()
-            )
+                                val preview = Preview.Builder().build().also {
+                                    it.setSurfaceProvider(previewView.surfaceProvider)
+                                }
 
-            // The shutter's blink: the picture goes black and clears in about 140 ms. Its alpha is
-            // read while drawing, so the blink recomposes nothing; it takes no touches
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        val alpha = shutterBlink.value
-                        if (alpha > 0f) drawRect(color = AppColors.Background, alpha = alpha)
-                    }
-            )
+                                val resolutionSelector = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                                    .setResolutionStrategy(
+                                        androidx.camera.core.resolutionselector.ResolutionStrategy(
+                                            android.util.Size(1920, 1080),
+                                            androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                        )
+                                    )
+                                    .build()
+                                val imageCapture = ImageCapture.Builder()
+                                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                    .setTargetRotation(previewView.display?.rotation ?: 0)
+                                    .setResolutionSelector(resolutionSelector)
+                                    .build()
+                                val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
 
-            // The camera could not start: a photo of the label still works (BUG-038)
-            if (uiState.cameraUnavailable) {
-                Column(
+                                cameraProvider.unbindAll()
+                                cameraInstance = cameraProvider.bindToLifecycle(
+                                    lifecycleOwner,
+                                    cameraSelector,
+                                    preview,
+                                    imageCapture
+                                )
+                                // Only a bound camera can take the picture, so the shutter waits for this (BUG-038)
+                                imageCaptureUseCase = imageCapture
+                                viewModel.onCameraBound()
+                            } catch (e: Throwable) {
+                                // No back camera, or CameraX could not start: say so and offer a photo (BUG-038)
+                                viewModel.onCameraBindFailed(e.localizedMessage ?: e.javaClass.simpleName)
+                            }
+                        }, ContextCompat.getMainExecutor(ctx))
+
+                        previewView
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // 2. Framing Guide Overlay (with cutout and glowing green brackets)
+                ScannerFramingOverlay(
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // The shutter's blink: the picture goes black and clears in about 140 ms. Its alpha is
+                // read while drawing, so the blink recomposes nothing; it takes no touches
+                Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(AppSpacing.lg),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
-                ) {
-                    Text(
-                        text = "The camera could not start.",
-                        style = AppTypography.Header2,
-                        color = AppColors.TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    MbButton(
-                        text = "Choose a photo",
-                        onClick = { galleryLauncher.launch("image/*") },
-                        enabled = !uiState.isAnalyzing && !uiState.hasOpenModal
+                        .fillMaxSize()
+                        .drawBehind {
+                            val alpha = shutterBlink.value
+                            if (alpha > 0f) drawRect(color = AppColors.Background, alpha = alpha)
+                        }
+                )
+
+                // The camera could not start: a photo of the label still works (BUG-038)
+                if (uiState.cameraUnavailable) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(AppSpacing.lg),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
+                    ) {
+                        Text(
+                            text = "The camera could not start.",
+                            style = AppTypography.Header2,
+                            color = AppColors.TextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        MbButton(
+                            text = "Choose a photo",
+                            onClick = { galleryLauncher.launch("image/*") },
+                            enabled = !uiState.isAnalyzing && !uiState.hasOpenModal
+                        )
+                    }
+                }
+
+                // Debug Spatial Grid & Token Overlay: debug builds only, a released app never shows it
+                if (com.macrobase.app.BuildConfig.DEBUG && isDebugMode) {
+                    ScannerDebugOverlay(
+                        debugData = uiState.draft?.debugData,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-            }
 
-            // Debug Spatial Grid & Token Overlay: debug builds only, a released app never shows it
-            if (com.macrobase.app.BuildConfig.DEBUG && isDebugMode) {
-                ScannerDebugOverlay(
-                    debugData = uiState.draft?.debugData,
+                // 3. Top Action Bar (Back button, Flash toggle, Title)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = AppSpacing.xl, start = AppSpacing.md, end = AppSpacing.md),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ScannerControl(
+                        icon = Ph.ArrowLeft.light,
+                        contentDescription = "Back",
+                        onClick = onNavigateBack,
+                        enabled = !uiState.hasOpenModal
+                    )
+
+                    // On the instruction banner's pill, so it reads over a white label too
+                    Text(
+                        text = "Nutrition scanner",
+                        style = AppTypography.Header2,
+                        color = AppColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(horizontal = AppSpacing.sm)
+                            .scannerTextPill()
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Photo from the gallery
+                        ScannerControl(
+                            icon = Ph.Image.light,
+                            contentDescription = "Choose a photo",
+                            onClick = { galleryLauncher.launch("image/*") },
+                            // Also off while a camera capture is being handed over, before the overlay shows
+                            enabled = !uiState.isAnalyzing && !isCaptureInProgress && !uiState.hasOpenModal
+                        )
+
+                        // Debug Mode Toggle: debug builds only, a released app never shows it
+                        if (com.macrobase.app.BuildConfig.DEBUG) ScannerControl(
+                            icon = Ph.Info.light,
+                            contentDescription = "Debug Overlay",
+                            onClick = { isDebugMode = !isDebugMode },
+                            enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
+                            active = isDebugMode,
+                            stateDescription = scannerSwitchState(isDebugMode)
+                        )
+
+                        ScannerControl(
+                            icon = if (uiState.isTorchOn) Ph.Flashlight.regular else Ph.Flashlight.light,
+                            contentDescription = "Flash",
+                            onClick = { viewModel.toggleTorch() },
+                            enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
+                            active = uiState.isTorchOn,
+                            stateDescription = scannerSwitchState(uiState.isTorchOn)
+                        )
+                    }
+                }
+
+                // 4. Instructions Banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 80.dp, start = AppSpacing.lg, end = AppSpacing.lg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Fill the box with the Nutrition Facts panel.",
+                        style = AppTypography.Body2,
+                        color = AppColors.TextPrimary,
+                        modifier = Modifier.scannerTextPill()
+                    )
+                }
+
+                // 5. Bottom Capture Button
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = AppSpacing.xxl),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // On the same pill as the instruction banner, so it reads over a white label too
+                    Text(
+                        text = "Hold steady and tap to scan",
+                        style = AppTypography.Caption,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.scannerTextPill()
+                    )
+                    Spacer(modifier = Modifier.height(AppSpacing.md))
+
+                    // Shutter Button: a light ring around the brand's green disc. It shrinks a little
+                    // while pressed, as every control of the app does
+                    val isShutterEnabled = shutterEnabled(uiState, cameraBound = imageCaptureUseCase != null, captureInProgress = isCaptureInProgress)
+                    Box(
+                        modifier = Modifier
+                            .size(ShutterSize)
+                            .alpha(if (isShutterEnabled) 1f else 0.42f)
+                            .mbClickable(enabled = isShutterEnabled, pressedScale = shutterPressedScale(reducedMotion)) {
+                                val capture = imageCaptureUseCase
+                                if (capture != null && !isCaptureInProgress) {
+                                    isCaptureInProgress = true
+                                    // Felt and seen with the tap, before the camera answers
+                                    haptics.tick()
+                                    if (shutterBlinks(reducedMotion)) {
+                                        blinkScope.launch {
+                                            shutterBlink.snapTo(1f)
+                                            shutterBlink.animateTo(0f, tween(SHUTTER_BLINK_MS, easing = MbMotion.Ease))
+                                        }
+                                    }
+                                    android.util.Log.d("MacroBaseScanner", "STAGE: CAPTURE_BUTTON_PRESSED")
+                                    capture.takePicture(
+                                        ContextCompat.getMainExecutor(context),
+                                        object : ImageCapture.OnImageCapturedCallback() {
+                                            override fun onCaptureSuccess(image: ImageProxy) {
+                                                android.util.Log.d("MacroBaseScanner", "STAGE: CAPTURE_CALLBACK_STARTED (format=${image.format}, ${image.width}x${image.height})")
+                                                try {
+                                                    // Copy the JPEG bytes and close the frame now; decoding runs off
+                                                    // the main thread in the ViewModel (BUG-044)
+                                                    val frame = jpegFrame(image)
+                                                    if (frame != null) {
+                                                        viewModel.processCameraFrame(frame.bytes, frame.rotationDegrees)
+                                                    } else {
+                                                        android.util.Log.e("MacroBaseScanner", "STAGE: DECODE_FAILED")
+                                                        viewModel.onCameraCaptureError("Unable to decode captured frame. Please try again.")
+                                                    }
+                                                } catch (t: Throwable) {
+                                                    android.util.Log.e("MacroBaseScanner", "STAGE: CAPTURE_EXCEPTION: ${t.message}", t)
+                                                    // Ensure ImageProxy is closed even on unexpected exceptions
+                                                    try { image.close() } catch (_: Throwable) {}
+                                                    viewModel.onCameraCaptureError(t.localizedMessage ?: "Processing error")
+                                                } finally {
+                                                    isCaptureInProgress = false
+                                                }
+                                            }
+
+                                            override fun onError(exception: ImageCaptureException) {
+                                                android.util.Log.e("MacroBaseScanner", "STAGE: CAPTURE_ERROR: ${exception.message}", exception)
+                                                isCaptureInProgress = false
+                                                viewModel.onCameraCaptureError(exception.localizedMessage ?: "Capture error")
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                            .clip(CircleShape)
+                            .border(2.dp, AppColors.TextPrimary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(ShutterDiscSize)
+                                .clip(CircleShape)
+                                .background(AppBrushes.PrimaryButtonGradient)
+                                .innerTopHighlight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // Dark ink on the green fill, as on the app's green buttons
+                            MbIcon(icon = Ph.Camera.regular, contentDescription = "Capture label", size = 30.dp, tint = AppColors.OnPrimary)
+                        }
+                    }
+                }
+            } else {
+                // The modals and the gallery result below serve this screen too: a photo needs no camera (BUG-039)
+                val activity = context as? android.app.Activity
+                val button = permissionButton(
+                    deniedOnce = cameraPermissionDenied,
+                    showRationale = activity != null &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+                )
+                CameraPermissionDeniedContent(
+                    opensSettings = button == PermissionButton.OPEN_SETTINGS,
+                    onRequestPermission = {
+                        if (button == PermissionButton.OPEN_SETTINGS) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                )
+                            }
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    onChoosePhoto = { galleryLauncher.launch("image/*") },
+                    onNavigateBack = onNavigateBack,
+                    // Under an open modal its buttons are off, as the camera's are (BUG-037)
+                    enabled = !uiState.hasOpenModal && !uiState.isAnalyzing,
                     modifier = Modifier.fillMaxSize()
                 )
             }
-
-            // 3. Top Action Bar (Back button, Flash toggle, Title)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = AppSpacing.xl, start = AppSpacing.md, end = AppSpacing.md),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ScannerControl(
-                    icon = Ph.ArrowLeft.light,
-                    contentDescription = "Back",
-                    onClick = onNavigateBack,
-                    enabled = !uiState.hasOpenModal
-                )
-
-                Text(
-                    text = "Nutrition scanner",
-                    style = AppTypography.Header2,
-                    color = AppColors.TextPrimary
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Photo from the gallery
-                    ScannerControl(
-                        icon = Ph.Image.light,
-                        contentDescription = "Choose a photo",
-                        onClick = { galleryLauncher.launch("image/*") },
-                        // Also off while a camera capture is being handed over, before the overlay shows
-                        enabled = !uiState.isAnalyzing && !isCaptureInProgress && !uiState.hasOpenModal
-                    )
-
-                    // Debug Mode Toggle: debug builds only, a released app never shows it
-                    if (com.macrobase.app.BuildConfig.DEBUG) ScannerControl(
-                        icon = Ph.Info.light,
-                        contentDescription = "Debug Overlay",
-                        onClick = { isDebugMode = !isDebugMode },
-                        enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
-                        active = isDebugMode,
-                        stateDescription = scannerSwitchState(isDebugMode)
-                    )
-
-                    ScannerControl(
-                        icon = if (uiState.isTorchOn) Ph.Flashlight.regular else Ph.Flashlight.light,
-                        contentDescription = "Flash",
-                        onClick = { viewModel.toggleTorch() },
-                        enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
-                        active = uiState.isTorchOn,
-                        stateDescription = scannerSwitchState(uiState.isTorchOn)
-                    )
-                }
-            }
-
-            // 4. Instructions Banner
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 80.dp, start = AppSpacing.lg, end = AppSpacing.lg),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Fill the box with the Nutrition Facts panel.",
-                    style = AppTypography.Body2,
-                    color = AppColors.TextPrimary,
-                    modifier = Modifier
-                        .clip(AppShapes.InputBox)
-                        .background(AppColors.Scrim)
-                        .border(1.dp, AppColors.Edge, AppShapes.InputBox)
-                        .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm)
-                )
-            }
-
-            // 5. Bottom Capture Button
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = AppSpacing.xxl),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "Hold steady and tap to scan",
-                    style = AppTypography.Caption,
-                    color = AppColors.TextSecondary
-                )
-                Spacer(modifier = Modifier.height(AppSpacing.md))
-
-                // Shutter Button: a light ring around the brand's green disc. It shrinks a little
-                // while pressed, as every control of the app does
-                val isShutterEnabled = shutterEnabled(uiState, cameraBound = imageCaptureUseCase != null, captureInProgress = isCaptureInProgress)
-                Box(
-                    modifier = Modifier
-                        .size(ShutterSize)
-                        .alpha(if (isShutterEnabled) 1f else 0.42f)
-                        .mbClickable(enabled = isShutterEnabled, pressedScale = shutterPressedScale(reducedMotion)) {
-                            val capture = imageCaptureUseCase
-                            if (capture != null && !isCaptureInProgress) {
-                                isCaptureInProgress = true
-                                // Felt and seen with the tap, before the camera answers
-                                haptics.tick()
-                                if (shutterBlinks(reducedMotion)) {
-                                    blinkScope.launch {
-                                        shutterBlink.snapTo(1f)
-                                        shutterBlink.animateTo(0f, tween(SHUTTER_BLINK_MS, easing = MbMotion.Ease))
-                                    }
-                                }
-                                android.util.Log.d("MacroBaseScanner", "STAGE: CAPTURE_BUTTON_PRESSED")
-                                capture.takePicture(
-                                    ContextCompat.getMainExecutor(context),
-                                    object : ImageCapture.OnImageCapturedCallback() {
-                                        override fun onCaptureSuccess(image: ImageProxy) {
-                                            android.util.Log.d("MacroBaseScanner", "STAGE: CAPTURE_CALLBACK_STARTED (format=${image.format}, ${image.width}x${image.height})")
-                                            try {
-                                                // Copy the JPEG bytes and close the frame now; decoding runs off
-                                                // the main thread in the ViewModel (BUG-044)
-                                                val frame = jpegFrame(image)
-                                                if (frame != null) {
-                                                    viewModel.processCameraFrame(frame.bytes, frame.rotationDegrees)
-                                                } else {
-                                                    android.util.Log.e("MacroBaseScanner", "STAGE: DECODE_FAILED")
-                                                    viewModel.onCameraCaptureError("Unable to decode captured frame. Please try again.")
-                                                }
-                                            } catch (t: Throwable) {
-                                                android.util.Log.e("MacroBaseScanner", "STAGE: CAPTURE_EXCEPTION: ${t.message}", t)
-                                                // Ensure ImageProxy is closed even on unexpected exceptions
-                                                try { image.close() } catch (_: Throwable) {}
-                                                viewModel.onCameraCaptureError(t.localizedMessage ?: "Processing error")
-                                            } finally {
-                                                isCaptureInProgress = false
-                                            }
-                                        }
-
-                                        override fun onError(exception: ImageCaptureException) {
-                                            android.util.Log.e("MacroBaseScanner", "STAGE: CAPTURE_ERROR: ${exception.message}", exception)
-                                            isCaptureInProgress = false
-                                            viewModel.onCameraCaptureError(exception.localizedMessage ?: "Capture error")
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                        .clip(CircleShape)
-                        .border(2.dp, AppColors.TextPrimary, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(ShutterDiscSize)
-                            .clip(CircleShape)
-                            .background(AppBrushes.PrimaryButtonGradient)
-                            .innerTopHighlight(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        // Dark ink on the green fill, as on the app's green buttons
-                        MbIcon(icon = Ph.Camera.regular, contentDescription = "Capture label", size = 30.dp, tint = AppColors.OnPrimary)
-                    }
-                }
-            }
-        } else {
-            // The modals and the gallery result below serve this screen too: a photo needs no camera (BUG-039)
-            val activity = context as? android.app.Activity
-            val button = permissionButton(
-                deniedOnce = cameraPermissionDenied,
-                showRationale = activity != null &&
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
-            )
-            CameraPermissionDeniedContent(
-                opensSettings = button == PermissionButton.OPEN_SETTINGS,
-                onRequestPermission = {
-                    if (button == PermissionButton.OPEN_SETTINGS) {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                            )
-                        }
-                    } else {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                },
-                onChoosePhoto = { galleryLauncher.launch("image/*") },
-                onNavigateBack = onNavigateBack,
-                // Under an open modal its buttons are off, as the camera's are (BUG-037)
-                enabled = !uiState.hasOpenModal && !uiState.isAnalyzing,
-                modifier = Modifier.fillMaxSize()
-            )
         }
 
         // Back while analysing is its Cancel: the scanner stays open (BUG-037)
@@ -538,7 +563,9 @@ fun NutritionLabelScannerScreen(
                     Text(
                         text = "Analyzing nutrition label",
                         style = AppTypography.Header2,
-                        color = AppColors.TextPrimary
+                        color = AppColors.TextPrimary,
+                        // Read out as the overlay appears: the camera's controls have just gone quiet
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                     Text(
                         text = uiState.currentProcessingStep ?: "Running on-device recognition...",
@@ -556,7 +583,7 @@ fun NutritionLabelScannerScreen(
 
         // 7. Image Quality Check Warning Modal
         uiState.qualityError?.let { error ->
-            ScannerModal(onBack = { viewModel.dismissQualityError() }) {
+            ScannerModal(paneTitle = error.title, onBack = { viewModel.dismissQualityError() }) {
                 ScannerCard {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -596,7 +623,7 @@ fun NutritionLabelScannerScreen(
 
         // 8. No Text Detected Modal
         if (uiState.state is com.macrobase.app.domain.model.scanner.ScannerState.NoTextDetected) {
-            ScannerModal(onBack = { viewModel.retryCapture() }) {
+            ScannerModal(paneTitle = "No readable text detected", onBack = { viewModel.retryCapture() }) {
                 ScannerCard {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -643,7 +670,7 @@ fun NutritionLabelScannerScreen(
 
         // 9. Parse Failed (No Nutrition Information Identified) Modal
         if (uiState.state is com.macrobase.app.domain.model.scanner.ScannerState.ParseFailed) {
-            ScannerModal(onBack = { viewModel.retryCapture() }) {
+            ScannerModal(paneTitle = "Nutrition info not found", onBack = { viewModel.retryCapture() }) {
                 ScannerCard {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -704,7 +731,7 @@ fun NutritionLabelScannerScreen(
 
         // 11. Recognition Error Modal
         uiState.errorMessage?.let { errorMsg ->
-            ScannerModal(onBack = { viewModel.retryCapture() }) {
+            ScannerModal(paneTitle = "Recognition error", onBack = { viewModel.retryCapture() }) {
                 ScannerCard {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -809,10 +836,11 @@ fun ScannerFramingOverlay(modifier: Modifier = Modifier) {
 
 /**
  * A scanner modal. Its scrim takes every touch, so nothing beneath starts a scan or leaves, and
- * system Back does what the modal's own Retake or dismiss button does (BUG-037).
+ * system Back does what the modal's own Retake or dismiss button does (BUG-037). A screen reader
+ * is told its [paneTitle] as it appears, and finds nothing behind it ([scannerControlsHidden]).
  */
 @Composable
-private fun ScannerModal(onBack: () -> Unit, padding: Dp = AppSpacing.lg, content: @Composable BoxScope.() -> Unit) {
+private fun ScannerModal(paneTitle: String, onBack: () -> Unit, padding: Dp = AppSpacing.lg, content: @Composable BoxScope.() -> Unit) {
     BackHandler(onBack = onBack)
     // The card fades in while growing from 96 % of its size; with animations removed it is simply there
     val reducedMotion = rememberReducedMotion()
@@ -823,6 +851,7 @@ private fun ScannerModal(onBack: () -> Unit, padding: Dp = AppSpacing.lg, conten
             .fillMaxSize()
             // Read while drawing: the scrim darkens with the card, and the modal recomposes nothing
             .drawBehind { drawRect(color = AppColors.Scrim, alpha = enter.value) }
+            .semantics { this.paneTitle = paneTitle }
     ) {
         // Behind the content as a sibling, so the modal's own buttons and scrolling get their touches first
         Box(
@@ -850,6 +879,13 @@ private fun ScannerModal(onBack: () -> Unit, padding: Dp = AppSpacing.lg, conten
         )
     }
 }
+
+/** The dark pill the scanner's words sit on, so they read over whatever the camera shows, a white label too. */
+private fun Modifier.scannerTextPill(): Modifier = this
+    .clip(AppShapes.InputBox)
+    .background(AppColors.Scrim)
+    .border(1.dp, AppColors.Edge, AppShapes.InputBox)
+    .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm)
 
 /**
  * A control over the camera picture: the app's outlined round button, 48 dp, on a dark disc so it
@@ -1073,7 +1109,7 @@ fun NutritionLabelReviewModal(
     )
 
     // Back is Retake here, as the modal's own button, so it never leaves the scanner (BUG-037)
-    ScannerModal(onBack = onRetake, padding = AppSpacing.md) {
+    ScannerModal(paneTitle = "Nutrition facts review", onBack = onRetake, padding = AppSpacing.md) {
         ScannerCard(modifier = Modifier.padding(vertical = AppSpacing.sm), contentPadding = AppSpacing.md) {
             Column(
                 modifier = Modifier

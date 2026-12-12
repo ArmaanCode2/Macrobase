@@ -501,8 +501,9 @@ fun CustomFoodRow(
         showChevron = false,
         modifier = modifier
     ) {
-        MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit custom food", onClick = onEdit, size = 40.dp, iconSize = 18.dp)
-        MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete custom food", onClick = onDelete, size = 40.dp, iconSize = 18.dp)
+        // Named for their food, so a screen reader moving through the list hears which one each is for
+        MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit ${food.name}", onClick = onEdit, size = 40.dp, iconSize = 18.dp)
+        MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete ${food.name}", onClick = onDelete, size = 40.dp, iconSize = 18.dp)
     }
 }
 

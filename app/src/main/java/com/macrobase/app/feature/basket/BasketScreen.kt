@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.basket
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import com.macrobase.app.core.designsystem.components.MbSwipeRowAction
 import com.macrobase.app.core.designsystem.components.MbSwipeAction
 import com.macrobase.app.core.designsystem.components.MbSwipeRow
@@ -306,6 +308,8 @@ fun BasketScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp)
+                                // Read out when it appears or changes, as the line above Profile's Save is
+                                .semantics { liveRegion = LiveRegionMode.Polite }
                         )
                     }
                     Row(
@@ -410,9 +414,10 @@ fun BasketItemRow(
                 .clip(rowShape)
                 .background(AppColors.RowTile)
                 .border(1.dp, AppColors.Edge, rowShape)
-                // A tap on a row that is open or still settling closes it
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                    if (isOpen) close()
+                // A tap on a row that is open or still settling closes it; on a shut one it opens the
+                // item, as its info button does, so the tap a screen reader offers does something
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Edit") {
+                    if (isOpen) close() else onInfoClick()
                 }
                 .swipeRowActions()
                 .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
@@ -529,7 +534,7 @@ fun BasketItemRow(
                 // Opens the detailed item editor
                 MbIconButton(
                     icon = Ph.Info.light,
-                    contentDescription = "Item info",
+                    contentDescription = "Details for ${item.foodNameSnapshot}",
                     onClick = onInfoClick,
                     size = 40.dp,
                     iconSize = 19.dp

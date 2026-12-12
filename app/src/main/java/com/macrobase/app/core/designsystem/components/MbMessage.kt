@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import kotlinx.coroutines.launch
@@ -91,6 +92,15 @@ internal fun messageAnnouncement(text: String, actionLabel: String?): String =
  */
 internal fun messagePillShown(current: MbMessage?, leavingId: Long?): Boolean =
     current != null && current.id != leavingId
+
+/**
+ * Whether a tap on the pill's body dismisses it: only when the message has no action. One with an
+ * action (Undo, View) is not a button, as a snackbar is not: a tap that just misses "Undo" must not
+ * send "Entry deleted" away, since its leaving makes the delete final, and a screen reader must
+ * not offer "double-tap to dismiss" on it. The action stays its own button. The same condition
+ * draws the action ([actionLabel] not null).
+ */
+internal fun messagePillDismissesOnTap(actionLabel: String?): Boolean = actionLabel == null
 
 /**
  * How a message leaves when its time is up or it is tapped away: the pill fades out first, and
@@ -222,8 +232,9 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
 }
 
 /**
- * The pill itself: the toast colours, an outline, the text and its action. A tap on the pill
- * dismisses it and never reaches what is underneath.
+ * The pill itself: the toast colours, an outline, the text and its action. A tap on a pill without
+ * an action dismisses it; a pill with one is not a button, so only its action acts
+ * ([messagePillDismissesOnTap]). Either way a tap on the pill never reaches what is underneath.
  */
 @Composable
 internal fun MbMessagePill(
@@ -240,7 +251,15 @@ internal fun MbMessagePill(
             .clip(shape)
             .background(AppColors.ToastFill)
             .border(1.dp, AppColors.Edge2, shape)
-            .mbClickable(pressedScale = 1f, role = null, onClickLabel = "Dismiss", onClick = onDismiss)
+            .then(
+                if (messagePillDismissesOnTap(message.actionLabel)) {
+                    Modifier.mbClickable(pressedScale = 1f, role = null, onClickLabel = "Dismiss", onClick = onDismiss)
+                } else {
+                    // Not a button, but it still takes the tap, as a snackbar's surface does, so a tap
+                    // that misses the action never lands on the screen underneath
+                    Modifier.pointerInput(Unit) { }
+                }
+            )
             .semantics {
                 liveRegion = LiveRegionMode.Polite
                 // Announced with the action's name; the text below is the same words without it

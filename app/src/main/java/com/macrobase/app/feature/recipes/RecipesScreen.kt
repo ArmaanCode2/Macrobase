@@ -713,8 +713,9 @@ fun RecipeCard(
                 minHeight = 40.dp
             )
             Spacer(modifier = Modifier.weight(1f))
-            MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit recipe", onClick = onEditClick, size = 40.dp, iconSize = 18.dp)
-            MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete recipe", onClick = onDeleteClick, size = 40.dp, iconSize = 18.dp)
+            // Named for their recipe, so a screen reader moving through the list hears which one each is for
+            MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit ${recipe.name}", onClick = onEditClick, size = 40.dp, iconSize = 18.dp)
+            MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete ${recipe.name}", onClick = onDeleteClick, size = 40.dp, iconSize = 18.dp)
         }
     }
 }

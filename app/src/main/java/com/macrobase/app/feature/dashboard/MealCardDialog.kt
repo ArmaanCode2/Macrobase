@@ -133,6 +133,14 @@ internal fun mealCardActionWaitIsOver(changedAtMs: Long?, nowMs: Long, waitMs: L
     changedAtMs == null || nowMs - changedAtMs >= waitMs
 
 /**
+ * Whether the card's title is read out when it changes ("Move Breakfast", "Delete Breakfast?",
+ * back to "Breakfast nutrition"): once the card has changed mode ([changedAtMs] not null), since
+ * the button that was tapped is gone from under a screen reader's focus. Not before, so the card
+ * opening is announced once, as any sheet is, and not a second time by its title.
+ */
+internal fun mealCardTitleIsAnnounced(changedAtMs: Long?): Boolean = changedAtMs != null
+
+/**
  * The sheet the meal's (i) opens: its calories and macros and, for a meal with food in it, Copy
  * (every food into the basket), Move (to another meal and day, with the basket's When table) and
  * Delete (after one check). [day] is the day the meal was logged on. While moving or deleting, the
@@ -221,6 +229,8 @@ internal fun MealCardDialog(
         },
         sheetState = sheetState,
         onClose = if (mode == MealCardMode.INFO) null else { { backToTotals() } },
+        // The new title is read out on a mode change; the button that was tapped has just gone
+        titleLiveRegion = mealCardTitleIsAnnounced(modeChangedAtMs),
         // An empty meal has its totals only: no actions, so no footer
         footer = if (meal.entries.isEmpty()) {
             null

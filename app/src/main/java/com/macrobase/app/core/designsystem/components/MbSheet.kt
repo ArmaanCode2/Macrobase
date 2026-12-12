@@ -1,5 +1,7 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.foundation.background
@@ -95,6 +97,7 @@ fun MbSheet(
     scrollable: Boolean = true,
     onClose: (() -> Unit)? = null,
     footer: (@Composable RowScope.() -> Unit)? = null,
+    titleLiveRegion: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -144,7 +147,10 @@ fun MbSheet(
                             text = title,
                             style = AppTypography.Header1,
                             color = AppColors.TextPrimary,
-                            modifier = Modifier.weight(1f).semantics { heading() }
+                            modifier = Modifier.weight(1f).semantics {
+                                heading()
+                                if (titleLiveRegion) liveRegion = LiveRegionMode.Polite
+                            }
                         )
                         MbIconButton(icon = Ph.X.light, contentDescription = "Close", onClick = onClose ?: close, tint = AppColors.TextSecondary)
                     }

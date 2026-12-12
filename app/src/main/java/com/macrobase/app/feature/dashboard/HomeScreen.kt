@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.dashboard
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.semantics.isTraversalGroup
 import com.macrobase.app.core.designsystem.components.MbSwipeRowAction
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.Job
@@ -717,7 +721,8 @@ fun HomeScreen(
     }
     val pageScrolled = remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // One traversal group, so a screen reader can be sent to the pinned basket button first (StickyBasketButton)
+    Box(modifier = modifier.fillMaxSize().semantics { isTraversalGroup = true }) {
         // A lazy list: only the rows on screen are built, so a full day opens as fast as an empty one
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -1116,7 +1121,17 @@ private fun StickyBasketButton(count: Int, lifted: () -> Boolean, onClick: () ->
         animationSpec = if (reducedMotion) snap() else tween(200, easing = MbMotion.Ease),
         label = "basketBacking"
     )
-    Box(modifier = modifier.height(HeaderRowHeight), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .height(HeaderRowHeight)
+            // Drawn after the list, so a screen reader would reach it only after the last meal: it is
+            // reached first instead, with the page's header
+            .semantics {
+                isTraversalGroup = true
+                traversalIndex = -1f
+            },
+        contentAlignment = Alignment.Center
+    ) {
         // Faded by its layer, so the fade redraws only this circle
         Box(
             modifier = Modifier
@@ -1221,7 +1236,12 @@ private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean) {
     // The number, the bar and the rings all take countKey: on another day, or once a day has loaded,
     // all three start at their value; within a loaded day all three move together
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.padding(end = 48.dp)) {
+        // Read as one phrase, "776 of 2,000 kcal", from the day's totals and not from the number as it counts
+        Row(
+            modifier = Modifier
+                .padding(end = 48.dp)
+                .clearAndSetSemantics { contentDescription = caloriesHeroDescription(summary.totalCaloriesIntake, summary.calorieGoal) }
+        ) {
             // Counts to a new total over the rings' 700 ms (the default), so it moves together with them
             MbAnimatedNumber(
                 value = summary.totalCaloriesIntake,
@@ -1424,6 +1444,8 @@ fun DashboardFoodItemRow(
 ) {
     val rowInteraction = remember { MutableInteractionSource() }
     val rowPressed by rowInteraction.collectIsPressedAsState()
+    // "Rice, 2 bowl, 450 kcal": the row is read as this one phrase
+    val description = remember(entry) { diaryEntryRowDescription(entry) }
     // What Delete and Copy do, for the buttons behind the row and for a screen reader's actions menu alike
     val delete = {
         onRevealChange(false)
@@ -1455,16 +1477,23 @@ fun DashboardFoodItemRow(
                 .clip(rowShape)
                 .background(if (rowPressed) Color(0xFF0E140F) else AppColors.RowTile)
                 .border(1.dp, AppColors.Edge, rowShape)
-                .clickable(interactionSource = rowInteraction, indication = null) {
+                .clickable(interactionSource = rowInteraction, indication = null, onClickLabel = "Edit") {
                     if (isOpen) close() else onClick()
                 }
                 .swipeRowActions()
+                // The texts below are cleared, so this is all a screen reader says, with Copy and Delete in its actions
+                .semantics { contentDescription = description }
                 .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MbIconCircle(icon = Ph.BowlFood.light, size = 34.dp, iconSize = 17.dp)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clearAndSetSemantics { },
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = entry.food.name,
                     style = AppTypography.Header3,
@@ -1483,7 +1512,8 @@ fun DashboardFoodItemRow(
             Text(
                 text = "${entry.calculatedNutrition.calories.roundToInt()}",
                 style = AppTypography.Body1,
-                color = AppColors.TextPrimary
+                color = AppColors.TextPrimary,
+                modifier = Modifier.clearAndSetSemantics { }
             )
             MbIcon(icon = Ph.CaretRight.light, contentDescription = null, size = 15.dp, tint = AppColors.TextMuted)
         }
@@ -1499,7 +1529,8 @@ private fun TrackerCard(
     actionLabel: String,
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
-    actionDescription: String? = null
+    actionDescription: String? = null,
+    actionLiveRegion: Boolean = false
 ) {
     MbPanel(modifier = modifier, contentPadding = PaddingValues(7.dp)) {
         Row(
@@ -1523,7 +1554,17 @@ private fun TrackerCard(
                     .weight(1f)
                     .height(36.dp)
                     .mbClickable(pressedScale = 0.95f, onClick = onAction)
-                    .then(if (actionDescription != null) Modifier.semantics { contentDescription = actionDescription } else Modifier)
+                    .then(
+                        if (actionDescription != null) {
+                            Modifier.semantics {
+                                contentDescription = actionDescription
+                                // Only while it says what was just done, so going back to what a tap does is not read out
+                                if (actionLiveRegion) liveRegion = LiveRegionMode.Polite
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(CircleShape)
                     .border(1.dp, Color(0x735BD86A), CircleShape)
                     .padding(horizontal = 10.dp),
@@ -1566,7 +1607,9 @@ private fun WaterQuickCard(
         actionLabel = if (justAdded) "Added" else "+$amount",
         onAction = { onQuickAdd { justAdded = true } },
         modifier = modifier,
-        actionDescription = "Add $amount of water"
+        // Follows the label: "Added 250 mL" is read out once, while the card says "Added"
+        actionDescription = waterQuickAddDescription(amount, justAdded),
+        actionLiveRegion = justAdded
     )
 }
 
