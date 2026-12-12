@@ -23,12 +23,9 @@ data class MbListShown<T>(val content: T, val rowsAnimate: Boolean = false)
  * - A row came or went in the list on screen ([sameList] says [current] is still that list, such
  *   as the same loaded day): shown at once, so the rows fade and slide.
  * - Another list (another day or range), or the first list to load: every row would change in one
- *   go and the list would play as a shuffle. So the rows are made still for one frame, then the
- *   change is made in one step, rows still. A row that leaves plays the animation it had in the
- *   frame before, which is why the switch comes first; a row that arrives takes the one it has in
- *   the frame it arrives in. Still rows keep their animation node, with specs that do nothing
- *   (`homeRowMotion`): a list with no node on any row resets its animator and then fades every
- *   row in.
+ *   go and the list would play as a shuffle. So the rows' animation is switched off for one frame,
+ *   then the change is made in one step, rows still. A row that leaves plays the animation it had
+ *   in the frame before, which is why the switch comes first.
  * - Nothing to change: the rows animate once the list has loaded ([settled]), and not before, so
  *   nothing slides while the screen is still opening.
  *
