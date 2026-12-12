@@ -108,8 +108,11 @@ import kotlinx.coroutines.launch
 /** A numeric field of the preferences form. */
 enum class PreferenceField { HEIGHT, WEIGHT, TARGET_WEIGHT, WATER, MAINTENANCE, CALORIES, CARBS, PROTEIN, FAT }
 
-/** A choice on the form that is not a number. */
-enum class ProfileField { FIRST_NAME, LAST_NAME, TIME_ZONE, UNIT_SYSTEM, STRATEGY }
+/**
+ * A choice on the form that is not a number. The stored time zone is not one: Profile does not show
+ * it, and a save keeps it as stored (it still goes into backups and comes back from them).
+ */
+enum class ProfileField { FIRST_NAME, LAST_NAME, UNIT_SYSTEM, STRATEGY }
 
 /** A number exactly as the user typed it, and the unit system it was typed in. */
 data class TypedNumber(val text: String, val unit: UnitSystem)
@@ -123,7 +126,6 @@ data class PreferencesFormState(
     val isLoaded: Boolean = false,
     val firstName: String = "",
     val lastName: String = "",
-    val timeZone: String = "",
     val unitSystem: UnitSystem = UnitSystem.METRIC,
     /** What each numeric field shows. */
     val text: Map<PreferenceField, String> = emptyMap(),
@@ -206,7 +208,6 @@ class PreferencesViewModel(
                     isLoaded = true,
                     firstName = if (ProfileField.FIRST_NAME in edited) form.firstName else prefs.firstName,
                     lastName = if (ProfileField.LAST_NAME in edited) form.lastName else prefs.lastName,
-                    timeZone = if (ProfileField.TIME_ZONE in edited) form.timeZone else prefs.timeZone,
                     unitSystem = if (ProfileField.UNIT_SYSTEM in edited) form.unitSystem else prefs.unitSystem,
                     // A change waiting for tomorrow is the user's own choice, so weight edits keep it
                     isManuallyOverridden = if (form.isLoaded) form.isManuallyOverridden else goals.scheduledFitnessGoal != null
@@ -276,9 +277,6 @@ class PreferencesViewModel(
 
     fun onLastNameChanged(text: String) =
         updateForm { it.copy(lastName = text, profileEdited = it.profileEdited + ProfileField.LAST_NAME) }
-
-    fun onTimeZoneChanged(text: String) =
-        updateForm { it.copy(timeZone = text, profileEdited = it.profileEdited + ProfileField.TIME_ZONE) }
 
     fun onFieldChanged(field: PreferenceField, text: String) = updateForm { form ->
         // Recording a weight never replaces a strategy in force: a wrong one goes into the goal
@@ -451,7 +449,6 @@ class PreferencesViewModel(
                 val prefs = currentPrefs.copy(
                     firstName = if (edited(ProfileField.FIRST_NAME)) form.firstName.trim() else currentPrefs.firstName,
                     lastName = if (edited(ProfileField.LAST_NAME)) form.lastName.trim() else currentPrefs.lastName,
-                    timeZone = if (edited(ProfileField.TIME_ZONE)) form.timeZone.trim() else currentPrefs.timeZone,
                     unitSystem = if (edited(ProfileField.UNIT_SYSTEM)) form.unitSystem else currentPrefs.unitSystem,
                     heightCm = value(PreferenceField.HEIGHT, currentPrefs.heightCm),
                     currentWeightKg = value(PreferenceField.WEIGHT, currentPrefs.currentWeightKg),
@@ -499,7 +496,6 @@ class PreferencesViewModel(
             when (field) {
                 ProfileField.FIRST_NAME -> form.firstName.trim() != storedPrefs.firstName
                 ProfileField.LAST_NAME -> form.lastName.trim() != storedPrefs.lastName
-                ProfileField.TIME_ZONE -> form.timeZone.trim() != storedPrefs.timeZone
                 ProfileField.UNIT_SYSTEM -> form.unitSystem != storedPrefs.unitSystem
                 ProfileField.STRATEGY -> false
             }
@@ -534,7 +530,6 @@ class PreferencesViewModel(
     private fun changedSince(field: ProfileField, now: PreferencesFormState, saved: PreferencesFormState) = when (field) {
         ProfileField.FIRST_NAME -> now.firstName != saved.firstName
         ProfileField.LAST_NAME -> now.lastName != saved.lastName
-        ProfileField.TIME_ZONE -> now.timeZone != saved.timeZone
         ProfileField.UNIT_SYSTEM -> now.unitSystem != saved.unitSystem
         ProfileField.STRATEGY -> now.selectedGoal != saved.selectedGoal
     }
@@ -848,14 +843,6 @@ fun PreferencesScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                MbTextField(
-                    value = form.timeZone,
-                    onValueChange = viewModel::onTimeZoneChanged,
-                    label = "Time zone",
-                    helpText = "For example UTC or America/New_York",
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
 
             ProfileSection(title = "Measurement system") {

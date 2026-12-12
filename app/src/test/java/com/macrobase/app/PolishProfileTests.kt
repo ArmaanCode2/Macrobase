@@ -158,13 +158,7 @@ class ProfileLayoutTests {
     }
 
     @Test
-    fun theTimeZoneTheUnitSystemAndTheStrategyCountToo() {
-        val zone = viewModel()
-        zone.onTimeZoneChanged("Asia/Kolkata")
-        assertTrue(zone.hasPendingChanges())
-        zone.onTimeZoneChanged(UserPreferences().timeZone)
-        assertFalse(zone.hasPendingChanges())
-
+    fun theUnitSystemAndTheStrategyCountToo() {
         val units = viewModel()
         units.onUnitSystemChanged(UnitSystem.IMPERIAL)
         assertTrue(units.hasPendingChanges())
@@ -487,24 +481,42 @@ class ProfileLayoutTests {
         assertTrue(screen.contains("profileSaveNotice(form.saveError, viewModel.hasPendingChanges(form), form.showSavedMessage)"))
     }
 
-    // Decided: the setting is saved and goes into backups, but nothing reads it for dates, so no picker
+    // Decided: nothing reads the time zone for dates, so Profile no longer shows it. The stored
+    // value stays, goes into backups and comes back from them
     @Test
-    fun theTimeZoneFieldIsThePlainTextFieldItWas() {
+    fun profileHasNoTimeZoneField() {
         val screen = source("feature/preferences/PreferencesScreen.kt")
 
-        assertTrue(
-            screen.contains(
-                """
-                MbTextField(
-                    value = form.timeZone,
-                    onValueChange = viewModel::onTimeZoneChanged,
-                    label = "Time zone",
-                    helpText = "For example UTC or America/New_York",
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                """.trimIndent().prependIndent("                ")
-            )
-        )
+        assertFalse(screen.contains("label = \"Time zone\""))
+        assertFalse(screen.contains("onTimeZoneChanged"))
+        assertFalse(screen.contains("TIME_ZONE"))
+        assertFalse(screen.contains("form.timeZone"))
+    }
+
+    // A save writes the profile over what is stored, so the time zone it no longer shows is kept, never emptied
+    @Test
+    fun aSaveKeepsTheStoredTimeZone() {
+        val prefs = Prefs(UserPreferences(firstName = "Asha", timeZone = "Asia/Kolkata", currentWeightKg = 72.5, targetWeightKg = 70.0, heightCm = 172.0))
+        val vm = viewModel(prefs)
+
+        vm.onFirstNameChanged("Ash")
+        vm.onFieldChanged(PreferenceField.WEIGHT, "71")
+        vm.save()
+
+        assertEquals("Ash", prefs.flow.value.firstName)
+        assertEquals(71.0, prefs.flow.value.currentWeightKg!!, 0.0)
+        assertEquals("Asia/Kolkata", prefs.flow.value.timeZone)
+    }
+
+    // The stored preference and the backup keep the value, as before
+    @Test
+    fun theStoredTimeZoneStillGoesIntoBackupsAndComesBack() {
+        val repository = source("data/repository/PreferencesRepositoryImpl.kt")
+        val backup = source("data/portability/BackupJsonSerializer.kt")
+
+        assertTrue(repository.contains("val TIME_ZONE = stringPreferencesKey(\"time_zone\")"))
+        assertTrue(repository.contains("prefs[Keys.TIME_ZONE] = preferences.timeZone"))
+        assertTrue(backup.contains("\"timeZone\": \"\${escapeJson(prefs.timeZone)}\","))
+        assertTrue(backup.contains("timeZone = obj.getString(\"timeZone\") ?: \"UTC\","))
     }
 }
