@@ -1,5 +1,10 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.feature.weight.weightSummary
+import com.macrobase.app.feature.weight.WEIGHT_GRAPH_EMPTY_TEXT
+import com.macrobase.app.feature.weight.WeightTrendChart
+import com.macrobase.app.feature.weight.WeightSummaryTiles
+import com.macrobase.app.feature.weight.WeightSummary
 import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.foundation.ScrollState
 import com.macrobase.app.core.util.AppDates
@@ -105,7 +110,6 @@ import com.macrobase.app.core.util.SafeWrites
 import com.macrobase.app.domain.model.ConsistencyStatistics
 import com.macrobase.app.domain.model.HeatmapCellData
 import com.macrobase.app.domain.model.MacroAveragesStatistics
-import com.macrobase.app.domain.model.UnitConversions
 import com.macrobase.app.domain.model.UnitSystem
 import com.macrobase.app.domain.model.WeightStatistics
 import com.macrobase.app.domain.model.rank.RankProfile
@@ -117,9 +121,6 @@ import com.macrobase.app.feature.calendar.CalendarLegend
 import com.macrobase.app.feature.calendar.CalendarViewModel
 import com.macrobase.app.feature.calendar.FoodLoggingCalendar
 import com.macrobase.app.feature.weight.WeightGraphHelper
-import com.macrobase.app.feature.weight.WeightLineGraph
-import com.macrobase.app.feature.weight.weightChangeColor
-import com.macrobase.app.feature.weight.weightChangeTone
 import com.macrobase.app.feature.weight.weightIntervalChipLabel
 import com.macrobase.app.feature.weight.WeightTimeInterval
 import com.macrobase.app.feature.weight.dateRange
@@ -178,6 +179,8 @@ data class StatisticsUiState(
     val unitSystem: UnitSystem = UnitSystem.METRIC,
     /** The goal weight from the profile, or null when none is set. */
     val targetWeightKg: Double? = null,
+    /** The weight range's trend, pace and projection, as the Weight screen shows them. */
+    val weightSummary: WeightSummary = WeightSummary(),
     // Consistency Section
     val consistencyInterval: ConsistencyInterval = ConsistencyInterval.DAYS_30,
     val consistencyStats: ConsistencyStatistics? = null,
@@ -242,7 +245,7 @@ class StatisticsViewModel(
         val lastEndedDay = today.minusDays(1)
         val mFrom = windowStart(lastEndedDay, mInt.days)
 
-        StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly)
+        StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly, today)
     }.flatMapLatest { p ->
         combine(
             getStatisticsUseCase.observeWeightStatistics(p.weightFrom, p.weightTo),
@@ -257,6 +260,7 @@ class StatisticsViewModel(
                 weightStats = weightStats,
                 unitSystem = prefs.unitSystem,
                 targetWeightKg = prefs.targetWeightKg,
+                weightSummary = weightSummary(weightStats.entries, prefs.targetWeightKg, p.today),
                 consistencyInterval = p.cInt,
                 consistencyStats = consistencyStats,
                 macroInterval = p.mInt,
@@ -289,7 +293,8 @@ class StatisticsViewModel(
         val mInt: MacroInterval,
         val mFrom: LocalDate,
         val mTo: LocalDate,
-        val finishedOnly: Boolean
+        val finishedOnly: Boolean,
+        val today: LocalDate
     )
 
     /**
@@ -509,7 +514,8 @@ internal fun StatsMessagePanel(text: String, modifier: Modifier = Modifier) {
 
 /**
  * Weight: the range chips, the From / To dates of the range (tapping one sets a custom range), the
- * Start / Current / Change tiles and the graph, or its empty state.
+ * Trend / Change / Pace tiles with the goal under them and the chart, or its empty state: the
+ * same tiles and chart as the Weight screen's.
  */
 @Composable
 private fun WeightStatsTab(
@@ -520,7 +526,9 @@ private fun WeightStatsTab(
     // true while picking the From date, false for the To date
     var pickingFromDate by remember { mutableStateOf<Boolean?>(null) }
 
-    val stats = uiState.weightStats
+    val summary = uiState.weightSummary
+    // The weigh-in picked on the chart; another range clears it
+    var pickedWeighIn by remember(uiState.weightFromDate, uiState.weightToDate) { mutableStateOf<LocalDate?>(null) }
 
     StatsPage(
         chips = {
@@ -555,60 +563,22 @@ private fun WeightStatsTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Start / Current / Change tiles
-        val startDisplay = formatWeightValue(stats?.initialWeightKg, isImperial)
-        val currentDisplay = formatWeightValue(stats?.latestWeightKg, isImperial)
-        val deltaVal = stats?.deltaWeightKg
-        val deltaDisplay = formatWeightDelta(deltaVal, isImperial)
-        val percentDisplay = stats?.percentageChange?.let { "(${String.format(Locale.US, "%.1f", abs(it))}%)" } ?: ""
-
-        // Coloured by whether it moves towards the goal weight, as on the Weight screen
-        val changeColor = if (deltaVal != null) {
-            weightChangeColor(weightChangeTone(stats?.initialWeightKg, stats?.latestWeightKg, uiState.targetWeightKg))
-        } else AppColors.TextSecondary
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
-        ) {
-            WeightStatTile(
-                label = "Start",
-                value = startDisplay,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            )
-            WeightStatTile(
-                label = "Current",
-                value = currentDisplay,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            )
-            WeightStatTile(
-                label = "Change",
-                value = deltaDisplay,
-                valueColor = changeColor,
-                note = percentDisplay,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            )
-        }
+        // Trend / Change / Pace, and the goal and the projected day under them
+        WeightSummaryTiles(summary = summary, isImperial = isImperial, modifier = Modifier.fillMaxWidth())
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Graph or empty state
+        // The chart or its empty state; one weigh-in is a chart of a single dot
         MbPanel(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)
+            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
         ) {
-            if (stats != null && stats.hasSufficientData) {
-                WeightLineGraph(
-                    entries = stats.entries,
+            if (summary.trend.isNotEmpty()) {
+                WeightTrendChart(
+                    summary = summary,
                     isImperial = isImperial,
+                    pickedDay = pickedWeighIn,
+                    onPickDay = { pickedWeighIn = it },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
@@ -621,7 +591,7 @@ private fun WeightStatsTab(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Log at least 2 weight entries to generate progress graph",
+                        text = WEIGHT_GRAPH_EMPTY_TEXT,
                         style = AppTypography.Body2,
                         color = AppColors.TextSecondary,
                         textAlign = TextAlign.Center
@@ -668,39 +638,6 @@ private fun StatsDateButton(text: String, onClick: () -> Unit, modifier: Modifie
             color = AppColors.TextPrimary,
             maxLines = 1
         )
-    }
-}
-
-/** A Start / Current / Change tile: a small panel with the label over the value. */
-@Composable
-private fun WeightStatTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    valueColor: Color = AppColors.TextPrimary,
-    note: String = ""
-) {
-    MbPanel(
-        modifier = modifier,
-        shape = AppShapes.CardSmall,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(text = label, style = AppTypography.Caption, color = AppColors.TextSecondary, maxLines = 1)
-        Text(
-            text = value,
-            style = AppTypography.Header3.copy(fontSize = 16.sp),
-            color = valueColor,
-            maxLines = 1
-        )
-        if (note.isNotEmpty()) {
-            Text(
-                text = note,
-                style = AppTypography.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Light),
-                color = AppColors.TextMuted,
-                maxLines = 1
-            )
-        }
     }
 }
 
@@ -1335,7 +1272,7 @@ private fun MacroComparisonRow(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Chart pieces of the rank chart (design.txt C18); the weight chart is WeightLineGraph
+// Chart pieces shared by the rank, weight and calories charts (design.txt C18)
 // ---------------------------------------------------------------------------------------------
 
 /** Chart labels: 10 sp in text muted. */
@@ -1377,19 +1314,4 @@ internal fun DrawScope.drawChartTooltipBox(bounds: WeightGraphHelper.TooltipBoun
     val boxSize = Size(bounds.width, bounds.height)
     drawRoundRect(color = AppColors.ToastFill, topLeft = topLeft, size = boxSize, cornerRadius = corner)
     drawRoundRect(color = ChartTooltipBorder, topLeft = topLeft, size = boxSize, cornerRadius = corner, style = Stroke(width = 1.dp.toPx()))
-}
-
-private fun formatWeightValue(kg: Double?, isImperial: Boolean): String {
-    if (kg == null || kg <= 0.0) return "--"
-    val v = if (isImperial) UnitConversions.kgToLbs(kg) else kg
-    val unit = if (isImperial) "lb" else "kg"
-    return "${String.format(Locale.US, "%.1f", v)} $unit"
-}
-
-private fun formatWeightDelta(deltaKg: Double?, isImperial: Boolean): String {
-    if (deltaKg == null) return "--"
-    val v = if (isImperial) UnitConversions.kgToLbs(deltaKg) else deltaKg
-    val unit = if (isImperial) "lb" else "kg"
-    val arrow = if (v < 0) "\u2193 " else if (v > 0) "\u2191 " else ""
-    return "$arrow${String.format(Locale.US, "%.1f", abs(v))} $unit"
 }

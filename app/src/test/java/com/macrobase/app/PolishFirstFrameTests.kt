@@ -153,9 +153,10 @@ class FirstFrameTrackerTests {
     @Test
     fun theWeightGraphsPanelWaitsQuietlyForTheFirstAnswer() {
         assertEquals(WeightGraphPanel.LOADING, weightGraphPanel(loaded = false, entryCount = 0))
-        // Never the "log at least 2" line before the range is known to hold fewer than two
+        // Never the "no weigh-ins" line before the range is known to hold none
         assertEquals(WeightGraphPanel.NEEDS_MORE, weightGraphPanel(loaded = true, entryCount = 0))
-        assertEquals(WeightGraphPanel.NEEDS_MORE, weightGraphPanel(loaded = true, entryCount = 1))
+        // One weigh-in is a chart of a single dot with its weight (Phase 5, step 5.3)
+        assertEquals(WeightGraphPanel.GRAPH, weightGraphPanel(loaded = true, entryCount = 1))
         assertEquals(WeightGraphPanel.GRAPH, weightGraphPanel(loaded = true, entryCount = 2))
     }
 }

@@ -163,7 +163,9 @@ data class WeightUiState(
     val isLoading: Boolean = false,
     /** True once the day's own figures have arrived; the first state is drawn before they do. */
     val isLoaded: Boolean = false,
-    val today: LocalDate = LocalDate.now()
+    val today: LocalDate = LocalDate.now(),
+    /** The trend, pace and projection the tiles and the chart show for the range. */
+    val summary: WeightSummary = WeightSummary()
 ) {
     val hasSufficientDataForGraph: Boolean
         get() = entries.size >= 2
@@ -221,7 +223,8 @@ class WeightViewModel(
                 selectedDateWeight = dateEntry,
                 isLoading = false,
                 isLoaded = true,
-                today = params.today
+                today = params.today,
+                summary = weightSummary(sortedEntries, prefs.targetWeightKg, params.today)
             )
         }
     }.stateIn(
@@ -337,14 +340,17 @@ internal enum class WeightGraphPanel { LOADING, GRAPH, NEEDS_MORE }
 
 /**
  * The graph's panel for [entryCount] weigh-ins. Until the first answer it is a quiet placeholder
- * of the graph's height, never the "log at least 2" line: that line is for a range known to hold
- * fewer than two.
+ * of the graph's height, never the "no weigh-ins" line: that line is for a range known to hold
+ * none. One weigh-in is a chart of its own, a single dot with its weight.
  */
 internal fun weightGraphPanel(loaded: Boolean, entryCount: Int): WeightGraphPanel = when {
     !loaded -> WeightGraphPanel.LOADING
-    entryCount >= 2 -> WeightGraphPanel.GRAPH
+    entryCount >= 1 -> WeightGraphPanel.GRAPH
     else -> WeightGraphPanel.NEEDS_MORE
 }
+
+/** The graph's panel for a range with no weigh-ins. */
+internal const val WEIGHT_GRAPH_EMPTY_TEXT = "No weigh-ins in this range."
 
 /** The logs heading: with the count once the range has loaded, and without a "(0)" before that. */
 internal fun weightLogsTitle(count: Int, loaded: Boolean): String = if (loaded) "Weight logs ($count)" else "Weight logs"
@@ -435,6 +441,10 @@ fun WeightScreen(
     // Newest first
     val logs = remember(page.entries) { page.entries.reversed() }
 
+    // The weigh-in picked on the chart: kept here, above the list, so it is still picked when the
+    // chart scrolls out of view and back; another range clears it
+    var pickedWeighIn by remember(page.fromDate, page.toDate) { mutableStateOf<LocalDate?>(null) }
+
     val listState = rememberLazyListState()
     ReportContentScrolled(listState.rememberIsScrolled())
     val margin = Modifier.padding(horizontal = AppSpacing.screenMargin)
@@ -493,38 +503,16 @@ fun WeightScreen(
             }
         }
 
-        // 4. Start / Current / Change
+        // 4. Trend / Change / Pace, and the goal and the projected day under them (Stats shows the same)
         item(key = "stats", contentType = "stats") {
-            val startDisplay = formatWeightValue(page.metrics.startWeightKg, pageIsImperial)
-            val currentDisplay = formatWeightValue(page.metrics.currentWeightKg, pageIsImperial)
-            val deltaVal = page.metrics.deltaWeightKg
-            val deltaDisplay = formatWeightDelta(deltaVal, pageIsImperial)
-            val percentDisplay = page.metrics.percentageChange?.let { "(${String.format(Locale.US, "%.1f", abs(it))}%)" } ?: ""
-
-            // Coloured by whether it moves towards the goal weight, so a gain is not red for someone bulking
-            val changeColor = if (deltaVal != null) {
-                weightChangeColor(
-                    weightChangeTone(page.metrics.startWeightKg, page.metrics.currentWeightKg, page.metrics.targetWeightKg)
-                )
-            } else AppColors.TextSecondary
-
-            Row(
+            WeightSummaryTiles(
+                summary = page.summary,
+                isImperial = pageIsImperial,
                 modifier = homeRowMotion(rowMotion)
                     .then(margin)
                     .fillMaxWidth()
                     .padding(top = 14.dp)
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                WeightStatTile(label = "Start", value = startDisplay, modifier = Modifier.weight(1f).fillMaxHeight())
-                WeightStatTile(label = "Current", value = currentDisplay, modifier = Modifier.weight(1f).fillMaxHeight())
-                WeightStatTile(
-                    label = "Change $percentDisplay".trimEnd(),
-                    value = deltaDisplay,
-                    valueColor = changeColor,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-            }
+            )
         }
 
         // 5. Graph or empty state
@@ -543,15 +531,17 @@ fun WeightScreen(
                             .fillMaxWidth()
                             .height(WeightGraphHeight)
                     )
-                    WeightGraphPanel.GRAPH -> WeightLineGraph(
-                        entries = page.entries,
+                    WeightGraphPanel.GRAPH -> WeightTrendChart(
+                        summary = page.summary,
                         isImperial = pageIsImperial,
+                        pickedDay = pickedWeighIn,
+                        onPickDay = { pickedWeighIn = it },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(WeightGraphHeight)
                     )
                     WeightGraphPanel.NEEDS_MORE -> Text(
-                        text = "Log at least 2 weight entries to generate progress graph",
+                        text = WEIGHT_GRAPH_EMPTY_TEXT,
                         style = AppTypography.Body2,
                         color = AppColors.TextSecondary,
                         textAlign = TextAlign.Center,
@@ -800,31 +790,6 @@ private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier, bo
     )
 }
 
-/** One of the Start / Current / Change tiles: a small panel with a caption and the value. */
-@Composable
-private fun WeightStatTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    valueColor: Color = AppColors.TextPrimary
-) {
-    MbPanel(
-        modifier = modifier.semantics(mergeDescendants = true) {},
-        shape = AppShapes.CardSmall,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            style = AppTypography.Caption,
-            color = AppColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(text = value, style = AppTypography.ValueMd, color = valueColor)
-    }
-}
-
 /** The From or To day of the range, as a field-like button that opens the date picker. */
 @Composable
 private fun RangeDateButton(text: String, highlighted: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -848,232 +813,6 @@ private fun RangeDateButton(text: String, highlighted: Boolean, onClick: () -> U
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-/**
- * The weight line graph (design.txt C18), also shown by Statistics: a smooth line with the area
- * below it, the latest point as a dot ringed in the canvas colour, gridlines with their weights and
- * dates along the bottom. A tap selects the nearest point and shows its date and weight in a chip.
- */
-@Composable
-fun WeightLineGraph(
-    entries: List<WeightEntry>,
-    isImperial: Boolean,
-    modifier: Modifier = Modifier
-) {
-
-    val weights = remember(entries, isImperial) {
-        entries.map {
-            if (isImperial) UnitConversions.kgToLbs(it.weightKg) else it.weightKg
-        }
-    }
-
-    // The axis in the shown unit: round steps, so no two gridlines print the same number
-    val axis = remember(weights) { weightAxis(weights.minOrNull() ?: 50.0, weights.maxOrNull() ?: 100.0) }
-    val minW = axis.min
-    val rangeW = axis.range
-
-    val textMeasurer = rememberTextMeasurer()
-    val axisStyle = remember { AppTypography.Caption.copy(fontSize = 10.sp, lineHeight = 12.sp, color = AppColors.TextMuted) }
-    val tooltipDateStyle = remember { AppTypography.Caption.copy(fontSize = 10.sp, lineHeight = 13.sp, color = AppColors.TextSecondary) }
-    val tooltipWeightStyle = remember { AppTypography.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp, color = AppColors.TextPrimary) }
-
-    val graphDescription = remember(entries, isImperial) {
-        if (entries.isEmpty()) {
-            "Weight graph"
-        } else {
-            "Weight from ${formatWeightValue(entries.first().weightKg, isImperial)} to ${formatWeightValue(entries.last().weightKg, isImperial)}"
-        }
-    }
-
-    // Interactive tooltip state: resets when entries or date interval changes
-    var selectedIndex by remember(entries) { mutableStateOf<Int?>(null) }
-    var currentPointOffsets by remember { mutableStateOf<List<Offset>>(emptyList()) }
-
-    Canvas(
-        modifier = modifier
-            .padding(horizontal = 8.dp, vertical = 8.dp)
-            .semantics { contentDescription = graphDescription }
-            .pointerInput(entries, isImperial) {
-                detectTapGestures { tapOffset ->
-                    val points = currentPointOffsets
-                    if (points.isNotEmpty()) {
-                        val hitRadius = 32.dp.toPx()
-                        val nearest = WeightGraphHelper.findNearestPointIndex(tapOffset, points, hitRadius)
-                        selectedIndex = nearest
-                    } else {
-                        selectedIndex = null
-                    }
-                }
-            }
-    ) {
-        val width = size.width
-        val height = size.height
-        val paddingLeft = 40.dp.toPx()
-        val paddingBottom = 24.dp.toPx()
-        // Room above the top gridline for the unit
-        val paddingTop = 22.dp.toPx()
-        val paddingRight = 16.dp.toPx()
-
-        val plotHeight = height - paddingTop - paddingBottom
-        val plotBottom = paddingTop + plotHeight
-
-        // 1. The unit, then the gridlines with their weights, right-aligned left of the plot
-        val unitLabel = textMeasurer.measure(if (isImperial) "lb" else "kg", axisStyle)
-        drawText(textLayoutResult = unitLabel, topLeft = Offset(paddingLeft - 8.dp.toPx() - unitLabel.size.width, 0f))
-
-        val ySteps = axis.lines - 1
-        for (i in 0..ySteps) {
-            val yPos = paddingTop + plotHeight - (i.toFloat() / ySteps.toFloat()) * plotHeight
-
-            drawLine(
-                color = AppColors.ChartGrid,
-                start = Offset(paddingLeft, yPos),
-                end = Offset(width - paddingRight, yPos),
-                strokeWidth = 1.dp.toPx()
-            )
-
-            val label = textMeasurer.measure(axis.label(i), axisStyle)
-            drawText(
-                textLayoutResult = label,
-                topLeft = Offset(paddingLeft - 8.dp.toPx() - label.size.width, yPos - label.size.height / 2f)
-            )
-        }
-
-        // 2. Map Data Points to Coordinates
-        val pointOffsets = WeightGraphHelper.calculatePointOffsets(
-            entries = entries,
-            weights = weights,
-            minW = minW,
-            rangeW = rangeW,
-            width = width,
-            height = height,
-            paddingLeft = paddingLeft,
-            paddingRight = paddingRight,
-            paddingTop = paddingTop,
-            paddingBottom = paddingBottom
-        )
-        currentPointOffsets = pointOffsets
-
-        if (pointOffsets.isNotEmpty()) {
-            // 3. Construct Cubic Bezier Path
-            val linePath = Path()
-            val fillPath = Path()
-
-            linePath.moveTo(pointOffsets.first().x, pointOffsets.first().y)
-            fillPath.moveTo(pointOffsets.first().x, plotBottom)
-            fillPath.lineTo(pointOffsets.first().x, pointOffsets.first().y)
-
-            for (i in 0 until pointOffsets.size - 1) {
-                val p0 = pointOffsets[i]
-                val p1 = pointOffsets[i + 1]
-                val controlX = (p0.x + p1.x) / 2f
-
-                linePath.cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
-                fillPath.cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
-            }
-
-            fillPath.lineTo(pointOffsets.last().x, plotBottom)
-            fillPath.close()
-
-            val activeIdx = selectedIndex
-            val selected = activeIdx?.takeIf { it in entries.indices && it in pointOffsets.indices }
-
-            // 4. Area under the curve, the tapped day's dashed guide, then the line
-            drawPath(path = fillPath, color = AppColors.ChartArea)
-
-            if (selected != null) {
-                val x = pointOffsets[selected].x
-                drawLine(
-                    color = AppColors.ChartLine.copy(alpha = 0.55f),
-                    start = Offset(x, paddingTop),
-                    end = Offset(x, plotBottom),
-                    strokeWidth = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
-                )
-            }
-
-            drawPath(
-                path = linePath,
-                color = AppColors.ChartLine,
-                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-
-            // 5. The latest point: a dot in the line colour with a 3 dp ring in the canvas colour
-            val lastPoint = pointOffsets.last()
-            drawCircle(color = AppColors.Background, radius = 7.dp.toPx(), center = lastPoint)
-            drawCircle(color = AppColors.ChartLine, radius = 4.dp.toPx(), center = lastPoint)
-
-            // The tapped point, when it is not the latest: a hollow dot
-            if (selected != null && selected != pointOffsets.lastIndex) {
-                val pt = pointOffsets[selected]
-                drawCircle(color = AppColors.Background, radius = 5.dp.toPx(), center = pt)
-                drawCircle(color = AppColors.ChartLine, radius = 4.dp.toPx(), center = pt, style = Stroke(width = 2.dp.toPx()))
-            }
-
-            // 6. X-axis dates: up to 5, evenly spaced over the days shown, kept inside the canvas
-            val firstDay = entries.first().date
-            val lastDay = entries.last().date
-            val plotWidth = width - paddingLeft - paddingRight
-            weightAxisDates(firstDay, lastDay).forEach { day ->
-                val label = textMeasurer.measure(AppDates.dayOnly(day), axisStyle)
-                val x = paddingLeft + WeightGraphHelper.dateFraction(day, firstDay, lastDay) * plotWidth
-                val maxLeft = (width - label.size.width).coerceAtLeast(0f)
-                drawText(
-                    textLayoutResult = label,
-                    topLeft = Offset((x - label.size.width / 2f).coerceIn(0f, maxLeft), height - label.size.height)
-                )
-            }
-
-            // 7. Tooltip for the tapped point: a small rounded dark chip
-            if (selected != null) {
-                val selPoint = pointOffsets[selected]
-                val selEntry = entries[selected]
-
-                val dateLayout = textMeasurer.measure(AppDates.dayOnly(selEntry.date), tooltipDateStyle)
-                val weightLayout = textMeasurer.measure(formatWeightValue(selEntry.weightKg, isImperial), tooltipWeightStyle)
-
-                val padX = 10.dp.toPx()
-                val padY = 6.dp.toPx()
-                val tooltipWidth = maxOf(dateLayout.size.width, weightLayout.size.width) + 2 * padX
-                val tooltipHeight = dateLayout.size.height + weightLayout.size.height + 2 * padY
-                val cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-
-                val bounds = WeightGraphHelper.calculateTooltipBounds(
-                    point = selPoint,
-                    tooltipWidth = tooltipWidth,
-                    tooltipHeight = tooltipHeight,
-                    canvasWidth = width,
-                    canvasHeight = height,
-                    marginPx = 4.dp.toPx()
-                )
-
-                drawRoundRect(
-                    color = AppColors.SheetFill,
-                    topLeft = Offset(bounds.leftX, bounds.topY),
-                    size = Size(bounds.width, bounds.height),
-                    cornerRadius = cornerRadius
-                )
-                drawRoundRect(
-                    color = AppColors.Edge2,
-                    topLeft = Offset(bounds.leftX, bounds.topY),
-                    size = Size(bounds.width, bounds.height),
-                    cornerRadius = cornerRadius,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-
-                val centerX = bounds.leftX + bounds.width / 2f
-                drawText(
-                    textLayoutResult = dateLayout,
-                    topLeft = Offset(centerX - dateLayout.size.width / 2f, bounds.topY + padY)
-                )
-                drawText(
-                    textLayoutResult = weightLayout,
-                    topLeft = Offset(centerX - weightLayout.size.width / 2f, bounds.topY + padY + dateLayout.size.height)
-                )
-            }
-        }
     }
 }
 

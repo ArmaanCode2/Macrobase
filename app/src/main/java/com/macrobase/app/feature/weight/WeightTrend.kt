@@ -31,7 +31,7 @@ internal const val WEIGHT_PROJECTION_MAX_YEARS = 2L
 private const val GOAL_REACHED_KG = 0.05
 
 /** One weigh-in day: its weight in kilograms (the day's average if it has several) and the trend on it. */
-internal data class WeightTrendPoint(val date: LocalDate, val weightKg: Double, val trendKg: Double)
+data class WeightTrendPoint(val date: LocalDate, val weightKg: Double, val trendKg: Double)
 
 /**
  * The trend weight on each weigh-in day, oldest first: it starts at the first weigh-in, and each
@@ -122,4 +122,54 @@ internal fun weightPaceValue(paceKgPerWeek: Double, isImperial: Boolean): String
 internal fun weightPaceText(paceKgPerWeek: Double, isImperial: Boolean): String {
     val value = weightPaceValue(paceKgPerWeek, isImperial)
     return if (abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG) value else "$value a week"
+}
+
+/**
+ * What the weight tiles and chart show for one range: the trend over its weigh-ins and the figures
+ * worked out from it. The tiles describe the trend line, so the change is the trend's own, from
+ * the first weigh-in (where the trend starts) to the trend now.
+ */
+data class WeightSummary(
+    val trend: List<WeightTrendPoint> = emptyList(),
+    /** The goal weight, or null when none is set. */
+    val goalKg: Double? = null,
+    val paceKgPerWeek: Double? = null,
+    /** The estimated day the goal is reached, or null when there is no fair estimate. */
+    val projection: LocalDate? = null,
+    val today: LocalDate = LocalDate.now()
+) {
+    /** The trend on the last weigh-in day: the weight now. */
+    val currentKg: Double? get() = trend.lastOrNull()?.trendKg
+
+    /** Where the trend starts: the first weigh-in. */
+    val startKg: Double? get() = trend.firstOrNull()?.trendKg
+
+    /** How far the trend moved over the range; null without weigh-ins. */
+    val changeKg: Double?
+        get() {
+            val start = startKg ?: return null
+            val current = currentKg ?: return null
+            return current - start
+        }
+
+    /** [changeKg] as a share of [startKg], in percent. */
+    val changePercent: Double?
+        get() {
+            val start = startKg?.takeIf { it > 0.0 } ?: return null
+            return changeKg?.let { it / start * 100.0 }
+        }
+}
+
+/** The trend, pace and projection for [entries] (any order) with [goalKg], projected from [today]. */
+fun weightSummary(entries: List<WeightEntry>, goalKg: Double?, today: LocalDate): WeightSummary {
+    val trend = weightTrend(entries)
+    val pace = weeklyPaceKg(trend)
+    val goal = goalKg?.takeIf { it > 0.0 }
+    return WeightSummary(
+        trend = trend,
+        goalKg = goal,
+        paceKgPerWeek = pace,
+        projection = weightProjectionDate(trend, pace, goal, today),
+        today = today
+    )
 }
