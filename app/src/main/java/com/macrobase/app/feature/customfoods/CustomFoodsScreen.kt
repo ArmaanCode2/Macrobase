@@ -153,8 +153,12 @@ class CustomFoodsViewModel(
         savedState[FORM_KEY] = change(form.value)
     }
 
+    /** The stored food [openForEdit] was asked for, set before its load starts; 0 for a new food. */
+    private var editFoodId = 0L
+
     /** Loads the food to edit, once. A form brought back after the app was closed keeps what was typed. */
     fun openForEdit(foodId: Long) {
+        if (foodId > 0L) editFoodId = foodId
         if (foodId <= 0L || _existingFood.value != null) return
         viewModelScope.launch {
             val found = foodRepository.getCustomFood(foodId)
@@ -238,6 +242,9 @@ class CustomFoodsViewModel(
         iron: Double? = null,
         onComplete: () -> Unit
     ) {
+        // Not before the food being edited has loaded: its id is not known yet, and the save would
+        // store a second food. Before the one-save guard, so a refused tap does not block the next
+        if (!customFoodWritesAllowed(editFoodId, _editLoadFinished.value)) return
         // A second Save tap must not create the food twice (each call gets a new uuid, BUG-011)
         if (saveInFlight) return
         saveInFlight = true
@@ -286,6 +293,8 @@ class CustomFoodsViewModel(
     }
 
     fun deleteCustomFood(id: Long, onComplete: () -> Unit) {
+        // As a save: an edit form deletes nothing before its food has loaded. The list never opens a food for edit
+        if (!customFoodWritesAllowed(editFoodId, _editLoadFinished.value)) return
         writes.launch(onSaved = onComplete) { foodRepository.deleteCustomFood(id) }
     }
 
@@ -513,6 +522,14 @@ internal fun customFoodFormIsEditing(foodId: Long, loadFinished: Boolean, foodFo
 internal fun customFoodFormShowsFields(foodId: Long, loadFinished: Boolean, formHasContent: Boolean): Boolean =
     foodId <= 0L || loadFinished || formHasContent
 
+/**
+ * Whether the form's Save and Delete may act: always for a new food, and for an edit only once
+ * its stored food has loaded (or was found gone). A form brought back after the app was closed
+ * shows its fields at once ([customFoodFormShowsFields]), and a Save before the load would store
+ * the edit as a second food, a Delete would do nothing.
+ */
+internal fun customFoodWritesAllowed(foodId: Long, loadFinished: Boolean): Boolean = foodId <= 0L || loadFinished
+
 /** Protein, carbohydrates and fat have no "not stated", so a blank one saves as 0 and the form says so (BUG-013). */
 internal fun blankMacroHelp(text: String): String? = if (text.isBlank()) "Left blank, this saves as 0 g" else null
 
@@ -601,6 +618,8 @@ fun EditCustomFoodScreen(
     val isCustomUnitValid = form.servingUnit != ServingUnit.CUSTOM || form.customUnitName.isNotBlank()
     val isFormValid = form.name.isNotBlank() && caloriesInput.value != null && (servingSizeInput.value ?: 0.0) > 0.0 &&
         numberInputs.none { it.error != null } && isCustomUnitValid
+    // An edit form brought back after the app was closed shows its fields before its food has loaded
+    val writesAllowed = customFoodWritesAllowed(foodId, editLoadFinished)
 
     val scrollState = rememberScrollState()
     ReportContentScrolled(scrollState.rememberIsScrolled())
@@ -853,7 +872,7 @@ fun EditCustomFoodScreen(
 
             PrimaryButton(
                 text = if (isEditing) "Update custom food" else "Save custom food",
-                enabled = isFormValid,
+                enabled = isFormValid && writesAllowed,
                 onClick = {
                     viewModel.saveCustomFood(
                         id = existingFood?.id ?: 0L,
@@ -888,6 +907,7 @@ fun EditCustomFoodScreen(
                     text = "Delete custom food",
                     onClick = { existingFood?.let { viewModel.pendingDelete.ask(it.id, it.name) } },
                     kind = MbButtonKind.Danger,
+                    enabled = writesAllowed,
                     icon = Ph.Trash.light,
                     modifier = Modifier.fillMaxWidth()
                 )
