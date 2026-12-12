@@ -18,16 +18,18 @@ import com.macrobase.app.core.designsystem.AppTypography
 /**
  * A place with nothing in it yet: an icon circle, what is missing, one line on what to do, and
  * the button that does it. The icon is one of the app's own (a [com.macrobase.app.core.designsystem.Ph]
- * drawable). Without [actionText] and [onAction] it is a message alone.
+ * drawable), and so is the button's [actionIcon] ("+" is an icon, not part of the words). Without
+ * [text] it is the title alone; without [actionText] and [onAction] it is a message alone.
  */
 @Composable
 fun MbEmptyState(
     @DrawableRes icon: Int,
     title: String,
-    text: String,
+    text: String?,
     modifier: Modifier = Modifier,
     actionText: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    @DrawableRes actionIcon: Int? = null
 ) {
     Column(
         modifier = modifier
@@ -44,15 +46,17 @@ fun MbEmptyState(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = AppSpacing.lg)
         )
-        Text(
-            text = text,
-            style = AppTypography.Body2,
-            color = AppColors.TextSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = AppSpacing.sm)
-        )
+        if (text != null) {
+            Text(
+                text = text,
+                style = AppTypography.Body2,
+                color = AppColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = AppSpacing.sm)
+            )
+        }
         if (actionText != null && onAction != null) {
-            MbButton(text = actionText, onClick = onAction, modifier = Modifier.padding(top = AppSpacing.xl))
+            MbButton(text = actionText, onClick = onAction, icon = actionIcon, modifier = Modifier.padding(top = AppSpacing.xl))
         }
     }
 }

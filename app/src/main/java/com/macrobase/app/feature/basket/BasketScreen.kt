@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.designsystem.components.MbEmptyState
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import com.macrobase.app.core.designsystem.components.MbSwipeRowAction
@@ -165,19 +166,20 @@ fun BasketScreen(
             .fillMaxSize()
     ) {
         if (items.isEmpty()) {
+            // Centred on the screen; the empty state keeps its own margins
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(AppSpacing.xl),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    MbIconCircle(icon = Ph.Basket.light, size = 56.dp, iconSize = 26.dp)
-                    Spacer(modifier = Modifier.height(AppSpacing.lg))
-                    Text("Your basket is empty.", style = AppTypography.Header2, color = AppColors.TextSecondary)
-                    Spacer(modifier = Modifier.height(AppSpacing.xl))
-                    MbButton(text = "Add food", onClick = onNavigateToSearch, icon = Ph.Plus.regular)
-                }
+                // The app's one empty-state look
+                MbEmptyState(
+                    icon = Ph.Basket.light,
+                    title = "Your basket is empty.",
+                    text = null,
+                    actionText = "Add food",
+                    actionIcon = Ph.Plus.regular,
+                    onAction = onNavigateToSearch
+                )
             }
         } else {
             val scrollState = rememberScrollState()

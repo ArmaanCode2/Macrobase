@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.customfoods
 
+import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusDirection
@@ -54,16 +55,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Fastfood
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -104,7 +95,6 @@ import com.macrobase.app.core.designsystem.AppShapes
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Dimensions
-import com.macrobase.app.core.designsystem.components.EmptyStateCard
 import com.macrobase.app.core.designsystem.components.PrimaryButton
 import com.macrobase.app.domain.model.CustomFood
 import com.macrobase.app.domain.model.Food
@@ -351,19 +341,20 @@ fun CustomFoodsScreen(
             // A spinner only if the list takes a while, so a quick load never flashes one
             MbDelayedProgress(modifier = Modifier.fillMaxSize())
         } else if (uiState.allCustomFoods.isEmpty()) {
-            EmptyStateCard(
-                icon = Icons.Default.Fastfood,
+            MbEmptyState(
+                icon = Ph.ForkKnife.light,
                 title = "No custom foods",
-                subtitle = "Create and save your custom ingredients or foods to easily search and log them anytime.",
-                actionButtonText = "+ Create custom food",
-                onActionClick = onCreateClick,
+                text = "Create and save your custom ingredients or foods to easily search and log them anytime.",
+                actionText = "Create custom food",
+                actionIcon = Ph.Plus.regular,
+                onAction = onCreateClick,
                 modifier = Modifier.padding(top = AppSpacing.xl)
             )
         } else if (uiState.filteredFoods.isEmpty()) {
-            EmptyStateCard(
-                icon = Icons.Default.Search,
+            MbEmptyState(
+                icon = Ph.MagnifyingGlass.light,
                 title = "No matches found",
-                subtitle = "No custom foods match '${uiState.searchQuery}'.",
+                text = "No custom foods match '${uiState.searchQuery}'.",
                 modifier = Modifier.padding(top = AppSpacing.xl)
             )
         } else {

@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.search
 
+import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.core.designsystem.components.MbBasketButton
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,9 +48,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,7 +71,6 @@ import com.macrobase.app.core.designsystem.AppColors
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Dimensions
-import com.macrobase.app.core.designsystem.components.EmptyStateCard
 import com.macrobase.app.core.designsystem.components.FoodResultItem
 import com.macrobase.app.domain.model.MealType
 import com.macrobase.app.domain.model.state.FoodSearchUiState
@@ -274,12 +271,13 @@ fun SearchScreen(
                     // Intentional empty state when user has no custom foods yet
                     Column(modifier = Modifier.padding(horizontal = AppSpacing.screenMargin)) {
                         SearchSectionHeading("Custom foods")
-                        EmptyStateCard(
-                            icon = Icons.Default.Search,
+                        MbEmptyState(
+                            icon = Ph.ForkKnife.light,
                             title = "No custom foods",
-                            subtitle = "You haven't created any custom foods yet. Type above to search the offline database or create a new custom food.",
-                            actionButtonText = "+ Create custom food",
-                            onActionClick = onCreateCustomFood,
+                            text = "You haven't created any custom foods yet. Type above to search the offline database or create a new custom food.",
+                            actionText = "Create custom food",
+                            actionIcon = Ph.Plus.regular,
+                            onAction = onCreateCustomFood,
                             modifier = Modifier.padding(top = AppSpacing.md)
                         )
                     }
@@ -303,22 +301,24 @@ fun SearchScreen(
                 }
             }
             com.macrobase.app.domain.model.state.SearchContentState.NO_SEARCH_RESULTS -> {
-                EmptyStateCard(
-                    icon = Icons.Default.Search,
+                MbEmptyState(
+                    icon = Ph.MagnifyingGlass.light,
                     title = "No foods found",
-                    subtitle = "We couldn't find matching items in the offline database.",
-                    actionButtonText = "+ Create custom food",
-                    onActionClick = onCreateCustomFood,
+                    text = "We couldn't find matching items in the offline database.",
+                    actionText = "Create custom food",
+                    actionIcon = Ph.Plus.regular,
+                    onAction = onCreateCustomFood,
                     modifier = Modifier.padding(top = AppSpacing.xl)
                 )
             }
             com.macrobase.app.domain.model.state.SearchContentState.ERROR -> {
-                EmptyStateCard(
-                    icon = Icons.Default.Search,
+                MbEmptyState(
+                    icon = Ph.WarningCircle.light,
                     title = "Search error",
-                    subtitle = uiState.errorMessage ?: "Failed to perform search.",
-                    actionButtonText = "+ Create custom food",
-                    onActionClick = onCreateCustomFood,
+                    text = uiState.errorMessage ?: "Failed to perform search.",
+                    actionText = "Create custom food",
+                    actionIcon = Ph.Plus.regular,
+                    onAction = onCreateCustomFood,
                     modifier = Modifier.padding(top = AppSpacing.xl)
                 )
             }

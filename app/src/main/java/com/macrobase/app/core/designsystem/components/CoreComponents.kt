@@ -1,8 +1,5 @@
 package com.macrobase.app.core.designsystem.components
 
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,7 +15,6 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Fastfood
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -28,12 +23,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.macrobase.app.core.designsystem.AppColors
 import com.macrobase.app.core.designsystem.AppShapes
-import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Dimensions
 import com.macrobase.app.domain.model.Food
@@ -68,63 +61,6 @@ fun PrimaryButton(
                 text = text,
                 style = AppTypography.Button,
                 color = if (backgroundColor.luminance() > 0.4f) AppColors.OnPrimary else AppColors.TextPrimary
-            )
-        }
-    }
-}
-
-/**
- * Empty or error state: an icon circle, a title, a line of help and an optional primary action.
- */
-@Composable
-fun EmptyStateCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    actionButtonText: String? = null,
-    onActionClick: (() -> Unit)? = null
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(AppSpacing.xl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(AppColors.IconCircleFill)
-                .border(1.dp, AppColors.Edge2, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = AppColors.IconCircleInk,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-        Text(
-            text = title,
-            style = AppTypography.Header2,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = AppSpacing.lg)
-        )
-        Text(
-            text = subtitle,
-            style = AppTypography.Body2,
-            color = AppColors.TextSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = AppSpacing.sm)
-        )
-        if (actionButtonText != null && onActionClick != null) {
-            PrimaryButton(
-                text = actionButtonText,
-                onClick = onActionClick,
-                modifier = Modifier.padding(top = AppSpacing.xl)
             )
         }
     }

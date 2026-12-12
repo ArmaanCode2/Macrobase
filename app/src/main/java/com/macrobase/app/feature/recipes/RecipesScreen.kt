@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.feature.detail.loggedToMessage
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
@@ -60,14 +61,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.RestaurantMenu
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -103,7 +96,6 @@ import com.macrobase.app.core.designsystem.AppColors
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Dimensions
-import com.macrobase.app.core.designsystem.components.EmptyStateCard
 import com.macrobase.app.core.designsystem.components.FoodResultItem
 import com.macrobase.app.core.designsystem.components.PrimaryButton
 import com.macrobase.app.core.util.PendingDelete
@@ -472,12 +464,13 @@ fun RecipesScreen(
             // A spinner only if the recipes take a while, so a quick load never flashes one
             MbDelayedProgress(modifier = Modifier.fillMaxSize())
         } else if (uiState.recipes.isEmpty()) {
-            EmptyStateCard(
-                icon = Icons.Default.RestaurantMenu,
+            MbEmptyState(
+                icon = Ph.CookingPot.light,
                 title = "My recipes",
-                subtitle = "Build multi-ingredient recipes with automatic per-serving nutrition calculation.",
-                actionButtonText = "+ Create new recipe",
-                onActionClick = onCreateClick,
+                text = "Build multi-ingredient recipes with automatic per-serving nutrition calculation.",
+                actionText = "Create new recipe",
+                actionIcon = Ph.Plus.regular,
+                onAction = onCreateClick,
                 modifier = Modifier.padding(top = AppSpacing.xl)
             )
         } else {
