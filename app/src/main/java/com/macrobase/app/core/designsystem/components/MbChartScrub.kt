@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import kotlin.math.abs
@@ -13,6 +14,19 @@ import kotlin.math.abs
 /** The point nearest to [x] along a chart, by its x alone, or null when there are no points. */
 internal fun nearestIndexByX(x: Float, pointXs: List<Float>): Int? =
     pointXs.indices.minByOrNull { abs(pointXs[it] - x) }
+
+/**
+ * Whether a drag that moved the pick from [before] to [after] reached a new point, so a tick plays
+ * once for each point passed and never for the point already picked.
+ */
+internal fun <T> scrubReachedNewPoint(before: T?, after: T?): Boolean = after != null && after != before
+
+/**
+ * The point a tap at [x] picks: the nearest along the chart when it is within [reach] of it, or
+ * null for a tap away from every point, which clears the pick.
+ */
+internal fun tapPickByX(x: Float, pointXs: List<Float>, reach: Float): Int? =
+    nearestIndexByX(x, pointXs)?.takeIf { abs(pointXs[it] - x) <= reach }
 
 /** What a finger moving on a chart is doing, once it has moved far enough to tell. */
 internal enum class ScrubMove { UNDECIDED, SIDEWAYS, UP_OR_DOWN }
@@ -29,13 +43,14 @@ internal fun scrubMove(movedX: Float, movedY: Float, slop: Float): ScrubMove = w
 
 /**
  * Lets a finger pick a chart's points. A tap picks the point nearest to it; a drag along the chart
- * moves to each point in turn. [onSelect] is told an index only when it changes, so a tick on each
- * new point plays once per point. A drag that goes up or down picks nothing and is left to the
- * page's scroll. [onScrubEnd] runs when the finger lifts after a drag along the chart, for a
- * caller that wants the selection cleared then; a tap's pick stays until the caller clears it.
+ * moves to each point in turn. [onSelect] is told an index only when it changes within a drag, so
+ * a tick on each new point plays once per point. A drag that goes up or down picks nothing and is
+ * left to the page's scroll. [onScrubEnd] runs when the finger lifts after a drag along the chart,
+ * for a caller that wants the selection cleared then; a tap's pick stays until the caller clears it.
  *
- * A tap always picks the nearest point, however far away it is: a caller that wants a tap away
- * from every point to clear the selection decides that in [onSelect] from the tap it is given.
+ * Without [onTap], a tap picks the nearest point through [onSelect], however far away it is. With
+ * it, a tap goes to [onTap] with where it landed instead, and the caller picks or clears (a tap
+ * away from every point, say, with [tapPickByX]); [onSelect] then hears only drags.
  *
  * [pointXs] gives the points' x positions as last drawn. The callbacks may change between
  * recompositions without stopping a drag in progress.
@@ -43,11 +58,13 @@ internal fun scrubMove(movedX: Float, movedY: Float, slop: Float): ScrubMove = w
 fun Modifier.chartScrub(
     pointXs: () -> List<Float>,
     onScrubEnd: () -> Unit = {},
+    onTap: ((Offset) -> Unit)? = null,
     onSelect: (Int) -> Unit
 ): Modifier = composed {
     val xs by rememberUpdatedState(pointXs)
     val select by rememberUpdatedState(onSelect)
     val end by rememberUpdatedState(onScrubEnd)
+    val tap by rememberUpdatedState(onTap)
     pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown()
@@ -68,7 +85,8 @@ fun Modifier.chartScrub(
                     // Lifted without moving away: a tap, which picks the point and goes no further
                     if (move == ScrubMove.UNDECIDED && !change.isConsumed) {
                         change.consume()
-                        pick(change.position.x)
+                        val tapped = tap
+                        if (tapped != null) tapped(change.position) else pick(change.position.x)
                     }
                     break
                 }

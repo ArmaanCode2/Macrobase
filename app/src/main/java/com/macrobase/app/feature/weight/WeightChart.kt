@@ -1,7 +1,11 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.core.designsystem.components.scrubReachedNewPoint
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.core.designsystem.components.chartScrub
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -24,7 +28,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
@@ -218,8 +221,15 @@ private class ShownWeights(summary: WeightSummary, private val isImperial: Boole
  * weight near the weigh-ins is a dashed line marked "Goal". One weigh-in is a single dot with its
  * weight. The unit and the weights label the side, up to five dates the bottom.
  *
- * [pickedDay] is the weigh-in shown in a tooltip, with a dashed guide and a hollow dot; a tap picks
- * the nearest weigh-in, and a tap away from every weigh-in clears it ([onPickDay] with null).
+ * [pickedDay] is the weigh-in shown in a tooltip (its day, weight and trend), with a dashed guide
+ * and a hollow dot. The caller keeps it, keyed by the range, so it outlives the chart scrolling out
+ * of view. A finger picks with [chartScrub]:
+ * - a tap picks the weigh-in within 32 dp of it ([WeightGraphHelper.findNearestPointIndex]) and
+ *   keeps it; a tap away from every weigh-in clears it ([onPickDay] with null);
+ * - a sideways drag moves the pick to the nearest weigh-in along the chart, with a light tick on
+ *   each new one, and lifting keeps the last;
+ * - an up or down drag picks nothing and scrolls the page.
+ * A screen reader reads the chart in one line, and the picked weigh-in's tooltip after it.
  */
 @Composable
 internal fun WeightTrendChart(
@@ -235,19 +245,32 @@ internal fun WeightTrendChart(
     val smallStyle = remember { ChartLabelStyle.copy(color = AppColors.TextSecondary) }
     val description = remember(summary, isImperial) { weightChartDescription(summary, isImperial) }
     val pick by rememberUpdatedState(onPickDay)
+    val pickedNow by rememberUpdatedState(pickedDay)
+    val haptics = rememberMbHaptics()
     val picked = summary.trend.indexOfFirst { it.date == pickedDay }.takeIf { it >= 0 }
-    // Where the last draw put each weigh-in, for the tap; not state, so drawing does not recompose
+    val tooltip = picked?.let { weightTooltipLines(summary.trend[it], isImperial).joinToString(", ") }
+    // Where the last draw put each weigh-in, for the finger; not state, so drawing does not recompose
     val pointOffsets = remember { mutableListOf<Offset>() }
+    val tapReach = with(LocalDensity.current) { 32.dp.toPx() }
 
     Canvas(
         modifier = modifier
             .padding(horizontal = 8.dp, vertical = 8.dp)
-            .semantics { contentDescription = description }
-            .pointerInput(summary) {
-                detectTapGestures { tap ->
-                    val index = WeightGraphHelper.findNearestPointIndex(tap, pointOffsets, 32.dp.toPx())
+            .semantics {
+                contentDescription = description
+                if (tooltip != null) stateDescription = tooltip
+            }
+            .chartScrub(
+                pointXs = { pointOffsets.map { it.x } },
+                onTap = { tap ->
+                    val index = WeightGraphHelper.findNearestPointIndex(tap, pointOffsets, tapReach)
                     pick(index?.let { summary.trend.getOrNull(it)?.date })
                 }
+            ) { index ->
+                val day = summary.trend.getOrNull(index)?.date
+                // A tick for each weigh-in the finger reaches, none for the one already picked
+                if (scrubReachedNewPoint(pickedNow, day)) haptics.tick()
+                pick(day)
             }
     ) {
         val width = size.width

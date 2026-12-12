@@ -1,5 +1,14 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.feature.weight.WeightGraphHelper
+import com.macrobase.app.core.designsystem.components.tapPickByX
+import com.macrobase.app.core.designsystem.components.scrubReachedNewPoint
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.core.designsystem.components.chartScrub
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -201,6 +210,25 @@ internal fun calorieTargetLabel(target: Double): String = "Target ${statsWholeNu
 internal fun calorieAverageLabel(average: Double): String = "Avg ${statsWholeNumber(average)}"
 
 /**
+ * A picked bar's tooltip, a line each: the day ("8 Dec") or the week ("Week of 6 Dec"), its kcal
+ * ("1,850 kcal", "500 kcal so far" for today, "1,850 kcal a day" for a week's average) and its
+ * goal ("of 2,000"), left out without one.
+ */
+internal fun calorieTooltipLines(bar: CalorieBar, weekly: Boolean): List<String> {
+    val day = if (weekly) "Week of ${AppDates.dayOnly(bar.start)}" else AppDates.dayOnly(bar.start)
+    val kcal = "${statsWholeNumber(bar.calories)} kcal" + when {
+        weekly -> " a day"
+        bar.inProgress -> " so far"
+        else -> ""
+    }
+    return listOfNotNull(day, kcal, bar.goal.takeIf { it > 0.0 }?.let { "of ${statsWholeNumber(it)}" })
+}
+
+/** How far from a bar a tap still picks it: half its slot, and never under [minReach]. */
+internal fun calorieTapReach(slots: Int, plotWidth: Float, minReach: Float): Float =
+    maxOf(plotWidth / slots.coerceAtLeast(1) / 2f, minReach)
+
+/**
  * What a screen reader says for the chart, in one line: "Calories per day, 30 days, average 1,850
  * of 2,000", or "Calories per day by week, 1 year, ..." for the weekly bars.
  */
@@ -213,13 +241,16 @@ internal fun caloriesChartDescription(chart: CaloriesChart, rangeLabel: String):
 
 /**
  * The calories chart of the Consistency view for [cells], with its small title; nothing when no day
- * of the range is logged (the heatmap under it already says so).
+ * of the range is logged (the heatmap under it already says so). [pickedStart] is the first day of
+ * the picked bar, kept by the caller for the range.
  */
 @Composable
 internal fun CaloriesChartSection(
     cells: List<HeatmapCellData>,
     interval: ConsistencyInterval,
     today: LocalDate,
+    pickedStart: LocalDate?,
+    onPick: (LocalDate?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val chart = remember(cells, interval, today) { caloriesChart(cells, caloriesChartIsWeekly(interval), today) }
@@ -230,6 +261,8 @@ internal fun CaloriesChartSection(
         CaloriesPerDayChart(
             chart = chart,
             rangeLabel = interval.label,
+            pickedStart = pickedStart,
+            onPick = onPick,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(150.dp)
@@ -242,13 +275,49 @@ internal fun CaloriesChartSection(
  * coloured as its heatmap day; today's (or this week's) is outlined, as it is still being logged.
  * The day's target is a dashed line and the average a solid one, each with its label, at opposite
  * ends so the two never overlap. The first and last days of the range sit under the ends.
+ *
+ * The bar starting on [pickedStart] shows a dashed guide and a tooltip: its day, its kcal and its
+ * goal. A finger picks with [chartScrub]: a tap picks the bar within reach ([calorieTapReach]) and
+ * keeps it, a tap away from every bar clears it; a sideways drag moves the pick from bar to bar
+ * with a light tick on each, and lifting keeps the last; an up or down drag scrolls the page.
+ * A screen reader reads the chart in one line, and the picked bar's tooltip after it.
  */
 @Composable
-private fun CaloriesPerDayChart(chart: CaloriesChart, rangeLabel: String, modifier: Modifier = Modifier) {
+private fun CaloriesPerDayChart(
+    chart: CaloriesChart,
+    rangeLabel: String,
+    pickedStart: LocalDate?,
+    onPick: (LocalDate?) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val textMeasurer = rememberTextMeasurer()
     val description = remember(chart, rangeLabel) { caloriesChartDescription(chart, rangeLabel) }
+    val pick by rememberUpdatedState(onPick)
+    val pickedNow by rememberUpdatedState(pickedStart)
+    val haptics = rememberMbHaptics()
+    val picked = chart.bars.indexOfFirst { it.start == pickedStart }.takeIf { it >= 0 }
+    val tooltip = picked?.let { calorieTooltipLines(chart.bars[it], chart.weekly) }
+    // Where the last draw put each bar and how far a tap reaches; not state, so drawing does not recompose
+    val barXs = remember { mutableListOf<Float>() }
+    val tapReach = remember { floatArrayOf(0f) }
+    val minReach = with(LocalDensity.current) { 16.dp.toPx() }
 
-    Canvas(modifier = modifier.semantics { contentDescription = description }) {
+    Canvas(
+        modifier = modifier
+            .semantics {
+                contentDescription = description
+                if (tooltip != null) stateDescription = tooltip.joinToString(", ")
+            }
+            .chartScrub(
+                pointXs = { barXs.toList() },
+                onTap = { tap -> pick(tapPickByX(tap.x, barXs, tapReach[0])?.let { chart.bars.getOrNull(it)?.start }) }
+            ) { index ->
+                val start = chart.bars.getOrNull(index)?.start
+                // A tick for each bar the finger reaches, none for the one already picked
+                if (scrubReachedNewPoint(pickedNow, start)) haptics.tick()
+                pick(start)
+            }
+    ) {
         val paddingLeft = 34.dp.toPx()
         val paddingRight = 2.dp.toPx()
         // Room above the top gridline for the unit, and under the bars for the dates
@@ -271,10 +340,16 @@ private fun CaloriesPerDayChart(chart: CaloriesChart, rangeLabel: String, modifi
             drawText(label, topLeft = Offset(paddingLeft - 6.dp.toPx() - label.size.width, y - label.size.height / 2f))
         }
 
-        // 2. The bars, in the heatmap's colours; the day still being logged only outlined
+        // 2. The picked bar's guide, then the bars in the heatmap's colours; the day still being
+        // logged only outlined
+        val xs = chart.bars.map { calorieSlotCenter(it.slot, chart.slots, paddingLeft, plotWidth) }
+        barXs.clear()
+        barXs.addAll(xs)
+        tapReach[0] = calorieTapReach(chart.slots, plotWidth, minReach)
+        if (picked != null) drawChartGuide(xs[picked], paddingTop, plotBottom)
         val barWidth = calorieBarWidth(chart.slots, plotWidth, minWidth = 1.dp.toPx(), maxWidth = 14.dp.toPx())
-        chart.bars.forEach { bar ->
-            val x = calorieSlotCenter(bar.slot, chart.slots, paddingLeft, plotWidth)
+        chart.bars.forEachIndexed { i, bar ->
+            val x = xs[i]
             val top = yOf(bar.calories)
             val color = CalendarPerformanceConfig.getColorForCategory(bar.category)
             if (bar.inProgress) {
@@ -321,6 +396,29 @@ private fun CaloriesPerDayChart(chart: CaloriesChart, rangeLabel: String, modifi
         drawText(first, topLeft = Offset(paddingLeft, size.height - first.size.height))
         val last = textMeasurer.measure(AppDates.dayOnly(chart.to), ChartLabelStyle)
         drawText(last, topLeft = Offset(plotRight - last.size.width, size.height - last.size.height))
+
+        // 5. The picked bar's tooltip, over its top
+        if (picked != null && tooltip != null) {
+            val smallStyle = ChartLabelStyle.copy(color = AppColors.TextSecondary)
+            val layouts = tooltip.mapIndexed { i, line -> textMeasurer.measure(line, if (i == 1) ChartTooltipStyle else smallStyle) }
+            val padX = 10.dp.toPx()
+            val padY = 6.dp.toPx()
+            val bounds = WeightGraphHelper.calculateTooltipBounds(
+                point = Offset(xs[picked], yOf(chart.bars[picked].calories)),
+                tooltipWidth = layouts.maxOf { it.size.width } + 2 * padX,
+                tooltipHeight = layouts.sumOf { it.size.height }.toFloat() + 2 * padY,
+                canvasWidth = size.width,
+                canvasHeight = size.height,
+                marginPx = 4.dp.toPx()
+            )
+            drawChartTooltipBox(bounds)
+            var top = bounds.topY + padY
+            val centerX = bounds.leftX + bounds.width / 2f
+            layouts.forEach { layout ->
+                drawText(layout, topLeft = Offset(centerX - layout.size.width / 2f, top))
+                top += layout.size.height
+            }
+        }
     }
 }
 

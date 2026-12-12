@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.macrobase.app.feature.weight.weightSummary
 import com.macrobase.app.feature.weight.WEIGHT_GRAPH_EMPTY_TEXT
 import com.macrobase.app.feature.weight.WeightTrendChart
@@ -530,8 +531,8 @@ private fun WeightStatsTab(
     var pickingFromDate by remember { mutableStateOf<Boolean?>(null) }
 
     val summary = uiState.weightSummary
-    // The weigh-in picked on the chart; another range clears it
-    var pickedWeighIn by remember(uiState.weightFromDate, uiState.weightToDate) { mutableStateOf<LocalDate?>(null) }
+    // The weigh-in picked on the chart, by its day; another range clears it, a rotation keeps it
+    var pickedWeighIn by rememberSaveable(uiState.weightFromDate, uiState.weightToDate) { mutableStateOf<Long?>(null) }
 
     StatsPage(
         chips = {
@@ -580,8 +581,8 @@ private fun WeightStatsTab(
                 WeightTrendChart(
                     summary = summary,
                     isImperial = isImperial,
-                    pickedDay = pickedWeighIn,
-                    onPickDay = { pickedWeighIn = it },
+                    pickedDay = pickedWeighIn?.let(LocalDate::ofEpochDay),
+                    onPickDay = { pickedWeighIn = it?.toEpochDay() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
@@ -664,6 +665,8 @@ private fun NutritionConsistencyTab(
 ) {
     val stats = uiState.consistencyStats
     var selectedCellForDialog by remember { mutableStateOf<HeatmapCellData?>(null) }
+    // The calories bar picked on the chart, by its first day; another range clears it
+    var pickedCalorieBar by rememberSaveable(uiState.consistencyInterval) { mutableStateOf<Long?>(null) }
 
     StatsPage(
         chips = {
@@ -707,6 +710,8 @@ private fun NutritionConsistencyTab(
                     cells = stats.allCells,
                     interval = uiState.consistencyInterval,
                     today = uiState.today,
+                    pickedStart = pickedCalorieBar?.let(LocalDate::ofEpochDay),
+                    onPick = { pickedCalorieBar = it?.toEpochDay() },
                     modifier = Modifier.padding(bottom = 14.dp)
                 )
             }

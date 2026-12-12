@@ -441,9 +441,9 @@ fun WeightScreen(
     // Newest first
     val logs = remember(page.entries) { page.entries.reversed() }
 
-    // The weigh-in picked on the chart: kept here, above the list, so it is still picked when the
-    // chart scrolls out of view and back; another range clears it
-    var pickedWeighIn by remember(page.fromDate, page.toDate) { mutableStateOf<LocalDate?>(null) }
+    // The weigh-in picked on the chart, by its day: kept here, above the list, so it is still picked
+    // when the chart scrolls out of view and back, and through a rotation; another range clears it
+    var pickedWeighIn by rememberSaveable(page.fromDate, page.toDate) { mutableStateOf<Long?>(null) }
 
     val listState = rememberLazyListState()
     ReportContentScrolled(listState.rememberIsScrolled())
@@ -534,8 +534,8 @@ fun WeightScreen(
                     WeightGraphPanel.GRAPH -> WeightTrendChart(
                         summary = page.summary,
                         isImperial = pageIsImperial,
-                        pickedDay = pickedWeighIn,
-                        onPickDay = { pickedWeighIn = it },
+                        pickedDay = pickedWeighIn?.let(LocalDate::ofEpochDay),
+                        onPickDay = { pickedWeighIn = it?.toEpochDay() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(WeightGraphHeight)
