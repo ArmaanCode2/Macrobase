@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.detail
 
+import com.macrobase.app.core.navigation.pinnedBarContentSpace
 import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -865,6 +866,8 @@ fun FoodDetailScreen(
         )
 
         Box(modifier = Modifier.weight(1f)) {
+            // The pinned action bar's measured height: the content leaves that much room at its end
+            var actionBarHeightPx by remember { mutableStateOf(0) }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -969,13 +972,12 @@ fun FoodDetailScreen(
                     )
                 }
 
-                // Room for the pinned action bar
-                Spacer(modifier = Modifier.height(112.dp))
+                // Room for the pinned action bar, as tall as it is: an error line or a large font makes it taller
+                Spacer(modifier = Modifier.height(pinnedBarContentSpace(with(LocalDensity.current) { actionBarHeightPx.toDp() })))
             }
 
             // The action bar, pinned at the bottom over a short fade. The scaffold is told its
             // height, so a message sits above it and never on its buttons
-            var actionBarHeightPx by remember { mutableStateOf(0) }
             ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })
             Column(
                 modifier = Modifier
@@ -1054,30 +1056,42 @@ fun FoodDetailScreen(
                             )
                         }
                         else -> {
-                            if (isBasketEdit) {
-                                MbDangerGhostButton(
-                                    onClick = {
-                                        // Removed: the tick, then the screen closes
-                                        viewModel.removeCurrentBasketItem {
-                                            haptics.confirm()
-                                            onNavigateBack()
-                                        }
-                                    },
-                                    contentDescription = "Remove from basket",
-                                    enabled = !uiState.isSaving
-                                )
-                            }
-                            MbButton(
-                                // A food already in the basket is kept there; a new one is added to it
-                                text = if (isBasketEdit) "Keep in basket" else "Add to basket",
-                                kind = MbButtonKind.Secondary,
-                                enabled = canSave,
-                                onClick = { viewModel.keepInBasket(onDone) }
-                            )
-                            MbButton(
-                                text = "Log 1 food",
-                                onClick = { viewModel.logFood(onDone) },
-                                enabled = canSave,
+                            // Side by side while every label fits at full length, stacked when not (a
+                            // large font on a narrow phone), so neither button's label is cut
+                            FoodDetailBasketButtons(
+                                leading = if (isBasketEdit) {
+                                    {
+                                        MbDangerGhostButton(
+                                            onClick = {
+                                                // Removed: the tick, then the screen closes
+                                                viewModel.removeCurrentBasketItem {
+                                                    haptics.confirm()
+                                                    onNavigateBack()
+                                                }
+                                            },
+                                            contentDescription = "Remove from basket",
+                                            enabled = !uiState.isSaving
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                second = {
+                                    MbButton(
+                                        // A food already in the basket is kept there; a new one is added to it
+                                        text = if (isBasketEdit) "Keep in basket" else "Add to basket",
+                                        kind = MbButtonKind.Secondary,
+                                        enabled = canSave,
+                                        onClick = { viewModel.keepInBasket(onDone) }
+                                    )
+                                },
+                                primary = {
+                                    MbButton(
+                                        text = "Log 1 food",
+                                        onClick = { viewModel.logFood(onDone) },
+                                        enabled = canSave
+                                    )
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }

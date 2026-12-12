@@ -155,9 +155,9 @@ class PolishHomeSwipeTests {
             assertTrue(row.contains("revealed = isRevealed,"))
             assertTrue(row.contains("onRevealChange = onRevealChange,"))
             assertTrue(row.contains("MbSwipeAction(text = \"Delete\", fill = AppColors.DangerFill, onClick = delete)"))
-            // The rows keep their look: 16 dp corners, squared on the right for as long as the row is off its place,
+            // The rows have the spec's 18 dp row corners, squared on the right for as long as the row is off its place,
             // which is not the same question as "open enough for a tap to close it"
-            assertTrue(row.contains("if (isMoved) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)"))
+            assertTrue(row.contains("if (isMoved) AppShapes.RowOverActions else AppShapes.Row"))
             assertFalse(row.contains("if (isOpen) RoundedCornerShape"))
             assertTrue(row.contains(".border(1.dp, AppColors.Edge, rowShape)"))
             // No gesture code of their own any more

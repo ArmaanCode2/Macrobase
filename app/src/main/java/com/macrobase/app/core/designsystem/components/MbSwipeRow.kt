@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import com.macrobase.app.core.designsystem.AppShapes
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -153,7 +154,7 @@ fun MbSwipeRow(
     actionsWidth: Dp,
     actions: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = AppShapes.RowRadius,
     accessibilityActions: List<MbSwipeRowAction> = emptyList(),
     content: @Composable MbSwipeRowScope.(isOpen: Boolean, close: () -> Unit) -> Unit
 ) {
@@ -243,6 +244,9 @@ fun MbSwipeRow(
     }
 }
 
+/** The ink of an action's name on its [fill]: the danger ink on the red Delete, the copy ink on any other. */
+internal fun swipeActionInk(fill: Color): Color = if (fill == AppColors.DangerFill) AppColors.OnDanger else AppColors.OnCopy
+
 /** One action behind a swipe row: a filled block the height of the row, with its name. */
 @Composable
 fun RowScope.MbSwipeAction(text: String, fill: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -254,6 +258,6 @@ fun RowScope.MbSwipeAction(text: String, fill: Color, onClick: () -> Unit, modif
             .mbClickable(pressedScale = 0.96f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = text, style = AppTypography.Body1.copy(fontSize = 13.5.sp), color = AppColors.OnCopy, maxLines = 1)
+        Text(text = text, style = AppTypography.Chip, color = swipeActionInk(fill), maxLines = 1)
     }
 }

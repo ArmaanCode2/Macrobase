@@ -51,7 +51,7 @@ fun PrimaryButton(
             modifier = modifier
                 .fillMaxWidth()
                 .height(Dimensions.ButtonHeightMentor)
-                .alpha(if (enabled) 1f else 0.42f)
+                .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
                 .mbClickable(enabled = enabled, onClick = onClick)
                 .clip(AppShapes.Button)
                 .background(backgroundColor),

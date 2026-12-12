@@ -143,7 +143,7 @@ class FirstFrameTrackerTests {
         val water = source("feature/water/WaterScreen.kt")
 
         assertTrue(weight.contains("if (weightLogButtonActs(page)) {"))
-        assertTrue(water.contains("onClick = { if (waterQuickAddActs(page)) viewModel.addWater(ml) }"))
+        assertTrue(water.contains("onClick = { if (waterQuickAddActs(page)) viewModel.addWater(ml, onSaved = { addHaptics.confirm() }) }"))
         assertTrue(water.contains("onClick = { if (waterQuickAddActs(page)) showCustomAmountDialog = true }"))
         // No dimmed look that would light up a frame later
         assertFalse(weight.contains("enabled = page.isLoaded"))

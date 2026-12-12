@@ -80,7 +80,7 @@ fun MbButton(
     Row(
         modifier = modifier
             .defaultMinSize(minHeight = minHeight)
-            .alpha(if (enabled) 1f else 0.42f)
+            .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
             .mbClickable(enabled = enabled, onClick = onClick)
             .clip(shape)
             .then(
@@ -112,7 +112,7 @@ fun MbDangerGhostButton(
     Box(
         modifier = modifier
             .size(48.dp)
-            .alpha(if (enabled) 1f else 0.42f)
+            .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
             .mbClickable(enabled = enabled, onClick = onClick)
             .clip(CircleShape)
             .background(AppColors.Background)
@@ -144,7 +144,7 @@ fun MbIconButton(
     Box(
         modifier = modifier
             .size(size)
-            .alpha(if (enabled) 1f else 0.35f)
+            .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
             .mbClickable(enabled = enabled, pressedScale = 0.94f, onClickLabel = null, onClick = onClick)
             .semantics { if (contentDescription != null) this.contentDescription = contentDescription }
             .clip(CircleShape)
@@ -175,7 +175,7 @@ fun MbChip(
     Row(
         modifier = modifier
             .height(40.dp)
-            .alpha(if (enabled) 1f else 0.42f)
+            .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
             .mbSelectable(selected = selected, enabled = enabled, role = role, onClick = onClick)
             .clip(shape)
             .background(if (selected) AppColors.ChipOnFill else Color.Transparent)
@@ -282,7 +282,7 @@ fun MbTextField(
                         .clip(shape)
                         .background(AppColors.FieldFill)
                         .border(1.dp, borderColor, shape)
-                        .alpha(if (enabled) 1f else 0.5f)
+                        .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

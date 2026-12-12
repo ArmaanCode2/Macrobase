@@ -17,7 +17,6 @@ import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -147,8 +146,9 @@ fun MealAndDayPicker(
 }
 
 /**
- * The app's date picker dialog in the design's colours. Any day can be picked, as before;
- * [onDateSelected] gets the chosen day and the dialog closes.
+ * The app's date picker dialog in the design's colours and with its dialog look: MbDialog's fill
+ * with no tonal tint, its Edge2 outline and corners, and the app's Cancel and OK buttons. Any day
+ * can be picked, as before; [onDateSelected] gets the chosen day and the dialog closes.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,23 +162,29 @@ fun MbDatePickerDialog(
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(onClick = {
-                datePickerState.selectedDateMillis?.let { millis ->
-                    onDateSelected(Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")).toLocalDate())
+            MbButton(
+                text = "OK",
+                onClick = {
+                    datePickerState.selectedDateMillis?.let { millis ->
+                        onDateSelected(Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")).toLocalDate())
+                    }
+                    onDismiss()
                 }
-                onDismiss()
-            }) { Text("OK", color = AppColors.Primary) }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = AppColors.Primary) }
+            MbButton(text = "Cancel", onClick = onDismiss, kind = MbButtonKind.Secondary)
         },
+        // The outline is drawn over the dialog's own panel, which has the same size and corners
+        modifier = Modifier.border(1.dp, AppColors.Edge2, AppShapes.Dialog),
         shape = AppShapes.Dialog,
-        colors = DatePickerDefaults.colors(containerColor = AppColors.Surface)
+        tonalElevation = 0.dp,
+        colors = DatePickerDefaults.colors(containerColor = AppColors.SheetFill)
     ) {
         DatePicker(
             state = datePickerState,
             colors = DatePickerDefaults.colors(
-                containerColor = AppColors.Surface,
+                containerColor = AppColors.SheetFill,
                 titleContentColor = AppColors.TextPrimary,
                 headlineContentColor = AppColors.TextPrimary,
                 weekdayContentColor = AppColors.TextSecondary,

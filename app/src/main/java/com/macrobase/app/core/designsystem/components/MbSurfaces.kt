@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.draw.alpha
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,7 +87,9 @@ fun MbIconCircle(
 
 /**
  * C2 Row tile: icon circle, title with an optional secondary line, then the value and a chevron.
- * [opaque] rows hide what is behind them (rows that slide over swipe actions).
+ * [opaque] rows hide what is behind them (rows that slide over swipe actions). A [dimmed] row is
+ * drawn as a disabled control, its icon and title at [AppColors.DisabledAlpha]; its secondary line,
+ * which says why, stays at full strength.
  */
 @Composable
 fun MbRowTile(
@@ -100,8 +103,10 @@ fun MbRowTile(
     opaque: Boolean = false,
     shape: Shape = AppShapes.Row,
     subtitleMaxLines: Int = 1,
+    dimmed: Boolean = false,
     trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
+    val dimAlpha = if (dimmed) AppColors.DisabledAlpha else 1f
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -115,7 +120,7 @@ fun MbRowTile(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (icon != null) {
-            MbIconCircle(icon = icon, size = 34.dp, iconSize = 17.dp)
+            MbIconCircle(icon = icon, size = 34.dp, iconSize = 17.dp, modifier = Modifier.alpha(dimAlpha))
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -123,7 +128,8 @@ fun MbRowTile(
                 style = AppTypography.Header3,
                 color = AppColors.TextPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.alpha(dimAlpha)
             )
             if (!subtitle.isNullOrEmpty()) {
                 Text(

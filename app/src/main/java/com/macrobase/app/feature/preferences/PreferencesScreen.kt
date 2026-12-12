@@ -1170,7 +1170,7 @@ private fun InlineAction(text: String, onClick: () -> Unit, enabled: Boolean = t
     Box(
         modifier = Modifier
             .defaultMinSize(minHeight = Dimensions.MinTouchTarget)
-            .alpha(if (enabled) 1f else 0.42f)
+            .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
             .mbClickable(enabled = enabled, role = Role.Button, pressedScale = 0.98f, onClick = onClick),
         contentAlignment = Alignment.CenterStart
     ) {

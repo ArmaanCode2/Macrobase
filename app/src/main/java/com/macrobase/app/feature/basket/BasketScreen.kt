@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.navigation.pinnedBarContentSpace
 import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.MbEmptyState
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -194,6 +195,8 @@ fun BasketScreen(
             val today = LocalDate.now()
 
             Box(modifier = Modifier.weight(1f)) {
+                // The pinned action bar's measured height: the content leaves that much room at its end
+                var actionBarHeightPx by remember { mutableStateOf(0) }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -282,13 +285,12 @@ fun BasketScreen(
                         )
                     }
 
-                    // Room for the pinned action bar
-                    Spacer(modifier = Modifier.height(112.dp))
+                    // Room for the pinned action bar, as tall as it is: an error line or a large font makes it taller
+                    Spacer(modifier = Modifier.height(pinnedBarContentSpace(with(LocalDensity.current) { actionBarHeightPx.toDp() })))
                 }
 
                 // 5. Clear and "Log N foods", pinned at the bottom over a short fade. The scaffold
                 // is told its height, so a message sits above it and never on its buttons
-                var actionBarHeightPx by remember { mutableStateOf(0) }
                 ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })
                 Column(
                     modifier = Modifier
@@ -410,7 +412,7 @@ fun BasketItemRow(
     ) { isOpen, close ->
         // The item: an opaque row that slides left over Delete, its right corners squared against it
         // for as long as it is off its place at all
-        val rowShape = if (isMoved) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
+        val rowShape = if (isMoved) AppShapes.RowOverActions else AppShapes.Row
         Column(
             modifier = Modifier
                 .fillMaxWidth()

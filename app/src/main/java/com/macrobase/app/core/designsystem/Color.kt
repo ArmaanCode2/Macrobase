@@ -112,6 +112,16 @@ object AppColors {
     val AvatarFill = Color(0xFF0B120D)
     val SearchPillFill = Color(0x40000000)  // rgba(0,0,0,0.25)
     val ScanOutlineBorder = Color(0x8C5BD86A) // rgba(91,216,106,0.55)
+
+    /**
+     * How much of a disabled control is drawn: the whole control, fill and ink, at 60%. The
+     * lowest step of 0.05 at which every disabled label stays at least 3:1, worked out from the
+     * tokens in sRGB over the panel fill (white 1.8% on black): TextSecondary needs 0.52 (3.79:1
+     * at 0.6), TextPrimary 0.37 and ChipInk 0.39, and a Primary button's OnPrimary label against
+     * its own dimmed gradient needs 0.6 at the gradient's darkest stop (3.1:1). Only a
+     * placeholder (TextMuted) in a disabled field stays under it, at 2.75:1.
+     */
+    const val DisabledAlpha = 0.6f
 }
 
 /** The design's gradients (design.txt section 2). */

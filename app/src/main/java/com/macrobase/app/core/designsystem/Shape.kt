@@ -11,7 +11,12 @@ import androidx.compose.ui.unit.dp
 object AppShapes {
     val Card = RoundedCornerShape(20.dp)
     val CardSmall = RoundedCornerShape(16.dp)
-    val Row = RoundedCornerShape(18.dp)
+    /** The corner of a row (18 dp), for a row drawn by hand or one whose corners change. */
+    val RowRadius = 18.dp
+    val Row = RoundedCornerShape(RowRadius)
+
+    /** A row slid over its swipe actions: its corners against them square, for as long as it is off its place. */
+    val RowOverActions = RoundedCornerShape(topStart = RowRadius, bottomStart = RowRadius)
     val CalendarCell = RoundedCornerShape(10.dp)
     val InputBox = RoundedCornerShape(14.dp)
     val Button = RoundedCornerShape(percent = 50)

@@ -1437,7 +1437,7 @@ private fun EmptyMealTile(mealName: String, onAddFoodClick: () -> Unit, modifier
                     color = Color(0x1AFFFFFF),
                     topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
                     size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = CornerRadius(16.dp.toPx()),
+                    cornerRadius = CornerRadius(AppShapes.RowRadius.toPx()),
                     style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
                 )
             }
@@ -1494,7 +1494,7 @@ fun DashboardFoodItemRow(
     ) { isOpen, close ->
         // The food: an opaque row that slides left over its actions, its right corners squared against
         // them for as long as it is off its place at all
-        val rowShape = if (isMoved) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
+        val rowShape = if (isMoved) AppShapes.RowOverActions else AppShapes.Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()

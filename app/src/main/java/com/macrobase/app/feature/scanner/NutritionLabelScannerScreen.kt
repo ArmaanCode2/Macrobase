@@ -430,7 +430,7 @@ fun NutritionLabelScannerScreen(
                     Box(
                         modifier = Modifier
                             .size(ShutterSize)
-                            .alpha(if (isShutterEnabled) 1f else 0.42f)
+                            .alpha(if (isShutterEnabled) 1f else AppColors.DisabledAlpha)
                             .mbClickable(enabled = isShutterEnabled, pressedScale = shutterPressedScale(reducedMotion)) {
                                 val capture = imageCaptureUseCase
                                 if (capture != null && !isCaptureInProgress) {

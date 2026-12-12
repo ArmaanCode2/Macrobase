@@ -16,7 +16,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import com.macrobase.app.core.designsystem.Ph
 import com.macrobase.app.core.designsystem.components.MbChip
@@ -157,7 +156,8 @@ fun AddFoodSheet(
                     }
                 },
                 showChevron = !yesterdayMealIsEmpty,
-                modifier = if (yesterdayMealIsEmpty) Modifier.alpha(0.5f) else Modifier
+                // Its title and icon look disabled; the line that says why stays readable
+                dimmed = yesterdayMealIsEmpty
             )
             MbRowTile(title = "Log water", icon = Ph.Drop.light, onClick = { go { onLogWater() } })
             MbRowTile(title = "Log weight", icon = Ph.Scales.light, onClick = { go { onLogWeight() } })

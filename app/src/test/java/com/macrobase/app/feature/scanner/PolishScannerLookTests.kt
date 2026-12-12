@@ -126,7 +126,7 @@ class ScannerLookTests {
         val controls = listOf(File("src/main/java/com/macrobase/app/core/designsystem/components/MbControls.kt"), File("app/src/main/java/com/macrobase/app/core/designsystem/components/MbControls.kt"))
             .first { it.isFile }.readText().replace("\r\n", "\n")
         val button = controls.substring(controls.indexOf("fun MbIconButton(")).substringBefore("\n}\n")
-        val order = listOf(".alpha(if (enabled) 1f else 0.35f)", ".mbClickable(enabled = enabled, pressedScale = 0.94f", ".then(if (fill != null) Modifier.background(fill) else Modifier)")
+        val order = listOf(".alpha(if (enabled) 1f else AppColors.DisabledAlpha)", ".mbClickable(enabled = enabled, pressedScale = 0.94f", ".then(if (fill != null) Modifier.background(fill) else Modifier)")
         assertTrue(order.all { button.contains(it) })
         assertTrue(order.zipWithNext().all { (a, b) -> button.indexOf(a) < button.indexOf(b) })
     }

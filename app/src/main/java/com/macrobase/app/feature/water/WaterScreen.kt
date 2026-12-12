@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.water
 
+import androidx.compose.ui.graphics.SolidColor
+import com.macrobase.app.core.designsystem.components.MbMotion
+import com.macrobase.app.core.designsystem.components.MbAnimatedBar
 import kotlin.math.floor
 import java.util.Locale
 import android.text.format.DateFormat
@@ -22,9 +25,6 @@ import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -36,12 +36,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -232,6 +230,8 @@ fun WaterScreen(
 
     WriteFailedDialog(viewModel.writes)
     val deleteHaptics = rememberMbHaptics()
+    // A quick add is felt once it is saved, as Home's water quick add is
+    val addHaptics = rememberMbHaptics()
     val deleteRequest by viewModel.pendingDelete.request.collectAsState()
     deleteRequest?.let {
         MbConfirmDialog(
@@ -259,11 +259,6 @@ fun WaterScreen(
     val reducedMotion = rememberReducedMotion()
     val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = page.progressRatio,
-        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
-        label = "WaterProgressBarAnimation"
-    )
 
     val isImperial = uiState.unitSystem == UnitSystem.IMPERIAL
     val pageIsImperial = page.unitSystem == UnitSystem.IMPERIAL
@@ -334,7 +329,13 @@ fun WaterScreen(
                     color = AppColors.TextSecondary,
                     modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
                 )
-                WaterProgressBar(progress = animatedProgress)
+                // The shared bar, in the water colour: it moves with no ring, so at a tap's pace
+                MbAnimatedBar(
+                    fraction = page.progressRatio,
+                    brush = SolidColor(AppColors.WaterCyan),
+                    height = 8.dp,
+                    durationMs = MbMotion.LabelMs
+                )
             }
         }
 
@@ -352,7 +353,7 @@ fun WaterScreen(
                             text = label,
                             icon = Ph.Plus.light,
                             onClickLabel = "Add $label",
-                            onClick = { if (waterQuickAddActs(page)) viewModel.addWater(ml) }
+                            onClick = { if (waterQuickAddActs(page)) viewModel.addWater(ml, onSaved = { addHaptics.confirm() }) }
                         )
                     }
                     QuickAddChip(
@@ -588,27 +589,6 @@ private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier, bo
             .padding(top = AppSpacing.sectionGap, bottom = bottomGap)
             .semantics { heading() }
     )
-}
-
-/** The rounded 8 dp bar in the water colour on the faint track. */
-@Composable
-private fun WaterProgressBar(progress: Float) {
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(8.dp)
-            .clip(shape)
-            .background(AppColors.BarTrack)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                .clip(shape)
-                .background(AppColors.WaterCyan)
-        )
-    }
 }
 
 /** A chip-style button (C4 look): it acts at once, so it is a button, not a selectable chip. */

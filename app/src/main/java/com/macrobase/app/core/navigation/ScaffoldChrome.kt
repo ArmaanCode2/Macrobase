@@ -125,6 +125,20 @@ fun ReportContentScrolled(scrolled: Boolean) {
 }
 
 /**
+ * The room a scrolling screen leaves at its end for its pinned bottom bar: the bar's measured
+ * [barHeight] (its fade included) and a gap, so the last content scrolls clear of a bar that an
+ * error line or a large font has made taller. Never less than the 112 dp the bar's usual height
+ * needs, which is also what it leaves before the bar has been measured.
+ */
+fun pinnedBarContentSpace(barHeight: Dp): Dp = maxOf(PinnedBarMinContentSpace, barHeight + PinnedBarContentGap)
+
+/** The room left under the content for a pinned bar of the usual height (76 dp with its fade). */
+private val PinnedBarMinContentSpace = 112.dp
+
+/** The space between the end of the content and the top of a pinned bar's fade. */
+private val PinnedBarContentGap = 36.dp
+
+/**
  * Tells the scaffold how tall this screen's pinned bottom bar is, its fade included, so a message
  * sits above the bar and never on its buttons. Called only where the bar is drawn; zero until the
  * bar has been measured. [ridesKeyboard] is for a bar that stays above the keyboard: a message then
