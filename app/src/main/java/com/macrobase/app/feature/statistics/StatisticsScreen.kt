@@ -4,6 +4,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.macrobase.app.feature.weight.weightSummary
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
 import com.macrobase.app.feature.weight.WEIGHT_GRAPH_EMPTY_TEXT
+import com.macrobase.app.feature.weight.WeightGraphPanel
+import com.macrobase.app.feature.weight.weightGraphPanel
 import com.macrobase.app.feature.weight.WeightTrendChart
 import com.macrobase.app.feature.weight.WeightSummaryTiles
 import com.macrobase.app.feature.weight.WeightSummary
@@ -183,6 +185,8 @@ data class StatisticsUiState(
     val targetWeightKg: Double? = null,
     /** The weight range's trend, pace and projection, as the Weight screen shows them. */
     val weightSummary: WeightSummary = WeightSummary(),
+    /** True once [weightSummary] holds the range's weigh-ins; until then the chart's panel waits quietly. */
+    val weightLoaded: Boolean = false,
     // Consistency Section
     val consistencyInterval: ConsistencyInterval = ConsistencyInterval.DAYS_30,
     val consistencyStats: ConsistencyStatistics? = null,
@@ -228,6 +232,13 @@ class StatisticsViewModel(
     private val _macroInterval = MutableStateFlow(MacroInterval.DAYS_30)
     val macroInterval: StateFlow<MacroInterval> = _macroInterval.asStateFlow()
 
+    /**
+     * The day as of the last time the screen was shown. A new day works every window out again, so
+     * Stats left open past midnight does not keep yesterday's bar "in progress"; the same day
+     * changes nothing, and nothing is asked for again.
+     */
+    private val _shownDay = MutableStateFlow(LocalDate.now(clock))
+
     /** Saving the Averages switch, and its message if that fails. */
     val writes = SafeWrites(viewModelScope)
 
@@ -238,10 +249,12 @@ class StatisticsViewModel(
     private val statsData: StateFlow<StatisticsUiState> = combine(
         combine(_weightInterval, _weightCustomFrom, _weightCustomTo) { wInt, wFrom, wTo -> Triple(wInt, wFrom, wTo) },
         combine(_consistencyInterval, _macroInterval) { cInt, mInt -> cInt to mInt },
-        preferencesRepository.observeStatsFinishedDaysOnly().distinctUntilChanged()
-    ) { (wInt, wFrom, wTo), (cInt, mInt), finishedOnly ->
-        val (weightFrom, weightTo) = calculateWeightDateRange(wInt, wFrom, wTo)
+        preferencesRepository.observeStatsFinishedDaysOnly().distinctUntilChanged(),
+        _shownDay
+    ) { (wInt, wFrom, wTo), (cInt, mInt), finishedOnly, _ ->
+        // One day for every window, read from the clock each time they are worked out
         val today = LocalDate.now(clock)
+        val (weightFrom, weightTo) = wInt.dateRange(today, wFrom, wTo)
         // "30 Days" is today and the 29 before it, not 31 days (BUG-033)
         val cFrom = cInt.startDate(today)
         // Averages cover the days that have ended, so a half-eaten today does not pull them
@@ -267,6 +280,7 @@ class StatisticsViewModel(
                 unitSystem = prefs.unitSystem,
                 targetWeightKg = prefs.targetWeightKg,
                 weightSummary = weightSummary(weightHistory.entries, prefs.targetWeightKg, p.today, p.weightFrom, p.weightTo),
+                weightLoaded = true,
                 consistencyInterval = p.cInt,
                 consistencyStats = consistencyStats,
                 macroInterval = p.mInt,
@@ -321,12 +335,6 @@ class StatisticsViewModel(
             .map { days -> days.filterTo(HashSet()) { !it.isBefore(from) && !it.isAfter(to) } }
             .distinctUntilChanged()
 
-    private fun calculateWeightDateRange(
-        interval: WeightTimeInterval,
-        customFrom: LocalDate,
-        customTo: LocalDate
-    ): Pair<LocalDate, LocalDate> = interval.dateRange(LocalDate.now(clock), customFrom, customTo)
-
     private val _rankInterval = MutableStateFlow(RankHistoryInterval.DAYS_30)
 
     /**
@@ -354,6 +362,11 @@ class StatisticsViewModel(
 
     fun onSelectTab(index: Int) {
         _selectedTab.value = index
+    }
+
+    /** The screen is shown again: past midnight, every view moves to the new day. */
+    fun refreshDay() {
+        _shownDay.value = LocalDate.now(clock)
     }
 
     fun onSelectWeightInterval(interval: WeightTimeInterval) {
@@ -424,6 +437,12 @@ fun StatisticsScreen(
     // A kept Stats screen opened in a new month shows that month
     LifecycleResumeEffect(calendarViewModel) {
         calendarViewModel.onShown()
+        onPauseOrDispose { }
+    }
+
+    // Shown again after midnight: yesterday's bar is no longer "in progress", and every range ends today
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refreshDay()
         onPauseOrDispose { }
     }
 
@@ -575,13 +594,19 @@ private fun WeightStatsTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // The chart or its empty state; one weigh-in is a chart of a single dot
+        // The chart or its empty state; one weigh-in is a chart of a single dot. Until the first
+        // answer, the quiet placeholder the Weight screen shows, never "no weigh-ins"
         MbPanel(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
         ) {
-            if (summary.trend.isNotEmpty()) {
-                WeightTrendChart(
+            when (weightGraphPanel(uiState.weightLoaded, summary.trend.size)) {
+                WeightGraphPanel.LOADING -> MbDelayedProgress(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                )
+                WeightGraphPanel.GRAPH -> WeightTrendChart(
                     summary = summary,
                     isImperial = isImperial,
                     pickedDay = pickedWeighIn?.let(LocalDate::ofEpochDay),
@@ -590,8 +615,7 @@ private fun WeightStatsTab(
                         .fillMaxWidth()
                         .height(200.dp)
                 )
-            } else {
-                Box(
+                WeightGraphPanel.NEEDS_MORE -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(160.dp),

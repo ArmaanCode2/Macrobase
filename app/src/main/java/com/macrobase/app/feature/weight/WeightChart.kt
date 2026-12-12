@@ -1,6 +1,11 @@
 package com.macrobase.app.feature.weight
 
 import com.macrobase.app.core.designsystem.components.scrubReachedNewPoint
+import com.macrobase.app.core.designsystem.components.ScrubTickTravel
+import com.macrobase.app.core.designsystem.components.ScrubTicks
+import android.os.SystemClock
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.core.designsystem.components.chartScrub
 import androidx.compose.ui.platform.LocalDensity
@@ -57,6 +62,35 @@ import kotlin.math.abs
  * line under the tiles, so a goal far off does not squash the weigh-ins into a flat band.
  */
 internal const val WEIGHT_GOAL_AXIS_REACH = 0.15
+
+/** Room left of the weight chart's plot, for the weights. */
+private val WeightChartPaddingLeft: Dp = 40.dp
+
+/** Room right of the weight chart's plot, so the last dot and the end of the trend are not cut. */
+private val WeightChartPaddingRight: Dp = 16.dp
+
+/**
+ * Where each of [days] sits along a weight chart [width] wide, as the chart places its weigh-ins
+ * by date ([WeightGraphHelper.calculatePointOffsets]): worked out from the layout, so a finger
+ * finds them before anything is drawn. None before the chart has a width.
+ */
+internal fun weightPointXs(days: List<LocalDate>, width: Float, paddingLeft: Float, paddingRight: Float): List<Float> {
+    if (days.isEmpty() || width <= 0f) return emptyList()
+    val plotWidth = width - paddingLeft - paddingRight
+    return days.map { paddingLeft + WeightGraphHelper.dateFraction(it, days.first(), days.last()) * plotWidth }
+}
+
+/** How far along the chart a tap reaches: half a weigh-in's share of the plot, never under [minReach]. */
+internal fun weightTapReach(points: Int, plotWidth: Float, minReach: Float): Float =
+    maxOf(plotWidth / points.coerceAtLeast(1) / 2f, minReach)
+
+/**
+ * The weigh-in a tap at [tapX] picks: the nearest along the chart, by its x alone, within [reach];
+ * null for a tap away from every weigh-in, which clears the pick. How high the tap lands does not
+ * count, so a tap on the trend line over or under a weigh-in picks it, as on the calories chart.
+ */
+internal fun weightTapPick(tapX: Float, pointXs: List<Float>, reach: Float): Int? =
+    WeightGraphHelper.findNearestPointIndex(Offset(tapX, 0f), pointXs.map { Offset(it, 0f) }, reach)
 
 /** The weight chart's side axis, and whether the goal weight is drawn on it. */
 internal data class WeightChartScale(val axis: WeightAxis, val showsGoal: Boolean)
@@ -233,10 +267,11 @@ private class ShownWeights(summary: WeightSummary, private val isImperial: Boole
  * [pickedDay] is the weigh-in shown in a tooltip (its day, weight and trend), with a dashed guide
  * and a hollow dot. The caller keeps it, keyed by the range, so it outlives the chart scrolling out
  * of view. A finger picks with [chartScrub]:
- * - a tap picks the weigh-in within 32 dp of it ([WeightGraphHelper.findNearestPointIndex]) and
- *   keeps it; a tap away from every weigh-in clears it ([onPickDay] with null);
+ * - a tap picks the nearest weigh-in along the chart, by x, within half a weigh-in's share of the
+ *   plot and at least 16 dp ([weightTapPick]), and keeps it; a tap away from every weigh-in clears
+ *   it ([onPickDay] with null);
  * - a sideways drag moves the pick to the nearest weigh-in along the chart, with a light tick on
- *   each new one, and lifting keeps the last;
+ *   a new one at most every 8 dp and 40 ms ([ScrubTicks]), and lifting keeps the last;
  * - an up or down drag picks nothing and scrolls the page.
  * A screen reader reads the chart in one line, and the picked weigh-in's tooltip after it.
  */
@@ -258,37 +293,50 @@ internal fun WeightTrendChart(
     val haptics = rememberMbHaptics()
     val picked = summary.trend.indexOfFirst { it.date == pickedDay }.takeIf { it >= 0 }
     val tooltip = picked?.let { weightTooltipLines(summary.trend[it], isImperial).joinToString(", ") }
-    // Where the last draw put each weigh-in, for the finger; not state, so drawing does not recompose
-    val pointOffsets = remember { mutableListOf<Offset>() }
-    val tapReach = with(LocalDensity.current) { 32.dp.toPx() }
+    val density = LocalDensity.current
+    val paddingLeftPx = with(density) { WeightChartPaddingLeft.toPx() }
+    val paddingRightPx = with(density) { WeightChartPaddingRight.toPx() }
+    val minTapReach = with(density) { 16.dp.toPx() }
+    val ticks = remember(density) { ScrubTicks(with(density) { ScrubTickTravel.toPx() }) }
+    // The chart's width as last laid out, and so where its weigh-ins are along it; not state, so
+    // a new width does not recompose
+    val chartWidth = remember { floatArrayOf(0f) }
+    val days by rememberUpdatedState(summary.trend.map { it.date })
+    fun pointXs() = weightPointXs(days, chartWidth[0], paddingLeftPx, paddingRightPx)
 
     Canvas(
         modifier = modifier
             .padding(horizontal = 8.dp, vertical = 8.dp)
+            .onSizeChanged { chartWidth[0] = it.width.toFloat() }
             .semantics {
                 contentDescription = description
                 if (tooltip != null) stateDescription = tooltip
             }
             .chartScrub(
-                pointXs = { pointOffsets.map { it.x } },
+                pointXs = { pointXs() },
+                onScrubEnd = { ticks.reset() },
                 onTap = { tap ->
-                    val index = WeightGraphHelper.findNearestPointIndex(tap, pointOffsets, tapReach)
-                    pick(index?.let { summary.trend.getOrNull(it)?.date })
+                    val xs = pointXs()
+                    val reach = weightTapReach(xs.size, chartWidth[0] - paddingLeftPx - paddingRightPx, minTapReach)
+                    pick(weightTapPick(tap.x, xs, reach)?.let { summary.trend.getOrNull(it)?.date })
                 }
             ) { index ->
                 val day = summary.trend.getOrNull(index)?.date
-                // A tick for each weigh-in the finger reaches, none for the one already picked
-                if (scrubReachedNewPoint(pickedNow, day)) haptics.tick()
+                // A tick for each weigh-in the finger reaches, none for the one already picked, and
+                // on a dense chart one only every 8 dp and 40 ms
+                if (scrubReachedNewPoint(pickedNow, day) && ticks.tickAt(pointXs().getOrElse(index) { 0f }, SystemClock.uptimeMillis())) {
+                    haptics.tick()
+                }
                 pick(day)
             }
     ) {
         val width = size.width
         val height = size.height
-        val paddingLeft = 40.dp.toPx()
+        val paddingLeft = WeightChartPaddingLeft.toPx()
         val paddingBottom = 24.dp.toPx()
         // Room above the top gridline for the unit
         val paddingTop = 22.dp.toPx()
-        val paddingRight = 16.dp.toPx()
+        val paddingRight = WeightChartPaddingRight.toPx()
         val plotHeight = height - paddingTop - paddingBottom
         val plotBottom = paddingTop + plotHeight
 
@@ -308,7 +356,7 @@ internal fun WeightTrendChart(
             drawText(textLayoutResult = label, topLeft = Offset(paddingLeft - 8.dp.toPx() - label.size.width, yPos - label.size.height / 2f))
         }
 
-        // 2. The goal weight, dashed, named at its right end
+        // 2. The goal weight, dashed, named at its left end (the trend's end dot is at the right)
         val goal = shown.goal
         if (shown.scale.showsGoal && goal != null) {
             val y = paddingTop + plotHeight - ((goal - axis.min) / axis.range).toFloat() * plotHeight
@@ -321,7 +369,7 @@ internal fun WeightTrendChart(
             )
             val label = textMeasurer.measure("Goal", ChartLabelStyle)
             val above = y - 2.dp.toPx() - label.size.height
-            drawText(label, topLeft = Offset(width - paddingRight - label.size.width, if (above >= 0f) above else y + 2.dp.toPx()))
+            drawText(label, topLeft = Offset(paddingLeft + 2.dp.toPx(), if (above >= 0f) above else y + 2.dp.toPx()))
         }
 
         if (shown.days.isEmpty()) return@Canvas
@@ -339,8 +387,6 @@ internal fun WeightTrendChart(
         )
         val dots = offsets(shown.weights)
         val trendDots = offsets(shown.trends)
-        pointOffsets.clear()
-        pointOffsets.addAll(dots)
         val selected = picked?.takeIf { it in dots.indices }
 
         if (dots.size == 1) {

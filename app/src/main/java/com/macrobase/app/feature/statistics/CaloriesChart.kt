@@ -3,6 +3,9 @@ package com.macrobase.app.feature.statistics
 import com.macrobase.app.feature.weight.WeightGraphHelper
 import com.macrobase.app.core.designsystem.components.tapPickByX
 import com.macrobase.app.core.designsystem.components.scrubReachedNewPoint
+import com.macrobase.app.core.designsystem.components.ScrubTickTravel
+import com.macrobase.app.core.designsystem.components.ScrubTicks
+import android.os.SystemClock
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.core.designsystem.components.chartScrub
 import androidx.compose.runtime.rememberUpdatedState
@@ -31,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.macrobase.app.core.config.CalendarPerformanceConfig
 import com.macrobase.app.core.config.CalendarPerformanceConfig.PerformanceCategory
@@ -393,6 +397,23 @@ internal fun calorieTooltipLines(bar: CalorieBar, weekly: Boolean): List<String>
     return listOfNotNull(day, kcal, bar.goal.takeIf { it > 0.0 }?.let { "of ${statsWholeNumber(it)}" })
 }
 
+/** Room left of the calories chart's plot, for the kcal. */
+private val CaloriesChartPaddingLeft = 34.dp
+
+/** Room right of the calories chart's plot. */
+private val CaloriesChartPaddingRight = 2.dp
+
+/**
+ * Where each bar of [chart] sits along a chart [width] wide, the middle of its slot: worked out
+ * from the layout, so a finger finds the bars before anything is drawn. None before the chart has
+ * a width.
+ */
+internal fun calorieBarXs(chart: CaloriesChart, width: Float, paddingLeft: Float, paddingRight: Float): List<Float> {
+    if (width <= 0f) return emptyList()
+    val plotWidth = width - paddingLeft - paddingRight
+    return chart.bars.map { calorieSlotCenter(it.slot, chart.slots, paddingLeft, plotWidth) }
+}
+
 /** How far from a bar a tap still picks it: half its slot, and never under [minReach]. */
 internal fun calorieTapReach(slots: Int, plotWidth: Float, minReach: Float): Float =
     maxOf(plotWidth / slots.coerceAtLeast(1) / 2f, minReach)
@@ -454,11 +475,12 @@ internal fun CaloriesChartSection(
  * The bar starting on [pickedStart] shows a dashed guide and a tooltip: its day, its kcal and its
  * goal. A finger picks with [chartScrub]: a tap picks the bar within reach ([calorieTapReach]) and
  * keeps it, a tap away from every bar clears it; a sideways drag moves the pick from bar to bar
- * with a light tick on each, and lifting keeps the last; an up or down drag scrolls the page.
+ * with a light tick on a new one at most every 8 dp and 40 ms ([ScrubTicks]), and lifting keeps
+ * the last; an up or down drag scrolls the page.
  * A screen reader reads the chart in one line, and the picked bar's tooltip after it.
  */
 @Composable
-private fun CaloriesPerDayChart(
+internal fun CaloriesPerDayChart(
     chart: CaloriesChart,
     rangeLabel: String,
     today: LocalDate,
@@ -473,30 +495,43 @@ private fun CaloriesPerDayChart(
     val haptics = rememberMbHaptics()
     val picked = chart.bars.indexOfFirst { it.start == pickedStart }.takeIf { it >= 0 }
     val tooltip = picked?.let { calorieTooltipLines(chart.bars[it], chart.weekly) }
-    // Where the last draw put each bar and how far a tap reaches; not state, so drawing does not recompose
-    val barXs = remember { mutableListOf<Float>() }
-    val tapReach = remember { floatArrayOf(0f) }
-    val minReach = with(LocalDensity.current) { 16.dp.toPx() }
+    val density = LocalDensity.current
+    val minReach = with(density) { 16.dp.toPx() }
+    val paddingLeftPx = with(density) { CaloriesChartPaddingLeft.toPx() }
+    val paddingRightPx = with(density) { CaloriesChartPaddingRight.toPx() }
+    // The chart's width as last laid out, and so where its bars are; not state, so a new width does not recompose
+    val chartWidth = remember { floatArrayOf(0f) }
+    val chartNow by rememberUpdatedState(chart)
+    fun barXs() = calorieBarXs(chartNow, chartWidth[0], paddingLeftPx, paddingRightPx)
+    val ticks = remember(density) { ScrubTicks(with(density) { ScrubTickTravel.toPx() }) }
 
     Canvas(
         modifier = modifier
+            .onSizeChanged { chartWidth[0] = it.width.toFloat() }
             .semantics {
                 contentDescription = description
                 if (tooltip != null) stateDescription = tooltip.joinToString(", ")
             }
             .chartScrub(
-                pointXs = { barXs.toList() },
-                onTap = { tap -> pick(tapPickByX(tap.x, barXs, tapReach[0])?.let { chart.bars.getOrNull(it)?.start }) }
+                pointXs = { barXs() },
+                onScrubEnd = { ticks.reset() },
+                onTap = { tap ->
+                    val reach = calorieTapReach(chartNow.slots, chartWidth[0] - paddingLeftPx - paddingRightPx, minReach)
+                    pick(tapPickByX(tap.x, barXs(), reach)?.let { chartNow.bars.getOrNull(it)?.start })
+                }
             ) { index ->
                 val start = chart.bars.getOrNull(index)?.start
-                // A tick for each bar the finger reaches, none for the one already picked
-                if (scrubReachedNewPoint(pickedNow, start)) haptics.tick()
+                // A tick for each bar the finger reaches, none for the one already picked, and on
+                // a dense chart one only every 8 dp and 40 ms
+                if (scrubReachedNewPoint(pickedNow, start) && ticks.tickAt(barXs().getOrElse(index) { 0f }, SystemClock.uptimeMillis())) {
+                    haptics.tick()
+                }
                 pick(start)
             }
     ) {
         val unit = textMeasurer.measure("kcal", ChartLabelStyle)
-        val paddingLeft = 34.dp.toPx()
-        val paddingRight = 2.dp.toPx()
+        val paddingLeft = CaloriesChartPaddingLeft.toPx()
+        val paddingRight = CaloriesChartPaddingRight.toPx()
         // Room above the top gridline for the unit, from the label's own height so a larger font
         // never runs the two together, and under the bars for the dates
         val paddingTop = caloriesChartTopPadding(unit.size.height.toFloat(), gap = 2.dp.toPx())
@@ -519,10 +554,7 @@ private fun CaloriesPerDayChart(
 
         // 2. The picked bar's guide, then the bars in the chart's colours; the day still being
         // logged filled lighter inside an outline, and a bar above the axis with a marker over it
-        val xs = chart.bars.map { calorieSlotCenter(it.slot, chart.slots, paddingLeft, plotWidth) }
-        barXs.clear()
-        barXs.addAll(xs)
-        tapReach[0] = calorieTapReach(chart.slots, plotWidth, minReach)
+        val xs = calorieBarXs(chart, size.width, paddingLeft, paddingRight)
         if (picked != null) drawChartGuide(xs[picked], paddingTop, plotBottom)
         val barWidth = calorieBarWidth(chart.slots, plotWidth, minWidth = 1.dp.toPx(), maxWidth = 14.dp.toPx())
         val inProgressShape = calorieInProgressBar(barWidth, minOutline = 1.dp.toPx(), maxOutline = 1.5.dp.toPx(), minFill = 1.dp.toPx())

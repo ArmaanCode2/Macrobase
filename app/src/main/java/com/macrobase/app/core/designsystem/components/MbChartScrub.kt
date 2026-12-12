@@ -9,6 +9,8 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
 /** The point nearest to [x] along a chart, by its x alone, or null when there are no points. */
@@ -20,6 +22,43 @@ internal fun nearestIndexByX(x: Float, pointXs: List<Float>): Int? =
  * once for each point passed and never for the point already picked.
  */
 internal fun <T> scrubReachedNewPoint(before: T?, after: T?): Boolean = after != null && after != before
+
+/** The least a finger travels along a chart from one tick to the next. */
+val ScrubTickTravel: Dp = 8.dp
+
+/** The least time from one tick of a drag to the next, in milliseconds. */
+internal const val SCRUB_TICK_INTERVAL_MS = 40L
+
+/**
+ * Whether a drag that reached a new point ticks: only after at least [minTravelPx] of travel and
+ * [minIntervalMs] since the last tick, so a finger across a year of daily points ticks a few times
+ * a second instead of on nearly every move.
+ */
+internal fun scrubTickDue(travelPx: Float, elapsedMs: Long, minTravelPx: Float, minIntervalMs: Long = SCRUB_TICK_INTERVAL_MS): Boolean =
+    travelPx >= minTravelPx && elapsedMs >= minIntervalMs
+
+/**
+ * Where and when a drag last ticked, for [scrubTickDue]. The first new point of a drag always ticks;
+ * [reset] when the drag ends, so the next drag starts afresh.
+ */
+internal class ScrubTicks(private val minTravelPx: Float, private val minIntervalMs: Long = SCRUB_TICK_INTERVAL_MS) {
+    private var lastX = Float.NaN
+    private var lastMs = 0L
+
+    /** Whether the new point at [x], reached at [nowMs], ticks; if it does, it is the last tick from now on. */
+    fun tickAt(x: Float, nowMs: Long): Boolean {
+        val due = lastX.isNaN() || scrubTickDue(abs(x - lastX), nowMs - lastMs, minTravelPx, minIntervalMs)
+        if (due) {
+            lastX = x
+            lastMs = nowMs
+        }
+        return due
+    }
+
+    fun reset() {
+        lastX = Float.NaN
+    }
+}
 
 /**
  * The point a tap at [x] picks: the nearest along the chart when it is within [reach] of it, or
