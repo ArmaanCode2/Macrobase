@@ -857,8 +857,9 @@ fun EditRecipeScreen(
         ) {
             Text(text = "Ingredients (${ingredients.size})", style = AppTypography.Header2)
             MbButton(
-                text = "+ Add ingredient",
+                text = "Add ingredient",
                 onClick = { viewModel.openIngredientPicker() },
+                icon = Ph.Plus.regular,
                 minHeight = 40.dp
             )
         }
@@ -871,7 +872,7 @@ fun EditRecipeScreen(
                     // Recipes saved by older versions kept only their per-serving totals
                     "This recipe's ingredient list was not saved by an older version, so it shows its stored totals. Add all of its ingredients again; saving replaces those totals."
                 } else {
-                    "No ingredients added yet. Tap '+ Add ingredient' above."
+                    "No ingredients added yet. Tap Add ingredient above."
                 }
                 Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextSecondary)
             }

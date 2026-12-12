@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.water
 
+import kotlin.math.floor
+import java.util.Locale
 import android.text.format.DateFormat
 import androidx.compose.ui.platform.LocalContext
 import com.macrobase.app.core.util.wholeNumber
@@ -718,6 +720,20 @@ private fun isWaterPrefill(text: String, prefillMl: Double, isImperial: Boolean)
 internal fun waterInputError(text: String, ml: Double?, isImperial: Boolean): String? = when {
     ml == null && !isImperial && hasThousandsSeparator(text) -> "Leave out the thousands separator"
     ml == null || ml <= 0.0 -> "Please enter a valid positive number"
-    ml > 10000.0 -> "Amount exceeds 10,000 mL maximum threshold"
+    ml > WATER_MAX_ML -> waterMaxText(isImperial)
     else -> null
 }
+
+/** The most water one log takes, in millilitres. */
+private const val WATER_MAX_ML = 10000.0
+
+/**
+ * The limit in the user's unit: "Enter 10,000 mL or less", or "Enter 338.1 fl oz or less" (the
+ * fl oz rounded down, so the amount it names is one the field takes).
+ */
+internal fun waterMaxText(isImperial: Boolean): String =
+    if (isImperial) {
+        "Enter ${String.format(Locale.US, "%.1f", floor(UnitConversions.mlToFlOz(WATER_MAX_ML) * 10.0) / 10.0)} fl oz or less"
+    } else {
+        "Enter ${wholeNumber(WATER_MAX_ML)} mL or less"
+    }

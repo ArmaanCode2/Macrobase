@@ -1653,13 +1653,13 @@ private fun DailySummarySheet(summary: DailyNutritionSummary, onDismiss: () -> U
         SummaryMacroLine(label = "Fat", grams = summary.totalFatGrams, color = AppColors.MacroFat)
         HorizontalDivider(color = AppColors.Divider, thickness = 1.dp, modifier = Modifier.padding(vertical = 10.dp))
         Text(
-            text = "Dietary Fiber: ${formatOptionalTotal(summary.totalFiberGrams, "g")}",
+            text = "Dietary fiber: ${formatOptionalTotal(summary.totalFiberGrams, "g")}",
             style = AppTypography.Body2,
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(vertical = 2.dp)
         )
         Text(
-            text = "Total Sugars: ${formatOptionalTotal(summary.totalSugarGrams, "g")}",
+            text = "Total sugars: ${formatOptionalTotal(summary.totalSugarGrams, "g")}",
             style = AppTypography.Body2,
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(vertical = 2.dp)

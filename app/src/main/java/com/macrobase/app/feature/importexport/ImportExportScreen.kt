@@ -410,7 +410,7 @@ fun ImportExportScreen(
 
         // Schema & Compatibility Footer
         Text(
-            text = "Backup format: ${PortabilityConfig.BACKUP_FORMAT_NAME} (Schema v${PortabilityConfig.DATABASE_SCHEMA_VERSION})",
+            text = "Backup format: ${PortabilityConfig.BACKUP_FORMAT_NAME}, database version ${PortabilityConfig.DATABASE_SCHEMA_VERSION}",
             style = AppTypography.Caption,
             color = AppColors.TextMuted,
             textAlign = TextAlign.Center,
@@ -459,7 +459,7 @@ fun ImportExportScreen(
         ) {
             // The dialog scrolls its content itself; a second scroll in here would have no height to measure against
             Text(text = "Created: ${backupCreatedText(preview.exportedAt, ZoneId.systemDefault(), is24Hour)}", style = AppTypography.Caption, color = AppColors.TextSecondary)
-            Text(text = "App version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
+            Text(text = "App version ${preview.appVersion}, backup format ${preview.backupVersion}", style = AppTypography.Caption, color = AppColors.TextSecondary)
             Spacer(modifier = Modifier.height(AppSpacing.lg))
             Text(text = "Archive contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
             Spacer(modifier = Modifier.height(6.dp))
@@ -485,7 +485,7 @@ fun ImportExportScreen(
     if (uiState.showOverwriteConfirmation) {
         MbDialog(
             onDismiss = { viewModel.dismissOverwriteConfirmation() },
-            title = "Confirm database overwrite",
+            title = "Replace your data?",
             confirmText = "Overwrite database",
             onConfirm = { viewModel.confirmOverwriteImport() },
             confirmKind = MbButtonKind.Danger,
@@ -493,17 +493,17 @@ fun ImportExportScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                 Text(
-                    text = "This action will completely REPLACE all your existing food diary entries, custom foods, recipes, weight history, and water logs with the backup data.",
+                    text = "This replaces all your food diary entries, custom foods, recipes, weight history and water logs with the ones in the backup.",
                     style = AppTypography.Body1,
                     color = AppColors.TextPrimary
                 )
                 Text(
-                    text = "Note: Your built-in 50k food catalog will NOT be affected.",
+                    text = "The built-in catalog of 50,000 foods is not changed.",
                     style = AppTypography.Caption,
                     color = AppColors.AccentStrong
                 )
                 Text(
-                    text = "This cannot be undone. Are you sure you want to overwrite?",
+                    text = "This cannot be undone.",
                     style = AppTypography.Body2,
                     color = AppColors.Error
                 )

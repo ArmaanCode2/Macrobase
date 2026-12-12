@@ -1046,7 +1046,7 @@ fun CameraPermissionDeniedContent(
             }
 
             MbButton(
-                text = "Return to manual form",
+                text = "Return to manual entry",
                 onClick = onNavigateBack,
                 enabled = enabled,
                 kind = MbButtonKind.Secondary,
@@ -1101,11 +1101,11 @@ fun NutritionLabelReviewModal(
         Triple("Calories", shown.calories, "calories"),
         Triple("Protein", shown.protein, "protein"),
         Triple("Carbohydrates", shown.carbs, "carbs"),
-        Triple("Total Fat", shown.fat, "fat"),
-        Triple("Saturated Fat", shown.saturatedFat, "saturatedFat"),
+        Triple("Total fat", shown.fat, "fat"),
+        Triple("Saturated fat", shown.saturatedFat, "saturatedFat"),
         Triple("Sodium", shown.sodium, "sodium"),
-        Triple("Sugars", shown.sugar, "sugar"),
-        Triple("Fiber", shown.fiber, "fiber")
+        Triple("Total sugars", shown.sugar, "sugar"),
+        Triple("Dietary fiber", shown.fiber, "fiber")
     )
 
     // Back is Retake here, as the modal's own button, so it never leaves the scanner (BUG-037)
@@ -1124,11 +1124,25 @@ fun NutritionLabelReviewModal(
                 )
                 Spacer(modifier = Modifier.height(AppSpacing.xs))
                 Text(
-                    text = "Verify detected values. Tap any item with \u26A0 Check to inspect OCR source.",
+                    text = "Compare these values with the label.",
                     style = AppTypography.Body2,
                     color = AppColors.TextSecondary,
                     textAlign = TextAlign.Center
                 )
+                // The same warning icon as the "Check" tag on a value
+                Row(
+                    modifier = Modifier.padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 14.dp, tint = AppColors.Warning)
+                    Text(
+                        text = "Tap an item marked Check to see where it was read.",
+                        style = AppTypography.Body2,
+                        color = AppColors.TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(AppSpacing.sm))
                 FlowRow(

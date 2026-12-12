@@ -830,7 +830,7 @@ fun EditCustomFoodScreen(
                 MbTextField(
                     value = form.brand,
                     onValueChange = { text -> viewModel.updateForm { it.copy(brand = text) } },
-                    label = "Brand / Origin (Optional)",
+                    label = "Brand or origin (optional)",
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )

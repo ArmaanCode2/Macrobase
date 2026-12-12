@@ -28,12 +28,17 @@ import com.macrobase.app.domain.model.MealType
 import com.macrobase.app.feature.dashboard.HomeViewModel
 import kotlinx.coroutines.launch
 
-/** "Copy breakfast from yesterday", keeping capitals that start a name ("AM snack"). */
-internal fun copyFromYesterdayLabel(meal: MealType): String {
+/** A meal's name inside a sentence: "breakfast", keeping capitals that start a name ("AM snack"). */
+private fun mealInSentence(meal: MealType): String {
     val label = mealLabel(meal)
-    val inSentence = if (label.length > 1 && label[1].isUpperCase()) label else label.replaceFirstChar { it.lowercase() }
-    return "Copy $inSentence from yesterday"
+    return if (label.length > 1 && label[1].isUpperCase()) label else label.replaceFirstChar { it.lowercase() }
 }
+
+/** "Copy breakfast from yesterday", keeping capitals that start a name ("AM snack"). */
+internal fun copyFromYesterdayLabel(meal: MealType): String = "Copy ${mealInSentence(meal)} from yesterday"
+
+/** Why the copy row is off, with the meal named as in its title: "Nothing logged for breakfast yesterday". */
+internal fun copyFromYesterdayEmptyText(meal: MealType): String = "Nothing logged for ${mealInSentence(meal)} yesterday"
 
 /** Lets only the first tap act: the sheet's rows stay tappable while it slides away (BUG-023). */
 internal class FirstTapOnly {
@@ -140,7 +145,7 @@ fun AddFoodSheet(
             MbRowTile(title = "Log a recipe", icon = Ph.CookingPot.light, onClick = { go { onLogRecipe(meal) } })
             MbRowTile(
                 title = copyFromYesterdayLabel(meal),
-                subtitle = if (yesterdayMealIsEmpty) "Nothing logged for ${mealLabel(meal)} yesterday" else null,
+                subtitle = if (yesterdayMealIsEmpty) copyFromYesterdayEmptyText(meal) else null,
                 icon = Ph.Copy.light,
                 onClick = if (yesterdayMealIsEmpty) null else {
                     {
