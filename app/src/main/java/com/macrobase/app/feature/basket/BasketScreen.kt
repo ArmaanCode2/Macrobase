@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.MbEmptyState
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -248,7 +249,7 @@ fun BasketScreen(
                     BasketSection("Total") {
                         Row {
                             Text(
-                                text = "${totalCalories.roundToInt()}",
+                                text = wholeNumber(totalCalories),
                                 style = AppTypography.BigStat,
                                 color = AppColors.TextPrimary,
                                 modifier = Modifier.alignByBaseline()
@@ -453,7 +454,7 @@ fun BasketItemRow(
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "${item.calculatedNutrition.calories.roundToInt()}",
+                        text = wholeNumber(item.calculatedNutrition.calories),
                         style = AppTypography.Body1,
                         color = AppColors.TextPrimary
                     )

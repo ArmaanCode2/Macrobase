@@ -85,7 +85,7 @@ class FirstFrameTrackerTests {
     fun theWaterHeroShowsTheDayOnceItHasLoaded() {
         val metric = waterHeroText(WaterUiState(totalIntakeMl = 750.0, dailyGoalMl = 3000.0, isLoaded = true))
         assertEquals("750", metric.total)
-        assertEquals("3000 mL", metric.goal)
+        assertEquals("3,000 mL", metric.goal)
         assertEquals("25% of your daily goal", metric.share)
 
         val imperial = waterHeroText(

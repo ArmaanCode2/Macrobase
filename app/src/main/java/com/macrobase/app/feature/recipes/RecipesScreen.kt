@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.feature.detail.loggedToMessage
 import androidx.compose.ui.platform.LocalDensity
@@ -881,7 +882,7 @@ fun EditRecipeScreen(
                         title = ing.food.name,
                         subtitle = "${String.format(Locale.US, "%.1f", ing.quantity)} \u00D7 ${ing.serving.description}",
                         icon = Ph.ForkKnife.light,
-                        value = "${ing.nutrition.calories.roundToInt()} cal",
+                        value = "${wholeNumber(ing.nutrition.calories)} kcal",
                         showChevron = false
                     ) {
                         MbIconButton(
@@ -964,7 +965,7 @@ fun EditRecipeScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(text = food.name, style = AppTypography.Body1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        Text(text = "${food.nutrition.calories.roundToInt()} cal ${food.nutritionBasisLabel}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+                                        Text(text = "${wholeNumber(food.nutrition.calories)} kcal ${food.nutritionBasisLabel}", style = AppTypography.Caption, color = AppColors.TextSecondary)
                                     }
                                     HorizontalDivider(color = AppColors.Divider)
                                 }

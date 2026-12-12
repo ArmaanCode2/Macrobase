@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.util.wholeNumber
 import kotlin.math.max
 import androidx.compose.ui.platform.LocalViewConfiguration
 import android.os.SystemClock
@@ -63,7 +64,7 @@ internal fun foodCountLabel(count: Int): String = if (count == 1) "1 food" else 
 
 /** "3 foods \u2022 640 kcal \u2022 Today": the meal a move or delete applies to. */
 internal fun mealSummaryLine(meal: Meal, day: LocalDate, today: LocalDate): String =
-    "${foodCountLabel(meal.entries.size)} \u2022 ${meal.totalCalories.roundToInt()} kcal \u2022 ${basketDateLabel(day, today)}"
+    "${foodCountLabel(meal.entries.size)} \u2022 ${wholeNumber(meal.totalCalories)} kcal \u2022 ${basketDateLabel(day, today)}"
 
 /** A move to the meal's own day and meal changes nothing, so Save waits for another choice. */
 internal fun isMealMoveChange(fromDate: LocalDate, fromMeal: MealType, toDate: LocalDate, toMeal: MealType): Boolean =
@@ -355,7 +356,7 @@ private val SheetNoteStyle = AppTypography.Body2.copy(fontSize = 13.sp)
 private fun MealTotals(meal: Meal) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TotalTile(label = "Calories", value = "${meal.totalCalories.roundToInt()} kcal")
+            TotalTile(label = "Calories", value = "${wholeNumber(meal.totalCalories)} kcal")
             TotalTile(label = "Protein", value = gramsLabel(meal.totalProtein))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

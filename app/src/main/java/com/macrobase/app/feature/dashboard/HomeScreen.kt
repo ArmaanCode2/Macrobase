@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -653,7 +654,7 @@ internal fun homeDayLabel(date: LocalDate, today: LocalDate): String = when (dat
 internal fun canMarkDayFinished(date: LocalDate, today: LocalDate): Boolean = !date.isAfter(today)
 
 /** Whole calories with a thousands separator, as "2,000". */
-internal fun formatKcal(value: Double): String = String.format(Locale.US, "%,d", value.roundToInt())
+internal fun formatKcal(value: Double): String = wholeNumber(value)
 
 @Composable
 fun HomeScreen(
@@ -1534,7 +1535,7 @@ fun DashboardFoodItemRow(
                 )
             }
             Text(
-                text = "${entry.calculatedNutrition.calories.roundToInt()}",
+                text = wholeNumber(entry.calculatedNutrition.calories),
                 style = AppTypography.Body1,
                 color = AppColors.TextPrimary,
                 modifier = Modifier.clearAndSetSemantics { }

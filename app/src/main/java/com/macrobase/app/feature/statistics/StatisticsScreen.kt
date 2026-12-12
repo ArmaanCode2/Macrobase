@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.foundation.ScrollState
 import com.macrobase.app.core.util.AppDates
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -1233,7 +1234,7 @@ private fun MacroAveragesTab(
 }
 
 /** A whole number with a thousands separator, rounded: 1999.8 reads "2,000". */
-internal fun statsWholeNumber(value: Double): String = String.format(Locale.US, "%,d", value.roundToInt())
+internal fun statsWholeNumber(value: Double): String = wholeNumber(value)
 
 /** An average against its target in whole kcal: "60 under", "120 over" or "on target". */
 internal fun averageAgainstTargetText(averageCalories: Double, targetCalories: Double): String {

@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.detail
 
+import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import kotlinx.coroutines.flow.asSharedFlow
@@ -884,7 +885,7 @@ fun FoodDetailScreen(
                 }
                 Row(modifier = Modifier.padding(top = 18.dp)) {
                     Text(
-                        text = "${nutrition.calories.roundToInt()}",
+                        text = wholeNumber(nutrition.calories),
                         style = AppTypography.Hero,
                         color = AppColors.TextPrimary,
                         modifier = Modifier.alignByBaseline()

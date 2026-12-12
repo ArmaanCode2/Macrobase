@@ -1,5 +1,10 @@
 package com.macrobase.app.feature.importexport
 
+import java.time.ZoneId
+import java.time.Instant
+import com.macrobase.app.core.util.AppDates
+import android.text.format.DateFormat
+import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.MbDialog
 import android.provider.OpenableColumns
 import android.content.Context
@@ -266,6 +271,8 @@ fun ImportExportScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    // The backup preview's time, as the phone shows its clock
+    val is24Hour = remember { DateFormat.is24HourFormat(context) }
     val uiState by viewModel.uiState.collectAsState()
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -451,7 +458,7 @@ fun ImportExportScreen(
             }
         ) {
             // The dialog scrolls its content itself; a second scroll in here would have no height to measure against
-            Text(text = "Created: ${preview.exportedAt}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+            Text(text = "Created: ${backupCreatedText(preview.exportedAt, ZoneId.systemDefault(), is24Hour)}", style = AppTypography.Caption, color = AppColors.TextSecondary)
             Text(text = "App version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
             Spacer(modifier = Modifier.height(AppSpacing.lg))
             Text(text = "Archive contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
@@ -665,6 +672,16 @@ private fun StatusBanner(message: String, isSuccess: Boolean, maxLines: Int = In
     }
 }
 
+/**
+ * When a backup was made, from its manifest's [exportedAt] (an ISO instant such as
+ * "2026-12-11T09:23:45.123Z"), in the phone's [zone]: "11 Dec 2026, 14:53", the time as the
+ * phone shows its clock ([is24Hour]). Text that is not an instant is shown as it is.
+ */
+internal fun backupCreatedText(exportedAt: String, zone: ZoneId, is24Hour: Boolean): String {
+    val created = runCatching { Instant.parse(exportedAt.trim()).atZone(zone) }.getOrNull() ?: return exportedAt
+    return "${AppDates.dayWithYear(created.toLocalDate())}, ${AppDates.time(created.toLocalTime(), is24Hour)}"
+}
+
 /** Label / value rows (the backup's counts), with a thin line between rows. */
 @Composable
 private fun CountList(rows: List<Pair<String, Int>>) {
@@ -688,7 +705,7 @@ private fun CountList(rows: List<Pair<String, Int>>) {
             ) {
                 Text(text = label, style = AppTypography.Body2, color = AppColors.TextSecondary)
                 Text(
-                    text = "$count",
+                    text = wholeNumber(count),
                     style = AppTypography.Body1,
                     color = AppColors.TextPrimary,
                     textAlign = TextAlign.End

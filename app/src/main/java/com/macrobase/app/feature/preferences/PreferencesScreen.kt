@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.preferences
 
+import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.macrobase.app.core.navigation.ReportPinnedBottomBar
 import androidx.compose.ui.platform.LocalDensity
@@ -633,7 +634,7 @@ class PreferencesViewModel(
     }
 }
 
-private fun formatKcal(value: Double): String = String.format(Locale.US, "%,d", value.roundToInt())
+private fun formatKcal(value: Double): String = wholeNumber(value)
 
 /** What the rank rewards for [strategy], with the zone in kcal once [maintenance] is known. */
 internal fun strategyRankHint(strategy: FitnessGoal, maintenance: Double?): String {

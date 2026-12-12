@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -40,8 +41,7 @@ internal fun countingValue(from: Double, to: Double, fraction: Float): Double =
     if (fraction >= 1f) to else from + (to - from) * fraction.coerceAtLeast(0f)
 
 /** A whole number with a thousands separator, rounded and never cut: 1999.8 reads "2,000". */
-internal fun wholeNumberText(value: Double): String =
-    if (value.isNaN() || value.isInfinite()) "-" else String.format(Locale.US, "%,d", value.roundToInt())
+internal fun wholeNumberText(value: Double): String = wholeNumber(value)
 
 /**
  * A number that counts to its new value when [value] changes, over [durationMs] (the rings' time

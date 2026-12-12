@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.water
 
+import android.text.format.DateFormat
+import androidx.compose.ui.platform.LocalContext
+import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import androidx.compose.ui.unit.Dp
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
@@ -97,7 +100,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 data class WaterUiState(
@@ -217,7 +219,9 @@ fun WaterScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val timeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a", java.util.Locale.US) }
+    // Log times as the phone shows its clock: "21:05" on a 24-hour phone, "9:05 PM" on a 12-hour one
+    val context = LocalContext.current
+    val is24Hour = remember { DateFormat.is24HourFormat(context) }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshDay()
@@ -377,11 +381,11 @@ fun WaterScreen(
             }
         } else {
             itemsIndexed(page.entries, key = { _, entry -> waterLogKey(entry) }, contentType = { _, _ -> "entry" }) { _, entry ->
-                val entryTime = entry.loggedAt.atZone(ZoneId.systemDefault()).format(timeFormatter)
+                val entryTime = AppDates.time(entry.loggedAt.atZone(ZoneId.systemDefault()).toLocalTime(), is24Hour)
                 val entryAmountDisplay = if (pageIsImperial) {
-                    "${UnitConversions.mlToFlOz(entry.amountMl).roundToInt()} fl oz"
+                    "${wholeNumber(UnitConversions.mlToFlOz(entry.amountMl))} fl oz"
                 } else {
-                    "${entry.amountMl.roundToInt()} mL"
+                    "${wholeNumber(entry.amountMl)} mL"
                 }
 
                 MbRowTile(
@@ -648,8 +652,8 @@ internal fun waterHeroText(state: WaterUiState): WaterHeroText {
     if (!state.isLoaded) return WaterHeroText(total = "-", goal = "-", share = "-% of your daily goal")
     val imperial = state.unitSystem == UnitSystem.IMPERIAL
     return WaterHeroText(
-        total = if (imperial) "${UnitConversions.mlToFlOz(state.totalIntakeMl).roundToInt()}" else "${state.totalIntakeMl.roundToInt()}",
-        goal = if (imperial) "${UnitConversions.mlToFlOz(state.dailyGoalMl).roundToInt()} fl oz" else "${state.dailyGoalMl.roundToInt()} mL",
+        total = if (imperial) wholeNumber(UnitConversions.mlToFlOz(state.totalIntakeMl)) else wholeNumber(state.totalIntakeMl),
+        goal = if (imperial) "${wholeNumber(UnitConversions.mlToFlOz(state.dailyGoalMl))} fl oz" else "${wholeNumber(state.dailyGoalMl)} mL",
         share = "${state.progressPercentage}% of your daily goal"
     )
 }

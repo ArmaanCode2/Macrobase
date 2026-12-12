@@ -1,6 +1,7 @@
 package com.macrobase.app.core.util
 
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -18,6 +19,8 @@ object AppDates {
     private val FULL_WEEKDAY_DAY = DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.US)
     private val FULL_WEEKDAY_DAY_YEAR = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", Locale.US)
     private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)
+    private val TIME_24 = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+    private val TIME_12 = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
     /** "Wed, 9 Dec", or "Wed, 9 Dec 2025" for a day in another year than [today]'s. */
     fun weekdayAndDay(date: LocalDate, today: LocalDate = LocalDate.now()): String =
@@ -44,4 +47,10 @@ object AppDates {
 
     /** "December 2026". */
     fun month(month: YearMonth): String = month.format(MONTH)
+
+    /**
+     * A time of day as the phone shows its clock: "21:05" when it is set to the 24-hour clock
+     * ([is24Hour], read once from `DateFormat.is24HourFormat`), "9:05 PM" when it is not.
+     */
+    fun time(time: LocalTime, is24Hour: Boolean): String = time.format(if (is24Hour) TIME_24 else TIME_12)
 }

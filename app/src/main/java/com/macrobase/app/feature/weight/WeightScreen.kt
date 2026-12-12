@@ -664,12 +664,9 @@ fun WeightScreen(
         // The Save button and the keyboard's Done both save through this
         val saveLog: () -> Unit = save@{
             val kg = weightFromInput(inputWeight, prefillKg, isImperial)
-            if (kg == null || kg <= 0.0) {
-                errorMessage = "Please enter a valid positive number"
-                return@save
-            }
-            if (kg < 20.0 || kg > 500.0) {
-                errorMessage = "Weight must be between 20.0 kg and 500.0 kg"
+            val error = weightInputError(kg, isImperial)
+            if (kg == null || error != null) {
+                errorMessage = error
                 return@save
             }
             viewModel.logWeight(uiState.selectedDate, kg, onSaved = { showLogDialog = false })
@@ -719,12 +716,9 @@ fun WeightScreen(
         // The Save button and the keyboard's Done both save through this
         val saveEdit: () -> Unit = save@{
             val kg = weightFromInput(editInput, entry.weightKg, isImperial)
-            if (kg == null || kg <= 0.0) {
-                editError = "Please enter a valid positive number"
-                return@save
-            }
-            if (kg < 20.0 || kg > 500.0) {
-                editError = "Weight must be between 20.0 kg and 500.0 kg"
+            val error = weightInputError(kg, isImperial)
+            if (kg == null || error != null) {
+                editError = error
                 return@save
             }
             viewModel.logWeight(entry.date, kg, onSaved = { entryToEdit = null })
@@ -1281,3 +1275,19 @@ internal fun parseWeightInput(text: String, isImperial: Boolean): Double? =
 /** [parseWeightInput], except that an untouched pre-fill keeps the exact stored kilograms. */
 internal fun weightFromInput(text: String, prefillKg: Double?, isImperial: Boolean): Double? =
     if (prefillKg != null && text == weightPrefillText(prefillKg, isImperial)) prefillKg else parseWeightInput(text, isImperial)
+
+/** The lightest and heaviest weights a log takes, in kilograms. */
+private const val MIN_WEIGHT_KG = 20.0
+private const val MAX_WEIGHT_KG = 500.0
+
+/**
+ * Why a typed weight cannot be saved, or null when [kg] (null when the text is not a number) can
+ * be. The bounds are written in the user's unit, as the field takes them: "between 44.1 lb and
+ * 1102.3 lb" for imperial, "between 20.0 kg and 500.0 kg" for metric.
+ */
+internal fun weightInputError(kg: Double?, isImperial: Boolean): String? = when {
+    kg == null || kg <= 0.0 -> "Enter a number above 0"
+    kg < MIN_WEIGHT_KG || kg > MAX_WEIGHT_KG ->
+        "Weight must be between ${formatWeightValue(MIN_WEIGHT_KG, isImperial)} and ${formatWeightValue(MAX_WEIGHT_KG, isImperial)}"
+    else -> null
+}
