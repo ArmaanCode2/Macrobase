@@ -446,8 +446,8 @@ fun NavGraph(
                     navController.navigate(Screen.NutritionLabelScanner.route)
                 },
                 onSaveSuccess = { navController.popIfCurrent(backStackEntry) },
-                // A food scanned from Home (its scan button or its "+" sheet) opens its own page in place of this form;
-                // every other save goes back, and neither happens once this form is no longer on top (BUG-011)
+                // A food scanned to log it (Home's scan button, or the "+" sheet's on any tab) opens its own page in place
+                // of this form; every other save goes back, and neither happens once this form is no longer on top (BUG-011)
                 onSaved = { savedFoodId ->
                     navController.leaveCustomFoodForm(backStackEntry, afterCustomFoodSave(formStart, savedFoodId, logMealArg, logDayArg))
                 }
