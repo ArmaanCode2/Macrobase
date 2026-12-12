@@ -83,8 +83,15 @@ internal fun weightChangePercentText(percent: Double?): String =
     percent?.let { "${String.format(Locale.US, "%.1f", abs(it))}%" } ?: ""
 
 /** The Pace tile's note: "a week" under a pace in kg or lb; nothing under "Steady" or no pace. */
-internal fun weightPaceNote(paceKgPerWeek: Double?): String =
-    if (paceKgPerWeek == null || abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG) "" else "a week"
+internal fun weightPaceNote(paceKgPerWeek: Double?, steady: Boolean = false): String =
+    if (paceKgPerWeek == null || steady || abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG) "" else "a week"
+
+/**
+ * The Trend tile's note: the last weigh-in up to the range's end, "Last 88.0 kg", so the scale's
+ * own number sits next to the trend; empty without one.
+ */
+internal fun weightLastWeighInNote(summary: WeightSummary, isImperial: Boolean): String =
+    summary.lastWeighInKg?.let { "Last ${formatWeightValue(it, isImperial)}" } ?: ""
 
 /**
  * The line under the tiles: the goal weight, then the projected day when there is one, "Goal
@@ -120,16 +127,17 @@ internal fun weightChartDescription(summary: WeightSummary, isImperial: Boolean)
         parts += "Weight, ${trend.size} weigh-ins from ${AppDates.day(trend.first().date, summary.today)} " +
             "to ${AppDates.day(trend.last().date, summary.today)}"
         parts += "trend ${formatWeightValue(summary.currentKg, isImperial)}"
-        summary.paceKgPerWeek?.let { parts += weightPaceText(it, isImperial) }
+        summary.pace?.let { parts += weightPaceText(it.kgPerWeek, isImperial, it.isSteady) }
     }
     summary.goalKg?.let { parts += "goal ${formatWeightValue(it, isImperial)}" }
     return parts.joinToString(", ")
 }
 
 /**
- * The weight tiles, the same on Stats and on the Weight screen: the trend weight now, the trend's
- * change over the range (green toward the goal weight, red away from it) and its weekly pace; then
- * the goal weight and the projected day, when there are.
+ * The weight tiles, the same on Stats and on the Weight screen: the trend weight at the range's end
+ * with the last weigh-in under it, the trend's change over the range (green toward the goal weight,
+ * red away from it) and the weekly pace of the last 28 days; then the goal weight and the projected
+ * day, when there are.
  */
 @Composable
 internal fun WeightSummaryTiles(summary: WeightSummary, isImperial: Boolean, modifier: Modifier = Modifier) {
@@ -139,7 +147,7 @@ internal fun WeightSummaryTiles(summary: WeightSummary, isImperial: Boolean, mod
     } else {
         AppColors.TextSecondary
     }
-    val pace = summary.paceKgPerWeek
+    val pace = summary.pace
     Column(modifier = modifier) {
         Row(
             modifier = Modifier
@@ -150,6 +158,7 @@ internal fun WeightSummaryTiles(summary: WeightSummary, isImperial: Boolean, mod
             WeightSummaryTile(
                 label = "Trend",
                 value = formatWeightValue(summary.currentKg, isImperial),
+                note = weightLastWeighInNote(summary, isImperial),
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
             WeightSummaryTile(
@@ -161,8 +170,8 @@ internal fun WeightSummaryTiles(summary: WeightSummary, isImperial: Boolean, mod
             )
             WeightSummaryTile(
                 label = "Pace",
-                value = pace?.let { weightPaceValue(it, isImperial) } ?: "--",
-                note = weightPaceNote(pace),
+                value = pace?.let { weightPaceValue(it.kgPerWeek, isImperial, it.isSteady) } ?: "--",
+                note = weightPaceNote(pace?.kgPerWeek, pace?.isSteady == true),
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }

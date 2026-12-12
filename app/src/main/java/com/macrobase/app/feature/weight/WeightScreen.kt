@@ -137,7 +137,7 @@ fun WeightTimeInterval.dateRange(today: LocalDate, customFrom: LocalDate, custom
         WeightTimeInterval.LAST_3_MONTHS -> today.minusMonths(3).plusDays(1) to today
         WeightTimeInterval.LAST_6_MONTHS -> today.minusMonths(6).plusDays(1) to today
         WeightTimeInterval.ONE_YEAR -> today.minusYears(1).plusDays(1) to today
-        WeightTimeInterval.ALL_TIME -> LocalDate.of(2000, 1, 1) to today
+        WeightTimeInterval.ALL_TIME -> WEIGHT_HISTORY_START to today
         WeightTimeInterval.CUSTOM -> (if (customFrom.isAfter(customTo)) customTo else customFrom) to customTo
     }
 
@@ -204,11 +204,13 @@ class WeightViewModel(
         DateRangeParams(selDate, interval, from, to, today)
     }.flatMapLatest { params ->
         combine(
-            getWeightHistoryUseCase(params.fromDate, params.toDate),
+            // Every weigh-in up to the range's end: the trend runs over all of them, then the
+            // range is cut from them, so the trend is the same on every range and on Stats
+            getWeightHistoryUseCase(WEIGHT_HISTORY_START, params.toDate),
             getWeightForDateUseCase(params.selectedDate),
             preferencesRepository.observePreferences()
-        ) { entries, dateEntry, prefs ->
-            val sortedEntries = entries.sortedBy { it.date }
+        ) { history, dateEntry, prefs ->
+            val sortedEntries = history.filter { !it.date.isBefore(params.fromDate) && !it.date.isAfter(params.toDate) }.sortedBy { it.date }
             val metrics = calculateMetrics(sortedEntries, prefs.targetWeightKg)
 
             WeightUiState(
@@ -224,7 +226,7 @@ class WeightViewModel(
                 isLoading = false,
                 isLoaded = true,
                 today = params.today,
-                summary = weightSummary(sortedEntries, prefs.targetWeightKg, params.today)
+                summary = weightSummary(history, prefs.targetWeightKg, params.today, params.fromDate, params.toDate)
             )
         }
     }.stateIn(
@@ -966,6 +968,9 @@ internal fun formatWeightValue(kg: Double?, isImperial: Boolean): String {
     return "${String.format(Locale.US, "%.1f", v)} $unit"
 }
 
+/** A change in weight under this many kilograms prints as none, without an arrow, and reads as no change. */
+internal const val WEIGHT_CHANGE_NONE_KG = 0.05
+
 /** How a change in weight reads against the goal weight. */
 internal enum class WeightChangeTone { TOWARD_GOAL, AWAY_FROM_GOAL, NEUTRAL }
 
@@ -995,11 +1000,15 @@ internal fun weightChangeColor(tone: WeightChangeTone): Color = when (tone) {
     WeightChangeTone.NEUTRAL -> AppColors.TextPrimary
 }
 
+/**
+ * A change in weight with an arrow for its direction (down for a loss, up for a gain); a change under 0.05 kg (judged
+ * in kilograms in either unit) is no change and has no arrow, so it never reads as a loss of "0.0 kg".
+ */
 internal fun formatWeightDelta(deltaKg: Double?, isImperial: Boolean): String {
     if (deltaKg == null) return "--"
     val v = if (isImperial) UnitConversions.kgToLbs(deltaKg) else deltaKg
     val unit = if (isImperial) "lb" else "kg"
-    val arrow = if (v < 0) "\u2193 " else if (v > 0) "\u2191 " else ""
+    val arrow = if (abs(deltaKg) < WEIGHT_CHANGE_NONE_KG) "" else if (v < 0) "\u2193 " else if (v > 0) "\u2191 " else ""
     return "$arrow${String.format(Locale.US, "%.1f", abs(v))} $unit"
 }
 

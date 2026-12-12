@@ -2,190 +2,256 @@ package com.macrobase.app
 
 import com.macrobase.app.domain.model.UnitConversions
 import com.macrobase.app.domain.model.WeightEntry
-import com.macrobase.app.feature.weight.WEIGHT_TREND_SMOOTHING
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
+import com.macrobase.app.feature.weight.WeightPace
+import com.macrobase.app.feature.weight.WeightTimeInterval
 import com.macrobase.app.feature.weight.WeightTrendPoint
+import com.macrobase.app.feature.weight.dateRange
 import com.macrobase.app.feature.weight.weeklyPaceKg
 import com.macrobase.app.feature.weight.weightPaceText
 import com.macrobase.app.feature.weight.weightPaceValue
 import com.macrobase.app.feature.weight.weightProjectionDate
 import com.macrobase.app.feature.weight.weightProjectionText
+import com.macrobase.app.feature.weight.weightSummary
 import com.macrobase.app.feature.weight.weightTrend
+import com.macrobase.app.feature.weight.weightTrendStep
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.abs
 
-/** The trend weight, its weekly pace, the projected day and the pace's words (Phase 5, step 5.2). */
+/**
+ * The trend weight, its weekly pace, the projected day and the pace's words (Phase 5, step 5.2,
+ * corrected for people who weigh in once a week or less: the trend steps by the days between
+ * weigh-ins, the pace is the weigh-ins' own slope over the last 28 days, and the projection is made
+ * only for a range that ends today with recent weigh-ins).
+ */
 class WeightTrendTests {
 
-    private val day0 = LocalDate.of(2026, 11, 1)
     private val today = LocalDate.of(2026, 12, 12)
 
-    private fun entry(daysIn: Long, kg: Double) = WeightEntry(date = day0.plusDays(daysIn), weightKg = kg)
+    /** A weigh-in [daysAgo] days before [today]. */
+    private fun entry(daysAgo: Long, kg: Double) = WeightEntry(date = today.minusDays(daysAgo), weightKg = kg)
 
-    /** A trend whose weigh-ins span [spanDays] and end at [lastTrendKg]. */
-    private fun trend(spanDays: Long, lastTrendKg: Double) = listOf(
-        WeightTrendPoint(day0, 80.0, 80.0),
-        WeightTrendPoint(day0.plusDays(spanDays), lastTrendKg, lastTrendKg)
-    )
+    /**
+     * Weigh-ins every [every] days from [fromDaysAgo] up to [toDaysAgo] days before [today], on a
+     * straight line from [startKg] moving [kgPerWeek] a week.
+     */
+    private fun line(fromDaysAgo: Long, toDaysAgo: Long, every: Long, startKg: Double, kgPerWeek: Double): List<WeightEntry> =
+        (fromDaysAgo downTo toDaysAgo step every).map { daysAgo ->
+            entry(daysAgo, startKg + kgPerWeek / 7.0 * (fromDaysAgo - daysAgo))
+        }
+
+    /** A weekly weigher losing 0.5 kg a week from 90 kg for 4 weeks, the last weigh-in yesterday (the reviewer's case). */
+    private val weeklyLoser = line(fromDaysAgo = 29, toDaysAgo = 1, every = 7, startKg = 90.0, kgPerWeek = -0.5)
 
     // ----- The trend
 
     @Test
-    fun theSmoothingFactorIsATenth() {
-        assertEquals(0.1, WEIGHT_TREND_SMOOTHING, 0.0)
-    }
+    fun theTrendStartsAtTheFirstWeighInAndMovesATenthOfTheGapEachDay() {
+        val points = weightTrend(listOf(entry(2, 80.0), entry(1, 81.0), entry(0, 79.0)))
 
-    @Test
-    fun theTrendStartsAtTheFirstWeighInAndMovesATenthOfTheGapEachWeighIn() {
-        val points = weightTrend(listOf(entry(0, 80.0), entry(1, 81.0), entry(2, 79.0)))
-
-        assertEquals(listOf(80.0, 80.1, 79.99), points.map { it.trendKg }.map { Math.round(it * 1000) / 1000.0 })
+        assertEquals(listOf(80.0, 80.1, 79.99), points.map { Math.round(it.trendKg * 1000) / 1000.0 })
         assertEquals(listOf(80.0, 81.0, 79.0), points.map { it.weightKg })
     }
 
     @Test
-    fun daysWithoutAWeighInCarryTheTrend() {
-        val daily = weightTrend(listOf(entry(0, 80.0), entry(1, 81.0), entry(2, 79.0)))
-        val spread = weightTrend(listOf(entry(0, 80.0), entry(10, 81.0), entry(30, 79.0)))
+    fun aWeighInAfterAGapMovesTheTrendAsFarAsThatManyDailyWeighIns() {
+        assertEquals(0.1, weightTrendStep(1), 1e-12)
+        assertEquals(1.0 - Math.pow(0.9, 7.0), weightTrendStep(7), 1e-12)
 
-        assertEquals(daily.map { it.trendKg }, spread.map { it.trendKg })
+        val weekLater = weightTrend(listOf(entry(7, 80.0), entry(0, 90.0)))
+        val everyDay = weightTrend(listOf(entry(7, 80.0)) + (6L downTo 0L).map { entry(it, 90.0) })
+
+        assertEquals(85.217031, weekLater.last().trendKg, 1e-6)
+        assertEquals(everyDay.last().trendKg, weekLater.last().trendKg, 1e-9)
+    }
+
+    // Weighing once a week, the trend used to sit 4.5 kg behind the scale after a year of loss
+    @Test
+    fun aWeeklyWeighersTrendStaysCloseToTheScale() {
+        val year = line(fromDaysAgo = 364, toDaysAgo = 0, every = 7, startKg = 90.0, kgPerWeek = -0.5)
+        val last = weightTrend(year).last()
+
+        assertTrue("lags by ${last.trendKg - last.weightKg}", last.trendKg - last.weightKg in 0.0..0.5)
     }
 
     @Test
     fun oneValuePerWeighInDayOldestFirstWithSeveralOnADayAveraged() {
-        val points = weightTrend(listOf(entry(1, 81.0), entry(0, 80.0), entry(1, 83.0)))
+        val points = weightTrend(listOf(entry(0, 81.0), entry(1, 80.0), entry(0, 83.0)))
 
-        assertEquals(listOf(day0, day0.plusDays(1)), points.map { it.date })
+        assertEquals(listOf(today.minusDays(1), today), points.map { it.date })
         assertEquals(82.0, points[1].weightKg, 1e-9)
         assertEquals(80.2, points[1].trendKg, 1e-9)
     }
 
     @Test
     fun oneWeighInIsItsOwnTrendAndNoneGivesNone() {
-        assertEquals(listOf(WeightTrendPoint(day0, 72.5, 72.5)), weightTrend(listOf(entry(0, 72.5))))
+        assertEquals(listOf(WeightTrendPoint(today, 72.5, 72.5)), weightTrend(listOf(entry(0, 72.5))))
         assertTrue(weightTrend(emptyList()).isEmpty())
     }
 
     // ----- The weekly pace
 
     @Test
-    fun thePaceIsTheTrendsSlopeInKilogramsPerSevenDays() {
-        val steady = listOf(
-            WeightTrendPoint(day0, 80.0, 80.0),
-            WeightTrendPoint(day0.plusDays(7), 79.6, 79.6),
-            WeightTrendPoint(day0.plusDays(14), 79.2, 79.2)
-        )
-        // A least-squares line through a trend that does not fall evenly
-        val uneven = listOf(
-            WeightTrendPoint(day0, 80.0, 80.0),
-            WeightTrendPoint(day0.plusDays(7), 79.8, 79.8),
-            WeightTrendPoint(day0.plusDays(14), 79.2, 79.2)
-        )
+    fun thePaceIsTheWeighInsSlopeNotTheTrendsWhichLagsBehind() {
+        val pace = weeklyPaceKg(weightTrend(weeklyLoser), today)!!
 
-        assertEquals(-0.4, weeklyPaceKg(steady)!!, 1e-9)
-        assertEquals(-0.4, weeklyPaceKg(uneven)!!, 1e-9)
+        assertEquals(-0.5, pace.kgPerWeek, 1e-9)
+        assertFalse(pace.isSteady)
     }
 
+    // On "All time", a year of loss and then 13 weeks of regain must read as the regain
     @Test
-    fun thePaceUsesTheTrendNotTheWeighIns() {
-        // The weigh-ins swing a kilogram either way; the trend barely moves
-        val points = listOf(
-            WeightTrendPoint(day0, 80.0, 80.0),
-            WeightTrendPoint(day0.plusDays(7), 81.0, 80.1),
-            WeightTrendPoint(day0.plusDays(14), 79.0, 79.99)
-        )
+    fun thePaceCoversOnlyTheLast28DaysToTheRangesEnd() {
+        val loss = line(fromDaysAgo = 454, toDaysAgo = 91, every = 1, startKg = 90.0, kgPerWeek = -0.5)
+        val regain = line(fromDaysAgo = 90, toDaysAgo = 0, every = 1, startKg = loss.last().weightKg + 0.25 / 7.0, kgPerWeek = 0.25)
+        val points = weightTrend(loss + regain)
+        val pace = weeklyPaceKg(points, today)!!
 
-        assertEquals(-0.005, weeklyPaceKg(points)!!, 1e-9)
+        assertEquals(0.25, pace.kgPerWeek, 1e-6)
+        assertFalse(pace.isSteady)
+        // Ending a year ago, the same weigh-ins give that time's loss
+        assertEquals(-0.5, weeklyPaceKg(points, today.minusDays(200))!!.kgPerWeek, 1e-6)
     }
 
     @Test
     fun noPaceWithOneWeighInOrAllOnOneDay() {
-        assertNull(weeklyPaceKg(weightTrend(listOf(entry(0, 80.0)))))
-        assertNull(weeklyPaceKg(weightTrend(listOf(entry(0, 80.0), entry(0, 79.0), entry(0, 78.5)))))
-        assertNull(weeklyPaceKg(emptyList()))
+        assertNull(weeklyPaceKg(weightTrend(listOf(entry(0, 80.0))), today))
+        assertNull(weeklyPaceKg(weightTrend(listOf(entry(0, 80.0), entry(0, 79.0), entry(0, 78.5))), today))
+        assertNull(weeklyPaceKg(emptyList(), today))
     }
 
     @Test
-    fun noPaceUnderSevenDaysFromTheFirstWeighInToTheLast() {
-        assertNull(weeklyPaceKg(trend(spanDays = 6, lastTrendKg = 79.0)))
-        assertEquals(-1.0, weeklyPaceKg(trend(spanDays = 7, lastTrendKg = 79.0))!!, 1e-9)
-    }
-
-    // ----- The projected day
-
-    @Test
-    fun aTrendFallingTowardALowerGoalProjectsTheDayItArrives() {
-        // 5 kg at 0.5 kg a week: 10 weeks, 70 days
-        val date = weightProjectionDate(trend(28, 80.0), paceKgPerWeek = -0.5, goalKg = 75.0, today = today)
-
-        assertEquals(today.plusDays(70), date)
+    fun noPaceUnderSevenDaysFromTheFirstWeighInToTheLastInTheWindow() {
+        assertNull(weeklyPaceKg(weightTrend(listOf(entry(6, 80.0), entry(0, 79.0))), today))
+        assertEquals(-1.0, weeklyPaceKg(weightTrend(listOf(entry(7, 80.0), entry(0, 79.0))), today)!!.kgPerWeek, 1e-9)
+        // A weigh-in 28 days back is outside the window: only the last one is left
+        assertNull(weeklyPaceKg(weightTrend(listOf(entry(28, 80.0), entry(0, 79.0))), today))
     }
 
     @Test
-    fun aTrendRisingTowardAHigherGoalProjectsTheDayItArrives() {
-        // Bulking: 5 kg at 0.25 kg a week, 20 weeks
-        val date = weightProjectionDate(trend(28, 80.0), paceKgPerWeek = 0.25, goalKg = 85.0, today = today)
+    fun underFiveHundredthsOfAKilogramAWeekIsSteady() {
+        val pace = weeklyPaceKg(weightTrend(listOf(entry(7, 80.0), entry(0, 79.96))), today)!!
 
-        assertEquals(today.plusDays(140), date)
+        assertEquals(-0.04, pace.kgPerWeek, 1e-9)
+        assertTrue(pace.isSteady)
+    }
+
+    // A flat 80 kg with one heavy first morning: a slope of 0.05 kg a week, but no more than the swing
+    @Test
+    fun aSlopeWithinTwiceItsStandardErrorIsSteady() {
+        val flat = listOf(entry(27, 81.0)) + (26L downTo 0L).map { entry(it, 80.0) }
+        val pace = weeklyPaceKg(weightTrend(flat), today)!!
+
+        assertTrue(abs(pace.kgPerWeek) > 0.05)
+        assertTrue(pace.isSteady)
+        assertNull(weightProjectionDate(weightTrend(flat), pace, goalKg = 75.0, end = today, today = today))
+        assertEquals("Steady", weightSummary(flat, 75.0, today).let { weightPaceValue(it.paceKgPerWeek!!, false, it.pace!!.isSteady) })
     }
 
     @Test
-    fun theProjectedDayIsRoundedToTheNearestDay() {
-        // 1 kg at 0.3 kg a week: 23.3 days
-        assertEquals(today.plusDays(23), weightProjectionDate(trend(28, 80.0), -0.3, 79.0, today))
-        // 1 kg at 0.4 kg a week: 17.5 days
-        assertEquals(today.plusDays(18), weightProjectionDate(trend(28, 80.0), -0.4, 79.0, today))
+    fun withTwoWeighInsOnlyTheSizeOfThePaceDecidesSteady() {
+        val pace = weeklyPaceKg(weightTrend(listOf(entry(7, 80.0), entry(0, 79.0))), today)!!
+
+        assertEquals(-1.0, pace.kgPerWeek, 1e-9)
+        assertFalse(pace.isSteady)
+    }
+
+    // ----- The projected day, on real trend output
+
+    @Test
+    fun aWeeklyLoserGetsADayFromTheLastWeighInAtTheRealPace() {
+        val summary = weightSummary(weeklyLoser, goalKg = 80.0, today = today, from = today.minusDays(29), to = today)
+
+        // 8.43 kg from the trend at 0.5 kg a week: 118 days after the last weigh-in, yesterday
+        assertEquals(88.434409, summary.currentKg!!, 1e-6)
+        assertEquals(today.minusDays(1).plusDays(118), summary.projection)
+        assertEquals(LocalDate.of(2027, 4, 8), summary.projection)
+    }
+
+    @Test
+    fun aRisingTrendTowardAHigherGoalProjectsTheDayItArrives() {
+        val bulking = line(fromDaysAgo = 28, toDaysAgo = 0, every = 7, startKg = 70.0, kgPerWeek = 0.25)
+        val summary = weightSummary(bulking, goalKg = 75.0, today = today)
+
+        assertEquals(0.25, summary.paceKgPerWeek!!, 1e-9)
+        val days = (75.0 - summary.currentKg!!) / 0.25 * 7.0
+        assertEquals(today.plusDays(Math.round(days)), summary.projection)
     }
 
     @Test
     fun noProjectionWithoutAGoalWeight() {
-        assertNull(weightProjectionDate(trend(28, 80.0), -0.5, null, today))
-        assertNull(weightProjectionDate(trend(28, 80.0), -0.5, 0.0, today))
+        assertNull(weightSummary(weeklyLoser, goalKg = null, today = today).projection)
+        assertNull(weightSummary(weeklyLoser, goalKg = 0.0, today = today).projection)
     }
 
     @Test
-    fun noProjectionWhileTheTrendMovesAwayFromTheGoal() {
-        assertNull(weightProjectionDate(trend(28, 80.0), paceKgPerWeek = 0.3, goalKg = 75.0, today = today))
-        assertNull(weightProjectionDate(trend(28, 80.0), paceKgPerWeek = -0.3, goalKg = 85.0, today = today))
+    fun noProjectionWhileThePaceMovesAwayFromTheGoal() {
+        val loss = line(fromDaysAgo = 454, toDaysAgo = 91, every = 1, startKg = 90.0, kgPerWeek = -0.5)
+        val regain = line(fromDaysAgo = 90, toDaysAgo = 0, every = 1, startKg = loss.last().weightKg + 0.25 / 7.0, kgPerWeek = 0.25)
+        val (from, to) = WeightTimeInterval.ALL_TIME.dateRange(today, today, today)
+        val allTime = weightSummary(loss + regain, goalKg = 60.0, today = today, from = from, to = to)
+
+        assertTrue(allTime.paceKgPerWeek!! > 0.0)
+        assertNull(allTime.projection)
     }
 
     @Test
-    fun noProjectionOnceTheGoalIsReachedOrPassed() {
-        assertNull(weightProjectionDate(trend(28, 75.02), paceKgPerWeek = -0.3, goalKg = 75.0, today = today))
-        assertNull(weightProjectionDate(trend(28, 75.0), paceKgPerWeek = -0.3, goalKg = 75.0, today = today))
+    fun noProjectionOnceTheTrendHasReachedTheGoal() {
+        val points = weightTrend(weeklyLoser)
+        val pace = weeklyPaceKg(points, today)
+
+        assertNull(weightProjectionDate(points, pace, goalKg = points.last().trendKg + 0.02, end = today, today = today))
         // Past it and still falling: further from it each week
-        assertNull(weightProjectionDate(trend(28, 74.0), paceKgPerWeek = -0.3, goalKg = 75.0, today = today))
+        assertNull(weightProjectionDate(points, pace, goalKg = 89.0, end = today, today = today))
     }
 
     @Test
-    fun noProjectionUnderFourteenDaysOfWeighIns() {
-        assertNull(weightProjectionDate(trend(13, 80.0), -0.5, 75.0, today))
-        assertNotNull(weightProjectionDate(trend(14, 80.0), -0.5, 75.0, today))
+    fun noProjectionUnderFourteenDaysOfWeighInsInThePacesWindow() {
+        val short = line(fromDaysAgo = 13, toDaysAgo = 0, every = 1, startKg = 90.0, kgPerWeek = -0.5)
+        val enough = line(fromDaysAgo = 14, toDaysAgo = 0, every = 1, startKg = 90.0, kgPerWeek = -0.5)
+
+        assertNotNull(weightSummary(short, 80.0, today).paceKgPerWeek)
+        assertNull(weightSummary(short, 80.0, today).projection)
+        assertNotNull(weightSummary(enough, 80.0, today).projection)
+    }
+
+    // A custom range that ended in the past: its pace says nothing about the days to come
+    @Test
+    fun noProjectionForARangeThatEndedBeforeToday() {
+        val tomorrow = today.plusDays(1)
+        val endedYesterday = weightSummary(weeklyLoser, goalKg = 80.0, today = tomorrow, from = today.minusDays(29), to = today)
+
+        assertNotNull(endedYesterday.paceKgPerWeek)
+        assertNull(endedYesterday.projection)
     }
 
     @Test
-    fun noProjectionUnderAPaceOfFiveHundredthsOfAKilogramAWeek() {
-        assertNull(weightProjectionDate(trend(28, 80.0), -0.049, 79.0, today))
-        assertEquals(today.plusDays(140), weightProjectionDate(trend(28, 80.0), -0.05, 79.0, today))
-        assertNull(weightProjectionDate(trend(28, 80.0), null, 79.0, today))
+    fun noProjectionWhenTheLastWeighInIsOlderThanTwoWeeks() {
+        val daily = line(fromDaysAgo = 60, toDaysAgo = 15, every = 1, startKg = 90.0, kgPerWeek = -0.5)
+
+        assertNull(weightSummary(daily, goalKg = 80.0, today = today).projection)
+        // The same weigh-ins seen on the day of the last one do project
+        assertNotNull(weightSummary(daily, goalKg = 80.0, today = today.minusDays(15)).projection)
     }
 
     @Test
     fun noProjectionMoreThanTwoYearsAway() {
-        // 104 weeks is 728 days, inside the 731 days to 12 Dec 2028; 105 weeks is past it
-        assertEquals(today.plusDays(728), weightProjectionDate(trend(28, 80.0), -0.5, 28.0, today))
-        assertNull(weightProjectionDate(trend(28, 80.0), -0.5, 27.5, today))
-        // A pace that would take centuries
-        assertNull(weightProjectionDate(trend(28, 80.0), -0.05, 30.0, today))
+        val slow = line(fromDaysAgo = 28, toDaysAgo = 0, every = 1, startKg = 90.0, kgPerWeek = -0.06)
+
+        assertNotNull(weeklyPaceKg(weightTrend(slow), today))
+        assertNull(weightSummary(slow, goalKg = 70.0, today = today).projection)
     }
 
     @Test
     fun noProjectionWithoutWeighIns() {
-        assertNull(weightProjectionDate(emptyList(), -0.5, 75.0, today))
+        assertNull(weightProjectionDate(emptyList(), WeightPace(-0.5, false), 75.0, today, today))
     }
 
     @Test
@@ -195,6 +261,72 @@ class WeightTrendTests {
         assertEquals("At this pace: around 14 Mar", weightProjectionText(LocalDate.of(2027, 3, 14), march))
         // A day in another year names its year
         assertEquals("At this pace: around 20 Feb 2027", weightProjectionText(LocalDate.of(2027, 2, 20), today))
+    }
+
+    // ----- The trend is one number, whatever the range
+
+    @Test
+    fun theTrendIsTheSameOnEveryRangeChipOnTheSameDay() {
+        val history = line(fromDaysAgo = 400, toDaysAgo = 1, every = 7, startKg = 95.0, kgPerWeek = -0.4)
+        val chips = listOf(
+            WeightTimeInterval.LAST_30_DAYS, WeightTimeInterval.LAST_3_MONTHS, WeightTimeInterval.LAST_6_MONTHS,
+            WeightTimeInterval.ONE_YEAR, WeightTimeInterval.ALL_TIME
+        )
+        val trends = chips.map { chip ->
+            val (from, to) = chip.dateRange(today, today, today)
+            weightSummary(history, goalKg = 80.0, today = today, from = from, to = to).currentKg!!
+        }
+
+        assertEquals(weightTrend(history).last().trendKg, trends.first(), 1e-9)
+        assertTrue(trends.toString(), trends.all { it == trends.first() })
+    }
+
+    @Test
+    fun theChangeRunsFromTheTrendOnTheRangesFirstDayToItsLast() {
+        val history = line(fromDaysAgo = 400, toDaysAgo = 1, every = 7, startKg = 95.0, kgPerWeek = -0.5)
+        // Weigh-ins 29 and 22 days back: the range's first day, 27 days back, has none
+        val from = today.minusDays(27)
+        val summary = weightSummary(history, goalKg = 80.0, today = today, from = from, to = today)
+        val trend = weightTrend(history)
+
+        // The range's first day has no weigh-in: the trend on it is carried from the one before
+        assertEquals(trend.last { !it.date.isAfter(from) }.trendKg, summary.startKg!!, 1e-9)
+        assertEquals(trend.last().trendKg, summary.currentKg!!, 1e-9)
+        // About 4 weeks at 0.5 kg a week, as the scale says; the old trend read -0.45 here
+        assertEquals(-2.0, summary.changeKg!!, 1e-6)
+    }
+
+    @Test
+    fun whenTheFirstWeighInIsInsideTheRangeTheChangeStartsThere() {
+        val summary = weightSummary(weeklyLoser, goalKg = 80.0, today = today, from = today.minusDays(89), to = today)
+
+        assertEquals(90.0, summary.startKg!!, 1e-9)
+        assertEquals(88.434409 - 90.0, summary.changeKg!!, 1e-6)
+        assertEquals(88.0, summary.lastWeighInKg!!, 1e-9)
+    }
+
+    @Test
+    fun aRangeWithoutWeighInsHasNoChangeButKeepsTheTrend() {
+        val older = line(fromDaysAgo = 120, toDaysAgo = 60, every = 7, startKg = 90.0, kgPerWeek = -0.5)
+        val (from, to) = WeightTimeInterval.LAST_30_DAYS.dateRange(today, today, today)
+        val summary = weightSummary(older, goalKg = 80.0, today = today, from = from, to = to)
+
+        assertTrue(summary.trend.isEmpty())
+        assertNull(summary.changeKg)
+        assertEquals(weightTrend(older).last().trendKg, summary.currentKg!!, 1e-9)
+        assertNull(summary.paceKgPerWeek)
+        assertNull(summary.projection)
+    }
+
+    @Test
+    fun weighInsAfterTheRangesEndAreLeftOut() {
+        val history = line(fromDaysAgo = 60, toDaysAgo = 0, every = 1, startKg = 90.0, kgPerWeek = -0.5)
+        val to = today.minusDays(30)
+        val summary = weightSummary(history, goalKg = 80.0, today = today, from = today.minusDays(60), to = to)
+
+        assertEquals(to, summary.trend.last().date)
+        assertEquals(weightTrend(history.filter { !it.date.isAfter(to) }).last().trendKg, summary.currentKg!!, 1e-9)
+        assertEquals(WEIGHT_HISTORY_START, WeightTimeInterval.ALL_TIME.dateRange(today, today, today).first)
     }
 
     // ----- The pace in words
@@ -215,6 +347,12 @@ class WeightTrendTests {
         assertEquals("Steady", weightPaceText(0.04, isImperial = true))
         assertEquals("Steady", weightPaceValue(0.0, isImperial = true))
         assertEquals("+0.1 kg a week", weightPaceText(0.05, isImperial = false))
+    }
+
+    @Test
+    fun aPaceWithinTheSwingReadsSteadyWhateverItsSize() {
+        assertEquals("Steady", weightPaceText(-0.3, isImperial = false, steady = true))
+        assertEquals("Steady", weightPaceValue(-0.3, isImperial = true, steady = true))
     }
 
     @Test

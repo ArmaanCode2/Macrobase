@@ -2,6 +2,7 @@ package com.macrobase.app.feature.statistics
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.macrobase.app.feature.weight.weightSummary
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
 import com.macrobase.app.feature.weight.WEIGHT_GRAPH_EMPTY_TEXT
 import com.macrobase.app.feature.weight.WeightTrendChart
 import com.macrobase.app.feature.weight.WeightSummaryTiles
@@ -252,10 +253,12 @@ class StatisticsViewModel(
     }.flatMapLatest { p ->
         combine(
             getStatisticsUseCase.observeWeightStatistics(p.weightFrom, p.weightTo),
+            // Every weigh-in up to the range's end, for the trend, as the Weight screen reads them
+            getStatisticsUseCase.observeWeightStatistics(WEIGHT_HISTORY_START, p.weightTo),
             getStatisticsUseCase.observeNutritionConsistency(p.cFrom, p.cTo),
             macroAverages(p),
             preferencesRepository.observePreferences()
-        ) { weightStats, consistencyStats, macroStats, prefs ->
+        ) { weightStats, weightHistory, consistencyStats, macroStats, prefs ->
             StatisticsUiState(
                 weightInterval = p.wInt,
                 weightFromDate = p.weightFrom,
@@ -263,7 +266,7 @@ class StatisticsViewModel(
                 weightStats = weightStats,
                 unitSystem = prefs.unitSystem,
                 targetWeightKg = prefs.targetWeightKg,
-                weightSummary = weightSummary(weightStats.entries, prefs.targetWeightKg, p.today),
+                weightSummary = weightSummary(weightHistory.entries, prefs.targetWeightKg, p.today, p.weightFrom, p.weightTo),
                 consistencyInterval = p.cInt,
                 consistencyStats = consistencyStats,
                 macroInterval = p.mInt,

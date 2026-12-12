@@ -9,6 +9,8 @@ import com.macrobase.app.feature.weight.weightChangePercentText
 import com.macrobase.app.feature.weight.weightChangeTone
 import com.macrobase.app.feature.weight.weightChartDescription
 import com.macrobase.app.feature.weight.weightChartScale
+import com.macrobase.app.feature.weight.formatWeightDelta
+import com.macrobase.app.feature.weight.weightLastWeighInNote
 import com.macrobase.app.feature.weight.weightGoalLine
 import com.macrobase.app.feature.weight.weightPaceNote
 import com.macrobase.app.feature.weight.weightSummary
@@ -24,26 +26,49 @@ import java.time.LocalDate
 /** The weight tiles and chart that Stats and the Weight screen share (Phase 5, step 5.3). */
 class WeightChartTests {
 
-    private val day0 = LocalDate.of(2026, 11, 1)
+    private val day0 = LocalDate.of(2026, 11, 28)
     private val today = LocalDate.of(2026, 12, 12)
 
     private fun entry(daysIn: Long, kg: Double) = WeightEntry(date = day0.plusDays(daysIn), weightKg = kg)
 
-    /** 80, 79 and 78 kg a week apart, with a goal of 75 kg: a trend of 80, 79.9 and 79.71. */
+    /**
+     * 80, 79 and 78 kg a week apart up to today, with a goal of 75 kg: each weigh-in a week after
+     * the last moves the trend 1 - 0.9^7 of the way, a trend of 80, 79.478 and 78.707.
+     */
     private val falling = weightSummary(listOf(entry(14, 78.0), entry(0, 80.0), entry(7, 79.0)), goalKg = 75.0, today = today)
 
     // ----- The figures behind the tiles
 
     @Test
-    fun theTilesDescribeTheTrendFromTheFirstWeighInToNow() {
+    fun theTilesDescribeTheTrendFromTheRangesStartToItsEnd() {
         assertEquals(80.0, falling.startKg!!, 1e-9)
-        assertEquals(79.71, falling.currentKg!!, 1e-9)
-        assertEquals(-0.29, falling.changeKg!!, 1e-9)
-        assertEquals(-0.3625, falling.changePercent!!, 1e-9)
-        assertEquals(-0.145, falling.paceKgPerWeek!!, 1e-9)
-        // 4.71 kg at 0.145 kg a week: 227.4 days
-        assertEquals(today.plusDays(227), falling.projection)
+        assertEquals(78.707065, falling.currentKg!!, 1e-6)
+        assertEquals(-1.292935, falling.changeKg!!, 1e-6)
+        assertEquals(-1.616169, falling.changePercent!!, 1e-6)
+        // The weigh-ins' own slope, not the trend's
+        assertEquals(-1.0, falling.paceKgPerWeek!!, 1e-9)
+        assertFalse(falling.pace!!.isSteady)
+        // 3.71 kg from the trend at 1 kg a week: 26 days after today's weigh-in
+        assertEquals(today.plusDays(26), falling.projection)
         assertEquals(WeightChangeTone.TOWARD_GOAL, weightChangeTone(falling.startKg, falling.currentKg, falling.goalKg))
+    }
+
+    @Test
+    fun theTrendTileNotesTheLastWeighInInTheUsersUnit() {
+        assertEquals(78.0, falling.lastWeighInKg!!, 0.0)
+        assertEquals("Last 78.0 kg", weightLastWeighInNote(falling, isImperial = false))
+        assertEquals("Last 172.0 lb", weightLastWeighInNote(falling, isImperial = true))
+        assertEquals("", weightLastWeighInNote(WeightSummary(today = today), isImperial = false))
+    }
+
+    @Test
+    fun aChangeUnderFiveHundredthsOfAKilogramHasNoArrow() {
+        assertEquals("0.0 kg", formatWeightDelta(-0.04, isImperial = false))
+        assertEquals("0.0 kg", formatWeightDelta(0.0, isImperial = false))
+        // 0.04 kg is 0.09 lb: still no change
+        assertEquals("0.1 lb", formatWeightDelta(0.04, isImperial = true))
+        assertEquals("${Char(0x2193)} 0.1 kg", formatWeightDelta(-0.05, isImperial = false))
+        assertEquals("${Char(0x2191)} 1.5 kg", formatWeightDelta(1.5, isImperial = false))
     }
 
     @Test
@@ -66,12 +91,14 @@ class WeightChartTests {
 
     @Test
     fun theTileNotesReadAsAShareAndAPerWeek() {
-        assertEquals("0.4%", weightChangePercentText(falling.changePercent))
+        assertEquals("1.6%", weightChangePercentText(falling.changePercent))
         assertEquals("", weightChangePercentText(null))
         assertEquals("a week", weightPaceNote(-0.4))
         // "Steady" and no pace carry no note
         assertEquals("", weightPaceNote(0.04))
         assertEquals("", weightPaceNote(null))
+        // A pace within the weigh-ins' swing reads "Steady", with no note
+        assertEquals("", weightPaceNote(-0.3, steady = true))
     }
 
     @Test
@@ -148,11 +175,11 @@ class WeightChartTests {
     @Test
     fun theChartIsDescribedInOneLine() {
         assertEquals(
-            "Weight, 3 weigh-ins from 1 Nov to 15 Nov, trend 79.7 kg, -0.1 kg a week, goal 75.0 kg",
+            "Weight, 3 weigh-ins from 28 Nov to 12 Dec, trend 78.7 kg, -1.0 kg a week, goal 75.0 kg",
             weightChartDescription(falling, isImperial = false)
         )
         assertEquals(
-            "Weight, 1 weigh-in on 1 Nov, 80.0 kg",
+            "Weight, 1 weigh-in on 28 Nov, 80.0 kg",
             weightChartDescription(weightSummary(listOf(entry(0, 80.0)), null, today), isImperial = false)
         )
         assertEquals("Weight, no weigh-ins", weightChartDescription(WeightSummary(today = today), isImperial = false))
