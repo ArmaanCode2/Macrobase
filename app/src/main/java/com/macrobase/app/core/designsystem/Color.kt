@@ -107,6 +107,13 @@ object AppColors {
     val ChartLine = Color(0xFF7FDC48)
     val ChartArea = Color(0x1A7FDC48)       // rgba(127,220,72,0.10)
     val ChartGrid = Color(0x29FFFFFF)       // White at 16%
+    // The calories chart's bars, one for each heatmap category in that category's hue, each at
+    // least 3:1 against a panel (#050505) as a graphic must be. The heatmap's cells keep the
+    // calendar colours above, which a thin bar would lose against the panel (1.62:1 and 2.36:1).
+    val ChartBarUnder = Color(0xFF31723F)   // Under budget, CalendarGreenSubtle's hue: 3.50:1
+    val ChartBarOn = Color(0xFF3CB956)      // On target, as CalendarGreenOptimal: 8.02:1
+    val ChartBarOver = Color(0xFF75731F)    // Moderately over, as CalendarRedWarning: 4.10:1
+    val ChartBarHigh = Color(0xFFA74833)    // High over target, CalendarRedAlert's hue: 3.51:1
     val FabInk = Color(0xFF06200C)
     val AvatarInk = Color(0xFFA6F2AE)
     val AvatarFill = Color(0xFF0B120D)

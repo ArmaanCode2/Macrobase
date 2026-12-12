@@ -3,6 +3,23 @@ package com.macrobase.app
 import com.macrobase.app.core.config.CalendarPerformanceConfig
 import com.macrobase.app.core.config.CalendarPerformanceConfig.PerformanceCategory
 import com.macrobase.app.domain.model.HeatmapCellData
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import com.macrobase.app.core.designsystem.AppColors
+import com.macrobase.app.feature.statistics.CALORIE_IN_PROGRESS_FILL_ALPHA
+import com.macrobase.app.feature.statistics.CalorieInProgressOutline
+import com.macrobase.app.feature.statistics.CalorieTargetStep
+import com.macrobase.app.feature.statistics.InProgressBarShape
+import com.macrobase.app.feature.statistics.calorieAxisCap
+import com.macrobase.app.feature.statistics.calorieAxisDateLabel
+import com.macrobase.app.feature.statistics.calorieBarColor
+import com.macrobase.app.feature.statistics.calorieBarIsClipped
+import com.macrobase.app.feature.statistics.calorieInProgressBar
+import com.macrobase.app.feature.statistics.calorieTargetSteps
+import com.macrobase.app.feature.statistics.calorieTooltipLines
+import com.macrobase.app.feature.statistics.caloriesChartTopPadding
+import com.macrobase.app.feature.statistics.nearestRankPercentile
 import com.macrobase.app.feature.statistics.CaloriesAxis
 import com.macrobase.app.feature.statistics.ConsistencyInterval
 import com.macrobase.app.feature.statistics.calorieAverage
@@ -104,13 +121,42 @@ class CaloriesChartTests {
         val bars = weeklyCalorieBars(cells, today)
 
         assertEquals(listOf(0, 2), bars.map { it.slot })
-        assertEquals(listOf(1500.0, 2000.0), bars.map { it.calories })
-        assertEquals(listOf(2, 2), bars.map { it.loggedDays })
+        // This week: today's 1,800 so far is left out, so its bar is Sunday's 2,200 alone
+        assertEquals(listOf(1500.0, 2200.0), bars.map { it.calories })
+        assertEquals(listOf(2, 1), bars.map { it.loggedDays })
         assertEquals(listOf(LocalDate.of(2026, 11, 26), LocalDate.of(2026, 12, 6)), bars.map { it.start })
         assertEquals(listOf(LocalDate.of(2026, 11, 28), today), bars.map { it.end })
         assertEquals(listOf(false, true), bars.map { it.inProgress })
-        assertEquals(listOf(PerformanceCategory.UNDER_BUDGET, PerformanceCategory.OPTIMAL_TARGET), bars.map { it.category })
+        assertEquals(listOf(PerformanceCategory.UNDER_BUDGET, PerformanceCategory.MODERATE_OVER), bars.map { it.category })
         assertEquals(3, caloriesChart(cells, weekly = true, today = today).slots)
+    }
+
+    // Today is only part of a day: it would colour the week under budget every morning
+    @Test
+    fun todaysPartialTotalCountsInNeitherTheWeeksAverageNorItsColour() {
+        val week = days(LocalDate.of(2026, 12, 6), 2000.0, 2000.0, 0.0, 0.0, 0.0, 0.0, 300.0)
+        val bar = weeklyCalorieBars(week, today).single()
+
+        assertEquals(2000.0, bar.calories, 1e-9)
+        assertEquals(PerformanceCategory.OPTIMAL_TARGET, bar.category)
+        assertEquals(2, bar.loggedDays)
+        assertTrue(bar.inProgress)
+    }
+
+    @Test
+    fun aWeekWithOnlyTodayLoggedShowsTodaySoFar() {
+        val week = days(LocalDate.of(2026, 12, 6), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 600.0)
+        val bar = weeklyCalorieBars(week, today).single()
+
+        assertEquals(600.0, bar.calories, 1e-9)
+        assertEquals(0, bar.loggedDays)
+        assertTrue(bar.inProgress)
+        assertEquals(listOf("Week of 6 Dec", "600 kcal so far", "of 2,000"), calorieTooltipLines(bar, weekly = true))
+        assertNull(calorieAverage(week, today))
+        assertEquals(
+            "Calories per day by week, 1 year, only today so far of 2,000",
+            caloriesChartDescription(caloriesChart(week, weekly = true, today = today), "1 year")
+        )
     }
 
     @Test
@@ -134,12 +180,16 @@ class CaloriesChartTests {
 
     // ----- The lines
 
+    // The Averages view leaves today out on purpose; the line does too, and today's bar still shows
     @Test
-    fun theAverageIsOfTheLoggedDaysTodayIncludedOnceItHasFood() {
+    fun theAverageIsOfTheLoggedDaysThatHaveEndedTodayLeftOut() {
         val cells = days(LocalDate.of(2026, 12, 9), 2000.0, 0.0, 1600.0, 900.0) + cell(today.plusDays(1), 0.0)
 
-        assertEquals(1500.0, calorieAverage(cells)!!, 1e-9)
-        assertNull(calorieAverage(days(LocalDate.of(2026, 12, 9), 0.0, 0.0)))
+        assertEquals(1800.0, calorieAverage(cells, today)!!, 1e-9)
+        assertEquals(1800.0, caloriesChart(cells, weekly = false, today = today).average!!, 1e-9)
+        assertEquals(900.0, dailyCalorieBars(cells, today).last().calories, 0.0)
+        assertNull(calorieAverage(days(LocalDate.of(2026, 12, 9), 0.0, 0.0), today))
+        assertNull(calorieAverage(days(today, 900.0), today))
     }
 
     @Test
@@ -153,6 +203,47 @@ class CaloriesChartTests {
         assertEquals(1800.0, calorieTarget(cells)!!, 0.0)
         assertNull(calorieTarget(listOf(cell(LocalDate.of(2026, 12, 10), 1500.0, goal = 0.0))))
         assertNull(calorieTarget(emptyList()))
+    }
+
+    @Test
+    fun aSingleGoalOverTheRangeIsOneFlatTargetLine() {
+        val cells = days(LocalDate.of(2026, 12, 8), 1800.0, 0.0, 2500.0, 1000.0, 500.0) + cell(today.plusDays(1), 0.0)
+
+        assertEquals(listOf(CalorieTargetStep(0, 6, 2000.0)), caloriesChart(cells, weekly = false, today = today).targetSteps)
+    }
+
+    // Bars are coloured by their own day's goal; one line at today's goal would contradict them
+    @Test
+    fun aGoalThatChangedWithinTheRangeIsATargetLineInSteps() {
+        val cells = listOf(
+            cell(LocalDate.of(2026, 12, 8), 2100.0, goal = 2000.0),
+            cell(LocalDate.of(2026, 12, 9), 0.0, goal = 2000.0),
+            cell(LocalDate.of(2026, 12, 10), 1700.0, goal = 1800.0),
+            cell(LocalDate.of(2026, 12, 11), 1750.0, goal = 1800.0),
+            cell(today, 400.0, goal = 1800.0),
+            // Tomorrow carries today's goal to the end of the line
+            cell(today.plusDays(1), 0.0, goal = 0.0)
+        )
+
+        assertEquals(
+            listOf(CalorieTargetStep(0, 2, 2000.0), CalorieTargetStep(2, 6, 1800.0)),
+            calorieTargetSteps(cells, weekly = false, today = today)
+        )
+        assertEquals(1800.0, calorieTarget(cells)!!, 0.0)
+    }
+
+    @Test
+    fun aWeeksPieceOfTheTargetIsTheGoalItsBarIsJudgedAgainst() {
+        // Last week at 2,000; this week 1,800, with today out of the bar's goal as out of its kcal
+        val cells = (0L..6L).map { cell(LocalDate.of(2026, 11, 29).plusDays(it), 2000.0, goal = 2000.0) } +
+            (0L..5L).map { cell(LocalDate.of(2026, 12, 6).plusDays(it), 1800.0, goal = 1800.0) } +
+            cell(today, 500.0, goal = 1700.0)
+
+        assertEquals(
+            listOf(CalorieTargetStep(0, 1, 2000.0), CalorieTargetStep(1, 2, 1800.0)),
+            calorieTargetSteps(cells, weekly = true, today = today)
+        )
+        assertEquals(weeklyCalorieBars(cells, today).map { it.goal }, calorieTargetSteps(cells, weekly = true, today = today).map { it.goal })
     }
 
     @Test
@@ -191,6 +282,34 @@ class CaloriesChartTests {
         assertTrue(chart.axis.max >= 2000.0)
     }
 
+    // One mis-logged 12,000 kcal day must not squash a month of 2,000 kcal days to the floor
+    @Test
+    fun oneMisLoggedDayIsClippedInsteadOfFlatteningTheChart() {
+        val kcal = DoubleArray(29) { 2000.0 } + 12000.0
+        val cells = days(today.minusDays(30), *kcal)
+        val chart = caloriesChart(cells, weekly = false, today = today)
+
+        assertEquals(2000.0, nearestRankPercentile(kcal.toList(), 0.95)!!, 0.0)
+        assertEquals(2500.0, calorieAxisCap(kcal.toList(), goal = 2000.0)!!, 0.0)
+        assertEquals(CaloriesAxis(1000.0, 3), chart.axis)
+        assertTrue(calorieBarIsClipped(12000.0, chart.axis.max))
+        assertFalse(calorieBarIsClipped(2000.0, chart.axis.max))
+        // A 2,000 kcal day stands two thirds of the plot high, not a sixth
+        assertEquals(2f / 3f, calorieBarHeight(2000.0, chart.axis.max, 1f), 0.001f)
+    }
+
+    @Test
+    fun theCapReachesTheGoalAndLeavesUsualRangesAlone() {
+        // A goal above every bar: the axis still reaches it
+        assertEquals(3125.0, calorieAxisCap(listOf(1000.0, 1200.0), goal = 2500.0)!!, 0.0)
+        assertNull(calorieAxisCap(emptyList(), goal = 2000.0))
+        // An ordinary month: nothing is clipped
+        val cells = days(today.minusDays(5), 1800.0, 2300.0, 2600.0, 1500.0, 2100.0)
+        val chart = caloriesChart(cells, weekly = false, today = today)
+        assertTrue(chart.bars.none { calorieBarIsClipped(it.calories, chart.axis.max) })
+        assertEquals(3000.0, chart.axis.max, 0.0)
+    }
+
     @Test
     fun aBarsHeightIsItsShareOfTheAxis() {
         assertEquals(50f, calorieBarHeight(1000.0, 2000.0, 100f), 0.001f)
@@ -205,6 +324,107 @@ class CaloriesChartTests {
         assertEquals(20f, calorieBarWidth(10, 300f, minWidth = 1f, maxWidth = 40f), 0.001f)
         assertEquals(14f, calorieBarWidth(10, 300f, minWidth = 1f, maxWidth = 14f), 0.001f)
         assertEquals(1f, calorieBarWidth(366, 200f, minWidth = 1f, maxWidth = 14f), 0.001f)
+    }
+
+    // At 1.3x font the unit and the top gridline's label ran together
+    @Test
+    fun theRoomAboveThePlotGrowsWithTheLabelSoTheUnitAndTheTopLabelNeverMeet() {
+        for (labelHeight in listOf(12f, 15.6f, 24f)) {
+            val top = caloriesChartTopPadding(labelHeight, gap = 2f)
+            // The unit spans 0 to its height; the top gridline's label is centred on the plot's top
+            assertTrue("$labelHeight", top - labelHeight / 2f >= labelHeight + 2f - 0.001f)
+        }
+        assertEquals(20f, caloriesChartTopPadding(12f, gap = 2f), 0.001f)
+    }
+
+    @Test
+    fun overSixMonthsAndAYearTheEndsNameTheirYearWhenTheRangeCrossesOne() {
+        val yearAgo = LocalDate.of(2025, 12, 14)
+
+        assertEquals("14 Dec 2025", calorieAxisDateLabel(yearAgo, weekly = true, today = today))
+        assertEquals("12 Dec", calorieAxisDateLabel(today, weekly = true, today = today))
+        // Within one year, no year
+        assertEquals("14 Jun", calorieAxisDateLabel(LocalDate.of(2026, 6, 14), weekly = true, today = today))
+        assertEquals("14 Nov", calorieAxisDateLabel(LocalDate.of(2026, 11, 14), weekly = false, today = today))
+    }
+
+    // ----- Colours: each at least 3:1 against the panel, as a graphic must be
+
+    private fun contrast(a: Color, b: Color): Double {
+        val la = a.luminance().toDouble()
+        val lb = b.luminance().toDouble()
+        return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+    }
+
+    private fun hue(c: Color): Double {
+        val max = maxOf(c.red, c.green, c.blue)
+        val min = minOf(c.red, c.green, c.blue)
+        val d = (max - min).toDouble()
+        val h = when (max) {
+            c.red -> ((c.green - c.blue) / d) % 6.0
+            c.green -> (c.blue - c.red) / d + 2.0
+            else -> (c.red - c.green) / d + 4.0
+        } * 60.0
+        return if (h < 0) h + 360.0 else h
+    }
+
+    /** The panel the chart sits on: its fill over the black canvas, #050505. */
+    private val panel = AppColors.PanelFill.compositeOver(AppColors.Background)
+
+    private val categories = listOf(
+        PerformanceCategory.UNDER_BUDGET, PerformanceCategory.OPTIMAL_TARGET,
+        PerformanceCategory.MODERATE_OVER, PerformanceCategory.HIGH_OVER_TARGET
+    )
+
+    @Test
+    fun eachBarColourIsItsHeatmapCategorysHueAtThreeToOneOrMore() {
+        // Under 3.50, on 8.02, moderately over 4.10, high over 3.51 (the heatmap's own 1.62 and
+        // 2.36 for under and high over were too faint for a thin bar)
+        val expected = listOf(3.50, 8.02, 4.10, 3.51)
+        categories.forEachIndexed { i, category ->
+            val bar = calorieBarColor(category)
+            val heatmap = CalendarPerformanceConfig.getColorForCategory(category)
+            assertEquals("$category", expected[i], contrast(bar, panel), 0.03)
+            assertTrue("$category", contrast(bar, panel) >= 3.0)
+            assertEquals("$category hue", hue(heatmap), hue(bar), 1.5)
+        }
+        assertEquals(1.62, contrast(AppColors.CalendarGreenSubtle, panel), 0.03)
+        assertEquals(2.36, contrast(AppColors.CalendarRedAlert, panel), 0.03)
+        // Under budget stays clearly darker than on target, as on the heatmap
+        assertTrue(AppColors.ChartBarUnder.luminance() < AppColors.ChartBarOn.luminance() / 2f)
+    }
+
+    @Test
+    fun todaysOutlineStandsOutFromThePanelAndFromEveryBarsLightFill() {
+        assertTrue(contrast(CalorieInProgressOutline, panel) >= 3.0)
+        for (category in categories) {
+            val fill = calorieBarColor(category).copy(alpha = CALORIE_IN_PROGRESS_FILL_ALPHA).compositeOver(panel)
+            assertTrue("$category: ${contrast(CalorieInProgressOutline, fill)}", contrast(CalorieInProgressOutline, fill) >= 3.0)
+        }
+    }
+
+    // About 260 dp of plot over 90 days: bars under 2 dp wide
+    @Test
+    fun todaysOutlineIsNeverThinnerThanOneDpAndLeavesItsFillShowing() {
+        val ninetyDays = calorieBarWidth(90, 260f, minWidth = 1f, maxWidth = 14f)
+        val shape = calorieInProgressBar(ninetyDays, minOutline = 1f, maxOutline = 1.5f, minFill = 1f)
+
+        assertTrue(ninetyDays < 2f)
+        assertEquals(1f, shape.outline, 0.001f)
+        assertEquals(3f, shape.width, 0.001f)
+        // Still inside its slot, clear of the bar beside it
+        assertTrue(shape.width / 2f + ninetyDays / 2f < 260f / 90f)
+        // Thirty days on a wider plot: the bar keeps its width, the outline a quarter of it up to 1.5 dp
+        val thirty = calorieBarWidth(30, 300f, minWidth = 1f, maxWidth = 14f)
+        assertEquals(InProgressBarShape(thirty, 1.5f), calorieInProgressBar(thirty, 1f, 1.5f, 1f))
+    }
+
+    @Test
+    fun theLinesDarkEdgeSetsThemApartFromEveryBar() {
+        // The target and average lines are drawn over a 1 dp edge of the canvas colour
+        assertTrue(contrast(AppColors.TextSecondary, AppColors.Background) >= 3.0)
+        assertTrue(contrast(AppColors.ChartLine, AppColors.Background) >= 3.0)
+        for (category in categories) assertTrue("$category", contrast(AppColors.Background, calorieBarColor(category)) >= 3.0)
     }
 
     // ----- What a screen reader says

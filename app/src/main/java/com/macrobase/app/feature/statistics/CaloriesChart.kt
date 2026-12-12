@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -37,6 +39,7 @@ import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.domain.model.HeatmapCellData
 import java.time.LocalDate
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -51,14 +54,18 @@ internal data class CalorieBar(
     val start: LocalDate,
     /** The day, or the week's last day in the range. */
     val end: LocalDate,
-    /** The day's kcal, or the week's average of its logged days. */
+    /**
+     * The day's kcal, or the week's average of its logged days that have ended; for a week whose
+     * only logged day is today, today's kcal so far.
+     */
     val calories: Double,
-    /** The day's goal, or the average goal of the week's logged days. */
+    /** The day's goal, or the average goal of the days the week's average is of. */
     val goal: Double,
     /** The heatmap's category for the day, or for the week's average against its goal. */
     val category: PerformanceCategory,
-    /** Today, or the week holding today: still being logged, so drawn outlined. */
+    /** Today, or the week holding today: still being logged, so drawn lighter inside an outline. */
     val inProgress: Boolean,
+    /** The days behind the bar: 1 for a day; for a week, its logged days that have ended. */
     val loggedDays: Int
 )
 
@@ -70,6 +77,12 @@ internal data class CaloriesAxis(val step: Double, val lines: Int) {
     fun label(line: Int): String = statsWholeNumber(step * line)
 }
 
+/**
+ * A run of the chart's places that share one goal, from [fromSlot] up to, not including,
+ * [toSlot]: a piece of the target line.
+ */
+internal data class CalorieTargetStep(val fromSlot: Int, val toSlot: Int, val goal: Double)
+
 /** What the calories chart draws for a range. */
 internal data class CaloriesChart(
     /** One bar a week (6 months, 1 year) instead of one a day. */
@@ -77,13 +90,18 @@ internal data class CaloriesChart(
     /** The places along the chart: the range's days, or its weeks. */
     val slots: Int,
     val bars: List<CalorieBar>,
-    /** The latest day's goal, where the target line is drawn; null without one. */
+    /** The latest day's goal; null without one, and then no target line is drawn. */
     val target: Double?,
-    /** The average of the logged days; null when none is logged. */
+    /** The average of the logged days that have ended (today left out); null when none is logged. */
     val average: Double?,
     val axis: CaloriesAxis,
     val from: LocalDate,
-    val to: LocalDate
+    val to: LocalDate,
+    /**
+     * The target line: one step when the goal stayed the same over the range, a step for each
+     * goal when it changed, so each bar sits against the goal it is coloured by.
+     */
+    val targetSteps: List<CalorieTargetStep> = emptyList()
 )
 
 /** "6 months" and "1 year" show one bar a week; "30 days" and "90 days" one a day. */
@@ -99,7 +117,10 @@ internal fun heatmapWeekStart(date: LocalDate): LocalDate = date.minusDays((date
  */
 private fun HeatmapCellData.isLoggedDay(): Boolean = isEligible && caloriesLogged > 0.0
 
-/** One bar for each logged day of [cells], in the heatmap's colour for that day. Future and empty days have none. */
+/** A logged day that has ended: today's total is only partial, so averages leave it out. */
+private fun HeatmapCellData.isFinishedLoggedDay(today: LocalDate): Boolean = isLoggedDay() && date != today
+
+/** One bar for each logged day of [cells], in the heatmap's category for that day. Future and empty days have none. */
 internal fun dailyCalorieBars(cells: List<HeatmapCellData>, today: LocalDate): List<CalorieBar> =
     cells.mapIndexedNotNull { slot, cell ->
         if (!cell.isLoggedDay()) {
@@ -118,39 +139,107 @@ internal fun dailyCalorieBars(cells: List<HeatmapCellData>, today: LocalDate): L
         }
     }
 
+/** The range's weeks, Sunday to Saturday as the heatmap's columns, oldest first. */
+private fun weeksOf(cells: List<HeatmapCellData>): Collection<List<HeatmapCellData>> =
+    cells.groupBy { heatmapWeekStart(it.date) }.toSortedMap().values
+
+/**
+ * The bar of one week, or null when it has no logged day: the average of its logged days that have
+ * ended, coloured as a heatmap day with that average against the average of their goals. Today's
+ * partial total counts in neither. A week whose only logged day is today shows today so far.
+ */
+private fun weekBar(slot: Int, week: List<HeatmapCellData>, today: LocalDate): CalorieBar? {
+    val finished = week.filter { it.isFinishedLoggedDay(today) }
+    val inProgress = week.any { it.date == today }
+    if (finished.isEmpty()) {
+        val todayCell = week.firstOrNull { it.date == today && it.isLoggedDay() } ?: return null
+        return CalorieBar(
+            slot = slot,
+            start = week.first().date,
+            end = week.last().date,
+            calories = todayCell.caloriesLogged,
+            goal = todayCell.dailyGoalCalories,
+            category = todayCell.category,
+            inProgress = true,
+            loggedDays = 0
+        )
+    }
+    val average = finished.map { it.caloriesLogged }.average()
+    val goal = finished.map { it.dailyGoalCalories }.average()
+    return CalorieBar(
+        slot = slot,
+        start = week.first().date,
+        end = week.last().date,
+        calories = average,
+        goal = goal,
+        category = CalendarPerformanceConfig.evaluatePerformance(average, goal),
+        inProgress = inProgress,
+        loggedDays = finished.size
+    )
+}
+
 /**
  * One bar for each Sunday-to-Saturday week of [cells] with a logged day: the average of its logged
- * days, coloured as a heatmap day with that average against the average of their goals. A week
- * with no logged day has no bar but keeps its place.
+ * days that have ended, coloured as a heatmap day with that average against the average of their
+ * goals (see [weekBar]). A week with no logged day has no bar but keeps its place.
  */
 internal fun weeklyCalorieBars(cells: List<HeatmapCellData>, today: LocalDate): List<CalorieBar> =
-    cells.groupBy { heatmapWeekStart(it.date) }
-        .toSortedMap()
-        .values
-        .mapIndexedNotNull { slot, week ->
-            val logged = week.filter { it.isLoggedDay() }
-            if (logged.isEmpty()) return@mapIndexedNotNull null
-            val average = logged.map { it.caloriesLogged }.average()
-            val goal = logged.map { it.dailyGoalCalories }.average()
-            CalorieBar(
-                slot = slot,
-                start = week.first().date,
-                end = week.last().date,
-                calories = average,
-                goal = goal,
-                category = CalendarPerformanceConfig.evaluatePerformance(average, goal),
-                inProgress = week.any { it.date == today },
-                loggedDays = logged.size
-            )
-        }
+    weeksOf(cells).mapIndexedNotNull { slot, week -> weekBar(slot, week, today) }
 
-/** The average kcal of the logged days of [cells] (today too once it has food), or null when none is. */
-internal fun calorieAverage(cells: List<HeatmapCellData>): Double? =
-    cells.filter { it.isLoggedDay() }.map { it.caloriesLogged }.takeIf { it.isNotEmpty() }?.average()
+/**
+ * The average kcal of the logged days of [cells] that have ended, or null when none is. Today is
+ * left out, as the Averages view leaves it out: a half-eaten day would pull the line down.
+ */
+internal fun calorieAverage(cells: List<HeatmapCellData>, today: LocalDate): Double? =
+    cells.filter { it.isFinishedLoggedDay(today) }.map { it.caloriesLogged }.takeIf { it.isNotEmpty() }?.average()
 
 /** The goal of the latest day of [cells] that is not still to come, or null without one. */
 internal fun calorieTarget(cells: List<HeatmapCellData>): Double? =
     cells.lastOrNull { !it.isFuture }?.dailyGoalCalories?.takeIf { it > 0.0 }
+
+/**
+ * The goal of each of the chart's places: a day's own goal, or for a week the goal its bar is
+ * judged against (the average of the days its bar is of), or else the average goal of its days so
+ * far. A place without one, a day still to come say, takes the goal of the place before it (the
+ * first ones that of the first place with one). All null when no day has a goal.
+ */
+internal fun calorieSlotGoals(cells: List<HeatmapCellData>, weekly: Boolean, today: LocalDate): List<Double?> {
+    val raw: List<Double?> = if (!weekly) {
+        cells.map { cell -> cell.dailyGoalCalories.takeIf { !cell.isFuture && it > 0.0 } }
+    } else {
+        weeksOf(cells).mapIndexed { slot, week ->
+            weekBar(slot, week, today)?.goal?.takeIf { it > 0.0 }
+                ?: week.filter { !it.isFuture && it.dailyGoalCalories > 0.0 }
+                    .map { it.dailyGoalCalories }
+                    .takeIf { it.isNotEmpty() }
+                    ?.average()
+        }
+    }
+    var carried: Double = raw.firstOrNull { it != null } ?: return raw.map { null }
+    return raw.map { goal ->
+        if (goal != null) carried = goal
+        carried
+    }
+}
+
+/**
+ * The target line in steps: one run of places for each goal in turn ([calorieSlotGoals]). One step
+ * over every place when the goal did not change within the range.
+ */
+internal fun calorieTargetSteps(cells: List<HeatmapCellData>, weekly: Boolean, today: LocalDate): List<CalorieTargetStep> {
+    val steps = mutableListOf<CalorieTargetStep>()
+    calorieSlotGoals(cells, weekly, today).forEachIndexed { slot, goal ->
+        if (goal == null) return@forEachIndexed
+        val last = steps.lastOrNull()
+        // Under half a kcal apart is the same goal, an average that did not come out exact
+        if (last != null && last.toSlot == slot && abs(last.goal - goal) < 0.5) {
+            steps[steps.lastIndex] = last.copy(toSlot = slot + 1)
+        } else {
+            steps += CalorieTargetStep(slot, slot + 1, goal)
+        }
+    }
+    return steps
+}
 
 /** Round steps for the kcal axis. */
 private val CALORIE_AXIS_STEPS = listOf(100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 2500.0, 5000.0, 10000.0)
@@ -168,6 +257,33 @@ internal fun caloriesAxis(highest: Double): CaloriesAxis {
     return CaloriesAxis(ceil(top / 3.0 / 10000.0) * 10000.0, 3)
 }
 
+/** The share of bars the axis is sized for: one day logged ten times over does not set it. */
+internal const val CALORIE_AXIS_PERCENTILE = 0.95
+
+/** How far above the usual bars and the goal the axis may reach. */
+internal const val CALORIE_AXIS_HEADROOM = 1.25
+
+/** The [percentile] of [values] by nearest rank (0.95: the value 95% of them are at or under); null for none. */
+internal fun nearestRankPercentile(values: List<Double>, percentile: Double): Double? {
+    if (values.isEmpty()) return null
+    val sorted = values.sorted()
+    val rank = ceil(percentile * sorted.size).roundToInt().coerceIn(1, sorted.size)
+    return sorted[rank - 1]
+}
+
+/**
+ * The most kcal the axis is sized for: the larger of [goal] and the [CALORIE_AXIS_PERCENTILE] of
+ * [barCalories], with [CALORIE_AXIS_HEADROOM] above it, so one mis-logged day does not flatten
+ * every other bar. Bars above the axis are drawn clipped ([calorieBarIsClipped]). Null without bars.
+ */
+internal fun calorieAxisCap(barCalories: List<Double>, goal: Double?): Double? {
+    val usual = nearestRankPercentile(barCalories, CALORIE_AXIS_PERCENTILE) ?: return null
+    return maxOf(usual, goal ?: 0.0) * CALORIE_AXIS_HEADROOM
+}
+
+/** Whether a bar of [calories] is taller than the axis up to [axisMax]: drawn to the top, with a marker over it. */
+internal fun calorieBarIsClipped(calories: Double, axisMax: Double): Boolean = axisMax > 0.0 && calories > axisMax
+
 /** A bar's height for [calories] on an axis up to [axisMax], over a plot [plotHeight] tall. */
 internal fun calorieBarHeight(calories: Double, axisMax: Double, plotHeight: Float): Float =
     if (axisMax <= 0.0) 0f else ((calories / axisMax).coerceIn(0.0, 1.0) * plotHeight).toFloat()
@@ -176,17 +292,69 @@ internal fun calorieBarHeight(calories: Double, axisMax: Double, plotHeight: Flo
 internal fun calorieSlotCenter(slot: Int, slots: Int, plotLeft: Float, plotWidth: Float): Float =
     plotLeft + (slot + 0.5f) / slots.coerceAtLeast(1) * plotWidth
 
+/** Where [slot] of [slots] starts across a plot from [plotLeft], [plotWidth] wide ([slots] for the right end). */
+internal fun calorieSlotEdge(slot: Int, slots: Int, plotLeft: Float, plotWidth: Float): Float =
+    plotLeft + slot.toFloat() / slots.coerceAtLeast(1) * plotWidth
+
 /** A bar's width: two thirds of its slot, between [minWidth] and [maxWidth]. */
 internal fun calorieBarWidth(slots: Int, plotWidth: Float, minWidth: Float, maxWidth: Float): Float =
     (plotWidth / slots.coerceAtLeast(1) * 2f / 3f).coerceIn(minWidth, maxWidth)
+
+/** How strongly the bar still being logged is filled, inside its outline. */
+internal const val CALORIE_IN_PROGRESS_FILL_ALPHA = 0.35f
+
+/** The bar still being logged: its [width] and its [outline]'s width. */
+internal data class InProgressBarShape(val width: Float, val outline: Float)
+
+/**
+ * The bar still being logged, for bars [barWidth] wide: an outline a quarter of the bar, never
+ * under [minOutline] (1 dp, even for the thin bars of 90 days) nor over [maxOutline]; the bar
+ * widened, when it must be, so [minFill] of its light fill shows between the outline's sides.
+ */
+internal fun calorieInProgressBar(barWidth: Float, minOutline: Float, maxOutline: Float, minFill: Float): InProgressBarShape {
+    val outline = (barWidth / 4f).coerceIn(minOutline, maxOutline)
+    return InProgressBarShape(width = maxOf(barWidth, 2f * outline + minFill), outline = outline)
+}
+
+/**
+ * A bar's colour for [category]: the heatmap's hue, light enough to stand at least 3:1 against the
+ * panel as a graphic must (the heatmap's own cells keep the calendar's colours).
+ */
+internal fun calorieBarColor(category: PerformanceCategory): Color = when (category) {
+    PerformanceCategory.UNDER_BUDGET -> AppColors.ChartBarUnder
+    PerformanceCategory.OPTIMAL_TARGET -> AppColors.ChartBarOn
+    PerformanceCategory.MODERATE_OVER -> AppColors.ChartBarOver
+    PerformanceCategory.HIGH_OVER_TARGET -> AppColors.ChartBarHigh
+    PerformanceCategory.EMPTY_MISSED -> AppColors.TextMuted
+}
+
+/** The outline of the bar still being logged: at least 3:1 against the panel and against every bar's light fill. */
+internal val CalorieInProgressOutline: Color = AppColors.TextSecondary
+
+/**
+ * The room above the plot: the unit sits at the top, and the top gridline's label is centred on the
+ * plot's top edge, so one and a half labels and a [gap] keep the two apart at any font size.
+ */
+internal fun caloriesChartTopPadding(labelHeight: Float, gap: Float): Float = labelHeight * 1.5f + gap
+
+/**
+ * A day under the chart's ends: "13 Dec"; over 6 months and 1 year, a day in another year than
+ * [today]'s names its year, "13 Dec 2025", so a range across New Year reads right.
+ */
+internal fun calorieAxisDateLabel(date: LocalDate, weekly: Boolean, today: LocalDate): String =
+    if (weekly) AppDates.day(date, today) else AppDates.dayOnly(date)
 
 /** The chart for [cells], a range's heatmap days, one bar a day or a week. */
 internal fun caloriesChart(cells: List<HeatmapCellData>, weekly: Boolean, today: LocalDate): CaloriesChart {
     val bars = if (weekly) weeklyCalorieBars(cells, today) else dailyCalorieBars(cells, today)
     val slots = if (weekly) cells.map { heatmapWeekStart(it.date) }.distinct().size else cells.size
     val target = calorieTarget(cells)
-    val average = calorieAverage(cells)
-    val highest = maxOf(bars.maxOfOrNull { it.calories } ?: 0.0, target ?: 0.0, average ?: 0.0)
+    val steps = if (target == null) emptyList() else calorieTargetSteps(cells, weekly, today)
+    val average = calorieAverage(cells, today)
+    val highestGoal = steps.maxOfOrNull { it.goal } ?: target
+    val tallest = bars.maxOfOrNull { it.calories } ?: 0.0
+    val cap = calorieAxisCap(bars.map { it.calories }, highestGoal)
+    val highest = maxOf(cap?.let { min(tallest, it) } ?: tallest, highestGoal ?: 0.0, average ?: 0.0)
     return CaloriesChart(
         weekly = weekly,
         slots = slots,
@@ -195,7 +363,8 @@ internal fun caloriesChart(cells: List<HeatmapCellData>, weekly: Boolean, today:
         average = average,
         axis = caloriesAxis(highest),
         from = cells.firstOrNull()?.date ?: today,
-        to = cells.lastOrNull()?.date ?: today
+        to = cells.lastOrNull()?.date ?: today,
+        targetSteps = steps
     )
 }
 
@@ -211,13 +380,13 @@ internal fun calorieAverageLabel(average: Double): String = "Avg ${statsWholeNum
 
 /**
  * A picked bar's tooltip, a line each: the day ("8 Dec") or the week ("Week of 6 Dec"), its kcal
- * ("1,850 kcal", "500 kcal so far" for today, "1,850 kcal a day" for a week's average) and its
- * goal ("of 2,000"), left out without one.
+ * ("1,850 kcal", "500 kcal so far" for today, "1,850 kcal a day" for a week's average, "so far" for
+ * a week with only today logged) and its goal ("of 2,000"), left out without one.
  */
 internal fun calorieTooltipLines(bar: CalorieBar, weekly: Boolean): List<String> {
     val day = if (weekly) "Week of ${AppDates.dayOnly(bar.start)}" else AppDates.dayOnly(bar.start)
     val kcal = "${statsWholeNumber(bar.calories)} kcal" + when {
-        weekly -> " a day"
+        weekly && bar.loggedDays > 0 -> " a day"
         bar.inProgress -> " so far"
         else -> ""
     }
@@ -230,12 +399,14 @@ internal fun calorieTapReach(slots: Int, plotWidth: Float, minReach: Float): Flo
 
 /**
  * What a screen reader says for the chart, in one line: "Calories per day, 30 days, average 1,850
- * of 2,000", or "Calories per day by week, 1 year, ..." for the weekly bars.
+ * of 2,000", or "Calories per day by week, 1 year, ..." for the weekly bars; "only today so far"
+ * when today is the only day logged.
  */
 internal fun caloriesChartDescription(chart: CaloriesChart, rangeLabel: String): String {
     val what = if (chart.weekly) "Calories per day by week" else "Calories per day"
-    val average = chart.average ?: return "$what, $rangeLabel, nothing logged"
     val target = chart.target?.let { " of ${statsWholeNumber(it)}" } ?: ""
+    val average = chart.average
+        ?: return if (chart.bars.isEmpty()) "$what, $rangeLabel, nothing logged" else "$what, $rangeLabel, only today so far$target"
     return "$what, $rangeLabel, average ${statsWholeNumber(average)}$target"
 }
 
@@ -261,6 +432,7 @@ internal fun CaloriesChartSection(
         CaloriesPerDayChart(
             chart = chart,
             rangeLabel = interval.label,
+            today = today,
             pickedStart = pickedStart,
             onPick = onPick,
             modifier = Modifier
@@ -271,10 +443,13 @@ internal fun CaloriesChartSection(
 }
 
 /**
- * Calories per day as bars, from 0 to a round maximum with 2 or 3 labelled gridlines. Each bar is
- * coloured as its heatmap day; today's (or this week's) is outlined, as it is still being logged.
- * The day's target is a dashed line and the average a solid one, each with its label, at opposite
- * ends so the two never overlap. The first and last days of the range sit under the ends.
+ * Calories per day as bars, from 0 to a round maximum with 2 or 3 labelled gridlines. Each bar has
+ * its heatmap day's hue in a chart colour that stands out from the panel; today's (or this week's)
+ * is filled lighter inside an outline, as it is still being logged. A bar above the axis (one day
+ * logged far over the rest) is drawn to the top with a small marker over it. The target is a dashed
+ * line, in steps when the goal changed within the range, and the average a solid one, each with its
+ * label, at opposite ends so the two never overlap; both have a dark edge so they show over the
+ * bars. The first and last days of the range sit under the ends.
  *
  * The bar starting on [pickedStart] shows a dashed guide and a tooltip: its day, its kcal and its
  * goal. A finger picks with [chartScrub]: a tap picks the bar within reach ([calorieTapReach]) and
@@ -286,6 +461,7 @@ internal fun CaloriesChartSection(
 private fun CaloriesPerDayChart(
     chart: CaloriesChart,
     rangeLabel: String,
+    today: LocalDate,
     pickedStart: LocalDate?,
     onPick: (LocalDate?) -> Unit,
     modifier: Modifier = Modifier
@@ -318,10 +494,12 @@ private fun CaloriesPerDayChart(
                 pick(start)
             }
     ) {
+        val unit = textMeasurer.measure("kcal", ChartLabelStyle)
         val paddingLeft = 34.dp.toPx()
         val paddingRight = 2.dp.toPx()
-        // Room above the top gridline for the unit, and under the bars for the dates
-        val paddingTop = 16.dp.toPx()
+        // Room above the top gridline for the unit, from the label's own height so a larger font
+        // never runs the two together, and under the bars for the dates
+        val paddingTop = caloriesChartTopPadding(unit.size.height.toFloat(), gap = 2.dp.toPx())
         val paddingBottom = 18.dp.toPx()
         val plotWidth = size.width - paddingLeft - paddingRight
         val plotHeight = size.height - paddingTop - paddingBottom
@@ -330,7 +508,6 @@ private fun CaloriesPerDayChart(
         fun yOf(kcal: Double) = plotBottom - calorieBarHeight(kcal, chart.axis.max, plotHeight)
 
         // 1. The unit, the base line, and the gridlines with their kcal, right-aligned left of the plot
-        val unit = textMeasurer.measure("kcal", ChartLabelStyle)
         drawText(unit, topLeft = Offset(paddingLeft - 6.dp.toPx() - unit.size.width, 0f))
         drawLine(AppColors.ChartGrid, Offset(paddingLeft, plotBottom), Offset(plotRight, plotBottom), strokeWidth = 1.dp.toPx())
         for (line in 1..chart.axis.lines) {
@@ -340,61 +517,79 @@ private fun CaloriesPerDayChart(
             drawText(label, topLeft = Offset(paddingLeft - 6.dp.toPx() - label.size.width, y - label.size.height / 2f))
         }
 
-        // 2. The picked bar's guide, then the bars in the heatmap's colours; the day still being
-        // logged only outlined
+        // 2. The picked bar's guide, then the bars in the chart's colours; the day still being
+        // logged filled lighter inside an outline, and a bar above the axis with a marker over it
         val xs = chart.bars.map { calorieSlotCenter(it.slot, chart.slots, paddingLeft, plotWidth) }
         barXs.clear()
         barXs.addAll(xs)
         tapReach[0] = calorieTapReach(chart.slots, plotWidth, minReach)
         if (picked != null) drawChartGuide(xs[picked], paddingTop, plotBottom)
         val barWidth = calorieBarWidth(chart.slots, plotWidth, minWidth = 1.dp.toPx(), maxWidth = 14.dp.toPx())
+        val inProgressShape = calorieInProgressBar(barWidth, minOutline = 1.dp.toPx(), maxOutline = 1.5.dp.toPx(), minFill = 1.dp.toPx())
         chart.bars.forEachIndexed { i, bar ->
             val x = xs[i]
             val top = yOf(bar.calories)
-            val color = CalendarPerformanceConfig.getColorForCategory(bar.category)
+            val color = calorieBarColor(bar.category)
+            val width = if (bar.inProgress) inProgressShape.width else barWidth
+            val corner = CornerRadius(min(width / 2f, 3.dp.toPx()))
             if (bar.inProgress) {
-                val stroke = min(1.5.dp.toPx(), barWidth / 4f)
+                val stroke = inProgressShape.outline
                 drawRoundRect(
-                    color = color,
-                    topLeft = Offset(x - barWidth / 2f + stroke / 2f, top + stroke / 2f),
-                    size = Size(barWidth - stroke, (plotBottom - top - stroke).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius(min(barWidth / 2f, 3.dp.toPx())),
+                    color = color.copy(alpha = CALORIE_IN_PROGRESS_FILL_ALPHA),
+                    topLeft = Offset(x - width / 2f, top),
+                    size = Size(width, plotBottom - top),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = CalorieInProgressOutline,
+                    topLeft = Offset(x - width / 2f + stroke / 2f, top + stroke / 2f),
+                    size = Size(width - stroke, (plotBottom - top - stroke).coerceAtLeast(0f)),
+                    cornerRadius = corner,
                     style = Stroke(width = stroke)
                 )
             } else {
                 drawRoundRect(
                     color = color,
-                    topLeft = Offset(x - barWidth / 2f, top),
-                    size = Size(barWidth, plotBottom - top),
-                    cornerRadius = CornerRadius(min(barWidth / 2f, 3.dp.toPx()))
+                    topLeft = Offset(x - width / 2f, top),
+                    size = Size(width, plotBottom - top),
+                    cornerRadius = corner
                 )
             }
+            if (calorieBarIsClipped(bar.calories, chart.axis.max)) drawClippedBarMarker(x, top, width, color)
         }
 
-        // 3. The target, dashed and named at the right end; the average, solid and named at the left
-        chart.target?.let { target ->
-            val y = yOf(target)
-            drawLine(
-                color = AppColors.TextSecondary,
-                start = Offset(paddingLeft, y),
-                end = Offset(plotRight, y),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
-            )
-            val label = textMeasurer.measure(calorieTargetLabel(target), ChartLabelStyle.copy(color = AppColors.TextSecondary))
-            drawLineLabel(label, rightX = plotRight, leftX = null, lineY = y)
+        // 3. The target, dashed and named at the right end, in steps where the goal changed; the
+        // average, solid and named at the left. Each over a dark edge, so it shows across the bars
+        val halo = 1.dp.toPx()
+        val lineWidth = 1.dp.toPx()
+        val lastStep = chart.targetSteps.lastOrNull()
+        if (lastStep != null) {
+            val path = Path()
+            chart.targetSteps.forEachIndexed { i, step ->
+                val y = yOf(step.goal)
+                val left = if (chart.targetSteps.size == 1) paddingLeft else calorieSlotEdge(step.fromSlot, chart.slots, paddingLeft, plotWidth)
+                val right = if (chart.targetSteps.size == 1) plotRight else calorieSlotEdge(step.toSlot, chart.slots, paddingLeft, plotWidth)
+                if (i == 0) path.moveTo(left, y) else path.lineTo(left, y)
+                path.lineTo(right, y)
+            }
+            val dashes = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+            drawPath(path, AppColors.Background, style = Stroke(width = lineWidth + 2 * halo, pathEffect = dashes))
+            drawPath(path, AppColors.TextSecondary, style = Stroke(width = lineWidth, pathEffect = dashes))
+            val label = textMeasurer.measure(calorieTargetLabel(lastStep.goal), ChartLabelStyle.copy(color = AppColors.TextSecondary))
+            drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(lastStep.goal))
         }
         chart.average?.let { average ->
             val y = yOf(average)
-            drawLine(AppColors.ChartLine, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = 1.dp.toPx())
+            drawLine(AppColors.Background, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth + 2 * halo)
+            drawLine(AppColors.ChartLine, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth)
             val label = textMeasurer.measure(calorieAverageLabel(average), ChartLabelStyle.copy(color = AppColors.ChartLine))
             drawLineLabel(label, rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = y)
         }
 
-        // 4. The range's first and last days under its ends
-        val first = textMeasurer.measure(AppDates.dayOnly(chart.from), ChartLabelStyle)
+        // 4. The range's first and last days under its ends, with the year where it is needed
+        val first = textMeasurer.measure(calorieAxisDateLabel(chart.from, chart.weekly, today), ChartLabelStyle)
         drawText(first, topLeft = Offset(paddingLeft, size.height - first.size.height))
-        val last = textMeasurer.measure(AppDates.dayOnly(chart.to), ChartLabelStyle)
+        val last = textMeasurer.measure(calorieAxisDateLabel(chart.to, chart.weekly, today), ChartLabelStyle)
         drawText(last, topLeft = Offset(plotRight - last.size.width, size.height - last.size.height))
 
         // 5. The picked bar's tooltip, over its top
@@ -420,6 +615,22 @@ private fun CaloriesPerDayChart(
             }
         }
     }
+}
+
+/**
+ * The marker over a bar drawn clipped at the axis' top: a small triangle in the bar's [color]
+ * pointing up, just over the bar ([top]), at least 6 dp wide.
+ */
+private fun DrawScope.drawClippedBarMarker(x: Float, top: Float, barWidth: Float, color: Color) {
+    val half = maxOf(barWidth / 2f, 3.dp.toPx())
+    val base = top - 1.5.dp.toPx()
+    val marker = Path().apply {
+        moveTo(x - half, base)
+        lineTo(x + half, base)
+        lineTo(x, base - 4.dp.toPx())
+        close()
+    }
+    drawPath(marker, color)
 }
 
 /**
