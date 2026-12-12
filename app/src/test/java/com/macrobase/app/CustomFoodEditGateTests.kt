@@ -13,7 +13,9 @@ import com.macrobase.app.feature.customfoods.CustomFoodEditState
 import com.macrobase.app.feature.customfoods.CustomFoodForm
 import com.macrobase.app.feature.customfoods.CustomFoodSaveTarget
 import com.macrobase.app.feature.customfoods.CustomFoodsViewModel
+import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_LOAD_FAILED_LINE
 import com.macrobase.app.feature.customfoods.customFoodEditState
+import com.macrobase.app.feature.customfoods.customFoodFormShowsFields
 import com.macrobase.app.feature.customfoods.customFoodFormTitle
 import com.macrobase.app.feature.customfoods.customFoodGoneLine
 import com.macrobase.app.feature.customfoods.customFoodSaveTarget
@@ -315,6 +317,92 @@ class CustomFoodEditGateTests {
         vm.saveTheForm()
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(listOf(storedFood.id), foods.saved.map { it.id })
+    }
+
+    /** Whether the screen draws the form's fields for [vm], as EditCustomFoodScreen works it out. */
+    private fun showsFields(vm: CustomFoodsViewModel) = customFoodFormShowsFields(
+        storedFood.id,
+        vm.editLoadFinished.value,
+        formHasContent = vm.form.value != CustomFoodForm(),
+        loadFailed = vm.editLoadFailed.value
+    )
+
+    // The bug this guards: with empty fields shown after a failed load, what was typed stayed in the form
+    // when a retry found the food (the food fills only an empty form), and Save wrote it over the food
+    @Test
+    fun aFreshFormWhoseLoadFailedShowsNoFieldsAndTryAgainFillsItWithTheFood() {
+        val foods = Foods(storedFood).apply { failing = true }
+        val vm = CustomFoodsViewModel(foods, SavedStateHandle())
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+
+        assertEquals(CustomFoodEditState.Failed, vm.state())
+        assertFalse(showsFields(vm))
+        assertEquals(CustomFoodForm(), vm.form.value)
+
+        // "Try again"
+        foods.failing = false
+        vm.openForEdit(storedFood.id)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(CustomFoodEditState.Found, vm.state())
+        assertEquals(CustomFoodForm.from(storedFood), vm.form.value)
+        assertTrue(showsFields(vm))
+        vm.saveCustomFood(
+            name = vm.form.value.name, servingSize = 1.0, servingUnit = ServingUnit.SERVING,
+            calories = 200.0, protein = 20.0, carbs = 20.0, fat = 8.0, onComplete = {}
+        )
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Protein bar", foods.saved.single().name)
+        assertEquals(storedFood.id, foods.saved.single().id)
+    }
+
+    // A form brought back with what was typed keeps it through the failure, hidden, and shows it again once the food opens
+    @Test
+    fun aFormThatHadContentBeforeTheFailureKeepsIt() {
+        val foods = Foods(storedFood).apply { failing = true }
+        val vm = restoredEditForm(foods)
+        assertTrue(showsFields(vm))
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+
+        assertEquals(CustomFoodEditState.Failed, vm.state())
+        assertFalse(showsFields(vm))
+        assertEquals("Protein bar, edited", vm.form.value.name)
+
+        foods.failing = false
+        vm.openForEdit(storedFood.id)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(CustomFoodEditState.Found, vm.state())
+        assertTrue(showsFields(vm))
+        assertEquals("Protein bar, edited", vm.form.value.name)
+        assertEquals("210", vm.form.value.calories)
+    }
+
+    @Test
+    fun theFieldsNeverShowOnceTheLoadFailed() {
+        assertFalse(customFoodFormShowsFields(foodId = 7L, loadFinished = true, formHasContent = false, loadFailed = true))
+        assertFalse(customFoodFormShowsFields(foodId = 7L, loadFinished = true, formHasContent = true, loadFailed = true))
+        // A new food has no load to fail
+        assertTrue(customFoodFormShowsFields(foodId = 0L, loadFinished = false, formHasContent = false, loadFailed = true))
+    }
+
+    @Test
+    fun aFailedEditShowsWhatHappenedAndTryAgainInPlaceOfItsFields() {
+        val screen = listOf(File("src/main/java/com/macrobase/app"), File("app/src/main/java/com/macrobase/app"))
+            .first { it.isDirectory }
+            .resolve("feature/customfoods/CustomFoodsScreen.kt")
+            .readText()
+            .replace("\r\n", "\n")
+        val failed = screen.substring(screen.indexOf("if (editState == CustomFoodEditState.Failed) {"), screen.indexOf("} else if (!showsFields) {"))
+
+        assertTrue(failed.contains("text = CUSTOM_FOOD_LOAD_FAILED_LINE,"))
+        assertTrue(failed.contains("text = \"Try again\","))
+        assertTrue(failed.contains("onClick = { viewModel.openForEdit(foodId) },"))
+        assertFalse(failed.contains("MbTextField("))
+        assertTrue(screen.contains("loadFailed = editLoadFailed)"))
+        assertTrue(CUSTOM_FOOD_LOAD_FAILED_LINE.startsWith("MacroBase couldn't open this food"))
     }
 
     @Test

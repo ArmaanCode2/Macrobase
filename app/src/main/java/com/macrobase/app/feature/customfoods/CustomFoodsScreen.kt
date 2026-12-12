@@ -555,10 +555,13 @@ internal fun customFoodFormIsEditing(foodId: Long, loadFinished: Boolean, foodFo
 /**
  * Whether the form's fields are drawn. A new food's are, at once. An edit form's wait for the
  * stored food, so they never show empty and then fill; a form brought back with what was typed
- * ([formHasContent]) has nothing to wait for.
+ * ([formHasContent]) has nothing to wait for. Never once the stored food could not be read
+ * ([loadFailed]): what was typed into an empty form then would be saved over the food when a
+ * later try opens it (the food fills only an empty form). What the form already held stays in it,
+ * shown again once the food opens.
  */
-internal fun customFoodFormShowsFields(foodId: Long, loadFinished: Boolean, formHasContent: Boolean): Boolean =
-    foodId <= 0L || loadFinished || formHasContent
+internal fun customFoodFormShowsFields(foodId: Long, loadFinished: Boolean, formHasContent: Boolean, loadFailed: Boolean = false): Boolean =
+    foodId <= 0L || (!loadFailed && (loadFinished || formHasContent))
 
 /** Where the food a custom food form edits stands. */
 internal enum class CustomFoodEditState {
@@ -609,7 +612,10 @@ internal fun customFoodSaveTarget(state: CustomFoodEditState, existing: CustomFo
 internal const val CUSTOM_FOOD_GONE_TEXT = "This food was deleted. Saving creates it again as a new food."
 
 /** Shown when the food an edit form opens for cannot be read, under the failure dialog's "Not saved". */
-internal const val CUSTOM_FOOD_LOAD_FAILED_MESSAGE = "MacroBase couldn't open this food, so nothing here can be saved. Please go back and try again."
+internal const val CUSTOM_FOOD_LOAD_FAILED_MESSAGE = "MacroBase couldn't open this food, so nothing here can be saved. Tap Try again to open it again."
+
+/** The line an edit form shows in place of its fields while its food could not be read, above "Try again". */
+internal const val CUSTOM_FOOD_LOAD_FAILED_LINE = "MacroBase couldn't open this food, so it can't be edited yet."
 
 /** The line above the form: only for an edit whose food is gone, so the Save that follows is not a surprise. */
 internal fun customFoodGoneLine(state: CustomFoodEditState): String? = if (state == CustomFoodEditState.Gone) CUSTOM_FOOD_GONE_TEXT else null
@@ -683,7 +689,7 @@ fun EditCustomFoodScreen(
     // Decided from the route's food id, so an edit form says "Edit" before its food has loaded
     val isEditing = customFoodFormIsEditing(foodId, editLoadFinished, foodFound = existingFood != null)
     val editState = customFoodEditState(foodId, editLoadFinished, foodFound = existingFood != null, loadFailed = editLoadFailed)
-    val showsFields = customFoodFormShowsFields(foodId, editLoadFinished, formHasContent = form != CustomFoodForm())
+    val showsFields = customFoodFormShowsFields(foodId, editLoadFinished, formHasContent = form != CustomFoodForm(), loadFailed = editLoadFailed)
     val servingSizeInput = form.read(CustomFoodForm::servingSize, largeAmount = true)
     val caloriesInput = form.read(CustomFoodForm::calories, largeAmount = true)
     val proteinInput = readFormNumber(form.protein)
@@ -734,7 +740,23 @@ fun EditCustomFoodScreen(
             Spacer(modifier = Modifier.height(AppSpacing.lg))
         }
 
-        if (!showsFields) {
+        if (editState == CustomFoodEditState.Failed) {
+            // The stored food could not be read: no fields to type into, only what happened and a
+            // way to read it again. Save and Delete stay refused until it opens
+            Text(
+                text = CUSTOM_FOOD_LOAD_FAILED_LINE,
+                style = AppTypography.Body2,
+                color = AppColors.Error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            MbButton(
+                text = "Try again",
+                onClick = { viewModel.openForEdit(foodId) },
+                icon = Ph.ArrowCounterClockwise.regular,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (!showsFields) {
             // The stored food is on its way: its fields are drawn once it is here, never empty first
             MbDelayedProgress(
                 modifier = Modifier
