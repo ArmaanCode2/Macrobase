@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.dashboard
 
+import androidx.compose.animation.core.snap
+import com.macrobase.app.core.designsystem.components.MbRowMotion
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.animation.slideOutHorizontally
@@ -32,18 +34,45 @@ import kotlin.math.roundToInt
 private val HomeRowFadeIn: FiniteAnimationSpec<Float> = tween(MbMotion.LabelMs, easing = MbMotion.Ease)
 private val HomeRowPlacement: FiniteAnimationSpec<IntOffset> = tween(MbMotion.SwipeMs, easing = MbMotion.Ease)
 private val HomeRowFadeOut: FiniteAnimationSpec<Float> = tween(MbMotion.ExitMs, easing = MbMotion.Ease)
+private val HomeRowSnap: FiniteAnimationSpec<IntOffset> = snap()
 
 /**
- * How a row of Home's list moves when the list changes: a new row fades in, the rows below slide
- * to their new place and a removed row fades out. With [animate] false every change shows at once,
- * which is how a whole day is swapped for another ([homeShownNext]).
+ * The three specs of a list row's `animateItem`. [placement] is never null: with all three null
+ * `animateItem` adds no node at all (LazyItemScopeImpl.animateItem returns the modifier as it is).
  */
-internal fun LazyItemScope.homeRowMotion(animate: Boolean): Modifier =
-    if (animate) {
-        Modifier.animateItem(fadeInSpec = HomeRowFadeIn, placementSpec = HomeRowPlacement, fadeOutSpec = HomeRowFadeOut)
-    } else {
-        Modifier
-    }
+internal data class RowMotionSpecs(
+    val fadeIn: FiniteAnimationSpec<Float>?,
+    val placement: FiniteAnimationSpec<IntOffset>,
+    val fadeOut: FiniteAnimationSpec<Float>?
+)
+
+/** Moving rows: a new row fades in, the rows below slide to their new place and a removed row fades out. */
+internal val RowsMoving = RowMotionSpecs(fadeIn = HomeRowFadeIn, placement = HomeRowPlacement, fadeOut = HomeRowFadeOut)
+
+/**
+ * Still rows: no fade in and no fade out. The placement is never used (still rows are new to the
+ * animator and the list does not change under them), it only keeps the node.
+ */
+internal val RowsStill = RowMotionSpecs(fadeIn = null, placement = HomeRowSnap, fadeOut = null)
+
+/** The specs a row gets for [rows]: null for no node at all. */
+internal fun rowMotionSpecs(rows: MbRowMotion): RowMotionSpecs? = when (rows) {
+    MbRowMotion.None -> null
+    MbRowMotion.Still -> RowsStill
+    MbRowMotion.Moving -> RowsMoving
+}
+
+/**
+ * How a row of Home's list (and of Weight's and Water's) moves when the list changes ([MbRowMotion]):
+ * with no node every change shows at once, which is how a whole day is swapped for another
+ * ([homeShownNext], [com.macrobase.app.core.designsystem.components.mbListShownNext]); the frame
+ * after, the rows are still; then a new row fades in, the rows below slide to their new place and a
+ * removed row fades out.
+ */
+internal fun LazyItemScope.homeRowMotion(rows: MbRowMotion): Modifier {
+    val specs = rowMotionSpecs(rows) ?: return Modifier
+    return Modifier.animateItem(fadeInSpec = specs.fadeIn, placementSpec = specs.placement, fadeOutSpec = specs.fadeOut)
+}
 
 /**
  * A day replacing another on Home: the new one fades in while sliding a sixth of its width from

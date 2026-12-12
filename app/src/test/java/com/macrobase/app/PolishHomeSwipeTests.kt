@@ -284,7 +284,7 @@ class PolishHomeSwipeTests {
     @Test
     fun aMealsInfoButtonFollowsTheSameRuleAndItsCardKeepsItsDay() {
         val home = source("feature/dashboard/HomeScreen.kt")
-        val info = home.substring(home.indexOf("onInfoClick = {"), home.indexOf("modifier = homeRowMotion(rowsAnimate).padding(top = if (index == 0)"))
+        val info = home.substring(home.indexOf("onInfoClick = {"), home.indexOf("modifier = homeRowMotion(rowMotion).padding(top = if (index == 0)"))
 
         assertTrue(info.contains("if (homeListIsCurrent(selectedDate, pickedDate)) {"))
         assertTrue(info.indexOf("if (homeListIsCurrent(selectedDate, pickedDate)) {") < info.indexOf("selectedMealForInfo = meal"))

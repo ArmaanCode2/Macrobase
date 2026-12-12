@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import androidx.compose.ui.unit.Dp
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.feature.dashboard.homeRowMotion
@@ -429,7 +430,7 @@ fun WeightScreen(
     val page = shown.content
     // With animations removed in the system nothing moves: every change shows at once
     val reducedMotion = rememberReducedMotion()
-    val rowsAnimate = shown.rowsAnimate && !reducedMotion
+    val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)
     val pageIsImperial = page.unitSystem == UnitSystem.IMPERIAL
     // Newest first
     val logs = remember(page.entries) { page.entries.reversed() }
@@ -592,7 +593,7 @@ fun WeightScreen(
                     text = emptyText,
                     style = AppTypography.Body2,
                     color = AppColors.TextMuted,
-                    modifier = homeRowMotion(rowsAnimate).then(margin).padding(top = AppSpacing.rowGap)
+                    modifier = homeRowMotion(rowMotion).then(margin).padding(top = AppSpacing.rowGap)
                 )
             }
         } else {
@@ -607,7 +608,7 @@ fun WeightScreen(
                     subtitle = displayDate,
                     icon = Ph.Scales.light,
                     // Every row the same: a row that becomes first while it slides keeps its height
-                    modifier = homeRowMotion(rowsAnimate)
+                    modifier = homeRowMotion(rowMotion)
                         .then(margin)
                         .padding(top = AppSpacing.rowGap),
                     trailing = {

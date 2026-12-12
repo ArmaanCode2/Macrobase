@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -682,7 +683,6 @@ fun HomeScreen(
     // safe where it is handled.
     val pickedDate by viewModel.selectedDate.collectAsState()
     val selectedDate = summary.date
-    val rowsAnimate = shown.rowsAnimate
     val countKey = homeCountKey(day)
     val profile by viewModel.homeProfile.collectAsState()
     val revealedEntryId by viewModel.revealedEntryId.collectAsState()
@@ -696,6 +696,8 @@ fun HomeScreen(
     val pickedNow by rememberUpdatedState(pickedDate)
     val haptics = rememberMbHaptics()
     val reducedMotion = rememberReducedMotion()
+    // What the list's rows carry this frame; with animations removed in the system, nothing
+    val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)
     val scope = rememberCoroutineScope()
     // How far the calories panel has followed a sideways swipe, in pixels
     val panelPull = remember { Animatable(0f) }
@@ -900,7 +902,7 @@ fun HomeScreen(
                                 selectedMealDay = selectedDate
                             }
                         },
-                        modifier = homeRowMotion(rowsAnimate).padding(top = if (index == 0) 10.dp else 18.dp),
+                        modifier = homeRowMotion(rowMotion).padding(top = if (index == 0) 10.dp else 18.dp),
                         countKey = countKey
                     )
                 }
@@ -910,11 +912,12 @@ fun HomeScreen(
                             mealName = mealLabel(meal.type),
                             // The same search the meal's own "+" opens, for this meal and the day on screen
                             onAddFoodClick = { onNavigateToSearch(meal.type, viewModel.dateForNewLog()?.toEpochDay()) },
-                            modifier = homeRowMotion(rowsAnimate)
+                            // The gap under the meal's name, as every food row has
+                            modifier = homeRowMotion(rowMotion).padding(top = 8.dp)
                         )
                     }
                 } else {
-                    itemsIndexed(meal.entries, key = { _, entry -> "entry-${entry.id}" }, contentType = { _, _ -> "entry" }) { position, entry ->
+                    itemsIndexed(meal.entries, key = { _, entry -> "entry-${entry.id}" }, contentType = { _, _ -> "entry" }) { _, entry ->
                         DashboardFoodItemRow(
                             entry = entry,
                             isRevealed = revealedEntryId == entry.id,
@@ -931,7 +934,8 @@ fun HomeScreen(
                                 viewModel.deleteEntryWithUndo(entry.id, entry.date)
                             },
                             onCopy = { viewModel.copyEntry(entry) { announce(HomeDone.EntryCopied) } },
-                            modifier = homeRowMotion(rowsAnimate).padding(top = if (position == 0) 0.dp else 8.dp)
+                            // Every row the same: a row that becomes first while it slides keeps its height
+                            modifier = homeRowMotion(rowMotion).padding(top = 8.dp)
                         )
                     }
                 }
@@ -946,7 +950,7 @@ fun HomeScreen(
                         // it, the control still shows the day before, and a tap then marks nothing.
                         // Nor does a tap before the marks have been read
                         onToggle = { if (homeListIsCurrent(selectedDate, pickedDate) && dayFinished != null) viewModel.onToggleDayFinished() },
-                        modifier = homeRowMotion(rowsAnimate).padding(top = 18.dp)
+                        modifier = homeRowMotion(rowMotion).padding(top = 18.dp)
                     )
                 }
             }
@@ -954,7 +958,7 @@ fun HomeScreen(
             // Water and weight: the tracker's icon, then its quick action
             item(key = "trackers", contentType = "trackers") {
                 Row(
-                    modifier = homeRowMotion(rowsAnimate)
+                    modifier = homeRowMotion(rowMotion)
                         .fillMaxWidth()
                         .padding(top = AppSpacing.sectionGap),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1366,10 +1370,10 @@ private fun MealHeader(
 ) {
     val name = mealLabel(meal.type)
     Row(
+        // No gap under it: what follows (a food row or the empty tile) brings its own 8 dp
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .padding(bottom = 8.dp),
+            .heightIn(min = 40.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(text = name, style = AppTypography.Header2, color = AppColors.TextPrimary)

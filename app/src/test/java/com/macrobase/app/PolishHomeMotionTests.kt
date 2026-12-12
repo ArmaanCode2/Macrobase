@@ -1,5 +1,18 @@
 package com.macrobase.app
 
+import org.junit.Assert.assertNull
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import com.macrobase.app.feature.dashboard.rowMotionSpecs
+import com.macrobase.app.feature.dashboard.RowsStill
+import com.macrobase.app.feature.dashboard.RowsMoving
+import com.macrobase.app.core.designsystem.components.MbMotion
+import com.macrobase.app.core.designsystem.components.mbRowMotionShown
+import com.macrobase.app.core.designsystem.components.MbRowMotion.Still
+import com.macrobase.app.core.designsystem.components.MbRowMotion.None
+import com.macrobase.app.core.designsystem.components.MbRowMotion.Moving
+import com.macrobase.app.core.designsystem.components.MbRowMotion
 import com.macrobase.app.data.repository.basket.InMemoryBasketRepository
 import com.macrobase.app.domain.model.CalendarDaySummary
 import com.macrobase.app.domain.model.DailyNutritionSummary
@@ -71,8 +84,8 @@ class PolishHomeMotionTests {
     private fun notLoaded(date: LocalDate) = HomeDay(DailyNutritionSummary(date = date), loaded = false)
 
     /** Home's page as it stands: [day] on screen, the first-run card decided ([card]) or not yet (null). */
-    private fun page(day: HomeDay, card: Boolean? = false, rowsAnimate: Boolean = false) =
-        HomePage(HomeShown(day = day, setTargetCard = card, rowsAnimate = rowsAnimate))
+    private fun page(day: HomeDay, card: Boolean? = false, rows: MbRowMotion = None) =
+        HomePage(HomeShown(day = day, setTargetCard = card, rows = rows))
 
     // ---------------------------------------------------------------------------------------
     // What is counted to, and what shows at once
@@ -117,16 +130,18 @@ class PolishHomeMotionTests {
 
         // The diary answers: the day is simply there
         assertTrue(page.step(day, today, null))
-        assertEquals(HomeShown(day, setTargetCard = null, rowsAnimate = false), page.shown)
-        // The card is not decided yet, so the rows stay still and no further frame is asked for
+        assertEquals(HomeShown(day, setTargetCard = null, rows = None), page.shown)
+        // The card is not decided yet, so the rows carry no node and no further frame is asked for
         assertFalse(page.isBehind(day, today, null))
         assertFalse(page.step(day, today, null))
 
-        // Decided, no card: nothing moves, and only now may the rows animate
+        // Decided, no card: nothing moves; the rows are still for a frame, and only then animate
         assertTrue(page.step(day, today, false))
-        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = false, rows = None), page.shown)
         assertTrue(page.step(day, today, false))
-        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = false, rows = Still), page.shown)
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rows = Moving), page.shown)
         assertFalse(page.step(day, today, false))
     }
 
@@ -136,13 +151,15 @@ class PolishHomeMotionTests {
         val day = loaded(today, 0.0)
         val page = page(notLoaded(today), card = null)
         page.step(day, today, null)
-        assertFalse(page.shown.rowsAnimate)
+        assertEquals(None, page.shown.rows)
 
         assertTrue(page.step(day, today, true))
-        // The frame that puts the card in, and the frame before it, have the rows' animation off
-        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = false), page.shown)
+        // The frame that puts the card in, and the frame before it, have no node on the rows
+        assertEquals(HomeShown(day, setTargetCard = true, rows = None), page.shown)
         assertTrue(page.step(day, today, true))
-        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = true, rows = Still), page.shown)
+        assertTrue(page.step(day, today, true))
+        assertEquals(HomeShown(day, setTargetCard = true, rows = Moving), page.shown)
         assertFalse(page.step(day, today, true))
     }
 
@@ -152,38 +169,56 @@ class PolishHomeMotionTests {
         val page = page(empty, card = null)
 
         assertTrue(page.step(empty, today, true))
-        assertEquals(HomeShown(empty, setTargetCard = true, rowsAnimate = false), page.shown)
-        // Not loaded: the rows stay still however long the diary takes
+        assertEquals(HomeShown(empty, setTargetCard = true, rows = None), page.shown)
+        // Not loaded: the rows carry no node however long the diary takes
         assertFalse(page.step(empty, today, true))
 
         val day = loaded(today, 1450.0)
         assertTrue(page.step(day, today, true))
-        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = true, rows = None), page.shown)
         assertTrue(page.step(day, today, true))
-        assertTrue(page.shown.rowsAnimate)
+        assertEquals(Still, page.shown.rows)
+        assertTrue(page.step(day, today, true))
+        assertEquals(Moving, page.shown.rows)
     }
 
     // The card leaving or coming while the rows animate is handled as a day change is
     @Test
     fun theCardChangingTurnsTheRowsOffForAFrameFirst() {
         val day = loaded(today, 1450.0)
-        val page = page(day, card = true, rowsAnimate = true)
+        val page = page(day, card = true, rows = Moving)
 
         assertTrue(page.step(day, today, false))
-        assertEquals(HomeShown(day, setTargetCard = true, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = true, rows = None), page.shown)
         assertTrue(page.step(day, today, false))
-        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = false, rows = None), page.shown)
         assertTrue(page.step(day, today, false))
-        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = false, rows = Still), page.shown)
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rows = Moving), page.shown)
     }
 
     @Test
     fun aFoodLoggedOrDeletedOnTheDayOnScreenAnimatesItsRows() {
         val after = loaded(today, 800.0)
-        val page = page(loaded(today, 500.0), rowsAnimate = true)
+        val page = page(loaded(today, 500.0), rows = Moving)
 
         assertTrue(page.step(after, today, false))
-        assertEquals(HomeShown(after, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(after, setTargetCard = false, rows = Moving), page.shown)
+        assertFalse(page.step(after, today, false))
+    }
+
+    // A still row that moved would be drawn a frame at its old place: the rows start moving, then the food shows
+    @Test
+    fun aFoodLoggedWhileTheRowsAreStillWaitsAFrameForThemToMove() {
+        val before = loaded(today, 500.0)
+        val after = loaded(today, 800.0)
+        val page = page(before, rows = Still)
+
+        assertTrue(page.step(after, today, false))
+        assertEquals(HomeShown(before, setTargetCard = false, rows = Moving), page.shown)
+        assertTrue(page.step(after, today, false))
+        assertEquals(HomeShown(after, setTargetCard = false, rows = Moving), page.shown)
         assertFalse(page.step(after, today, false))
     }
 
@@ -191,14 +226,16 @@ class PolishHomeMotionTests {
     fun aDayChangeTurnsTheRowsOffAFrameBeforeTheDayIsSwapped() {
         val old = loaded(today, 1450.0)
         val new = loaded(yesterday, 2100.0)
-        val page = page(old, rowsAnimate = true)
+        val page = page(old, rows = Moving)
 
         assertTrue(page.step(new, yesterday, false))
-        assertEquals(HomeShown(old, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(old, setTargetCard = false, rows = None), page.shown)
         assertTrue(page.step(new, yesterday, false))
-        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(new, setTargetCard = false, rows = None), page.shown)
         assertTrue(page.step(new, yesterday, false))
-        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(new, setTargetCard = false, rows = Still), page.shown)
+        assertTrue(page.step(new, yesterday, false))
+        assertEquals(HomeShown(new, setTargetCard = false, rows = Moving), page.shown)
         assertFalse(page.step(new, yesterday, false))
     }
 
@@ -206,11 +243,11 @@ class PolishHomeMotionTests {
     @Test
     fun whileTheDiaryIsStillAnsweringThePageShowsTheNewDayEmptyAndNotTheOldDaysFoods() {
         val old = HomeDay(DailyNutritionSummary(date = today, totalCaloriesIntake = 1450.0, calorieGoal = 1800.0), loaded = true)
-        val page = page(old, rowsAnimate = true)
+        val page = page(old, rows = Moving)
 
         // Stepped to yesterday; the diary still holds today
         assertTrue(page.step(old, yesterday, false))
-        assertEquals(HomeShown(old, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(old, setTargetCard = false, rows = None), page.shown)
         assertTrue(page.step(old, yesterday, false))
         val waiting = page.shown.day
         assertEquals(yesterday, waiting.summary.date)
@@ -218,21 +255,23 @@ class PolishHomeMotionTests {
         assertTrue(waiting.summary.meals.isEmpty())
         assertEquals(0.0, waiting.summary.totalCaloriesIntake, 0.0)
         assertEquals(1800.0, waiting.summary.calorieGoal, 0.0)
-        assertFalse(page.shown.rowsAnimate)
+        assertEquals(None, page.shown.rows)
         // Nothing more until the diary answers, however long it takes
         assertFalse(page.step(old, yesterday, false))
 
         val new = loaded(yesterday, 2100.0)
         assertTrue(page.step(new, yesterday, false))
-        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(new, setTargetCard = false, rows = None), page.shown)
         assertTrue(page.step(new, yesterday, false))
-        assertTrue(page.shown.rowsAnimate)
+        assertEquals(Still, page.shown.rows)
+        assertTrue(page.step(new, yesterday, false))
+        assertEquals(Moving, page.shown.rows)
     }
 
     @Test
     fun thePageIsOnTheDayPickedWithinTwoFramesWhateverTheDiaryHolds() {
         for (current in listOf(loaded(today, 1450.0), loaded(yesterday, 2100.0), loaded(today.plusDays(4), 10.0))) {
-            val page = page(loaded(today, 1450.0), rowsAnimate = true)
+            val page = page(loaded(today, 1450.0), rows = Moving)
 
             page.step(current, yesterday, false)
             page.step(current, yesterday, false)
@@ -244,18 +283,20 @@ class PolishHomeMotionTests {
     @Test
     fun steppingBackToTheDayOnScreenBeforeItWasSwappedChangesNothing() {
         val old = loaded(today, 1450.0)
-        val page = page(old, rowsAnimate = true)
+        val page = page(old, rows = Moving)
 
         assertTrue(page.step(old, yesterday, false))
-        // Back to today before the swap: the same day, and its rows animate again
+        // Back to today before the swap: the same day; its rows are still for a frame, then animate again
         assertTrue(page.step(old, today, false))
-        assertEquals(HomeShown(old, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(old, setTargetCard = false, rows = Still), page.shown)
+        assertTrue(page.step(old, today, false))
+        assertEquals(HomeShown(old, setTargetCard = false, rows = Moving), page.shown)
         assertFalse(page.step(old, today, false))
     }
 
     @Test
     fun aDayThePageIsNotOnIsNeverShown() {
-        val page = page(loaded(today, 1450.0), rowsAnimate = true)
+        val page = page(loaded(today, 1450.0), rows = Moving)
 
         assertFalse(page.isBehind(loaded(yesterday, 2100.0), today, false))
         assertFalse(page.step(loaded(yesterday, 2100.0), today, false))
@@ -266,7 +307,7 @@ class PolishHomeMotionTests {
     fun noStepSwapsTheDayOrTheCardWhileTheRowsAnimate() {
         val old = loaded(today, 1450.0)
         val new = loaded(yesterday, 2100.0)
-        val page = page(old, card = null, rowsAnimate = false)
+        val page = page(old, card = null, rows = None)
         // A run of everything that can happen: the card decided, a log, a day change, the card going
         val inputs = listOf(
             Triple(old, today, null), Triple(old, today, true), Triple(old, today, true),
@@ -282,12 +323,16 @@ class PolishHomeMotionTests {
             val swapped = before.day.summary.date != after.day.summary.date || before.setTargetCard != after.setTargetCard ||
                 before.day.loaded != after.day.loaded
             if (swapped) {
-                assertFalse("the frame before the swap still animates: $before", before.rowsAnimate)
-                assertFalse("the swap itself animates: $after", after.rowsAnimate)
+                assertEquals("the frame before the swap has a node: $before", None, before.rows)
+                assertEquals("the swap itself has a node: $after", None, after.rows)
+            }
+            // Nothing on screen changes while the rows are still (a moved still row is drawn a frame late)
+            if (before.day != after.day || before.setTargetCard != after.setTargetCard) {
+                assertNotEquals("a change shown with still rows: $after", Still, after.rows)
             }
             before = after
         }
-        assertEquals(HomeShown(new, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(new, setTargetCard = false, rows = Moving), page.shown)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -323,7 +368,9 @@ class PolishHomeMotionTests {
         val page = page(homeDayOnOpen(day, day, today))
 
         assertTrue(page.step(day, today, false))
-        assertEquals(HomeShown(day, setTargetCard = false, rowsAnimate = true), page.shown)
+        assertEquals(HomeShown(day, setTargetCard = false, rows = Still), page.shown)
+        assertTrue(page.step(day, today, false))
+        assertEquals(HomeShown(day, setTargetCard = false, rows = Moving), page.shown)
         assertFalse(page.step(day, today, false))
     }
 
@@ -371,7 +418,7 @@ class PolishHomeMotionTests {
         assertFalse(homeChangeIsCounted(first, real))
         val page = page(first)
         assertTrue(page.step(real, yesterday, false))
-        assertEquals(HomeShown(real, setTargetCard = false, rowsAnimate = false), page.shown)
+        assertEquals(HomeShown(real, setTargetCard = false, rows = None), page.shown)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -470,7 +517,7 @@ class PolishHomeMotionTests {
             "item(key = \"trackers\", contentType = \"trackers\")"
         ).forEach { item -> assertTrue(item, home.contains(item)) }
         // The meal headers, the empty tile, the food rows, the done control and the trackers
-        assertTrue(Regex("""homeRowMotion\(rowsAnimate\)""").findAll(home).count() >= 5)
+        assertTrue(Regex("""homeRowMotion\(rowMotion\)""").findAll(home).count() >= 5)
     }
 
     // The number, the bar and the rings share one key: on another day, or once a day has loaded, all three start at
@@ -520,7 +567,85 @@ class PolishHomeMotionTests {
         assertTrue(motion.contains("tween(MbMotion.LabelMs, easing = MbMotion.Ease)"))
         assertTrue(motion.contains("tween(MbMotion.SwipeMs, easing = MbMotion.Ease)"))
         assertTrue(motion.contains("tween(MbMotion.ExitMs, easing = MbMotion.Ease)"))
-        assertTrue(motion.contains("Modifier.animateItem(fadeInSpec = HomeRowFadeIn, placementSpec = HomeRowPlacement, fadeOutSpec = HomeRowFadeOut)"))
+        assertTrue(motion.contains("internal val RowsMoving = RowMotionSpecs(fadeIn = HomeRowFadeIn, placement = HomeRowPlacement, fadeOut = HomeRowFadeOut)"))
+        assertTrue(motion.contains("Modifier.animateItem(fadeInSpec = specs.fadeIn, placementSpec = specs.placement, fadeOutSpec = specs.fadeOut)"))
         assertTrue(motion.contains("tween(MbMotion.RingMs, easing = MbMotion.Ease)"))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // What the rows carry, frame by frame (review of the row motion: no node, still, moving)
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun rowsWithNoNodeHaveNoSpecsStillRowsNeitherFadeAndMovingRowsUseTheDesignsTimings() {
+        assertNull(rowMotionSpecs(None))
+
+        val still = rowMotionSpecs(Still)!!
+        assertSame(RowsStill, still)
+        assertNull(still.fadeIn)
+        assertNull(still.fadeOut)
+        // Never all three null, which would add no node at all
+        assertEquals(snap<IntOffset>(), still.placement)
+
+        val moving = rowMotionSpecs(Moving)!!
+        assertSame(RowsMoving, moving)
+        assertEquals(tween<Float>(MbMotion.LabelMs, easing = MbMotion.Ease), moving.fadeIn)
+        assertEquals(tween<IntOffset>(MbMotion.SwipeMs, easing = MbMotion.Ease), moving.placement)
+        assertEquals(tween<Float>(MbMotion.ExitMs, easing = MbMotion.Ease), moving.fadeOut)
+    }
+
+    @Test
+    fun withAnimationsRemovedTheRowsNeverCarryANode() {
+        for (rows in MbRowMotion.entries) {
+            assertEquals(None, mbRowMotionShown(rows, reducedMotion = true))
+            assertEquals(rows, mbRowMotionShown(rows, reducedMotion = false))
+        }
+        val home = source("feature/dashboard/HomeScreen.kt")
+        assertTrue(home.contains("val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)"))
+        assertFalse(home.contains("homeRowMotion(shown.rows)"))
+    }
+
+    // The first food row had no top padding, so a row that became first lost 8 dp at once while it slid. Every food
+    // row, and the empty tile, has the same padding now and the meal's name leaves none under it: nothing moves at rest
+    @Test
+    fun everyFoodRowHasTheSameTopPaddingAndTheMealsNameLeavesTheGapToIt() {
+        val home = source("feature/dashboard/HomeScreen.kt")
+        val header = home.substring(home.indexOf("private fun MealHeader(")).substringBefore("\n}\n")
+
+        assertFalse(home.contains("position == 0"))
+        assertFalse(header.contains(".padding(bottom = 8.dp)"))
+        assertTrue(header.contains(".heightIn(min = 40.dp),"))
+        // The empty tile and the food rows
+        assertEquals(2, Regex("""homeRowMotion\(rowMotion\)\.padding\(top = 8\.dp\)""").findAll(home).count())
+    }
+
+    // The node goes for a frame, the day is swapped with no node, the rows are still for a frame
+    // (the animator learns the new rows without fading them in), and only then do they move
+    @Test
+    fun aDayChangeGoesThroughNoNodeThenStillThenMoving() {
+        val old = loaded(today, 1450.0)
+        val new = loaded(yesterday, 2100.0)
+        val page = page(old, rows = Moving)
+        val frames = mutableListOf(page.shown)
+
+        while (page.step(new, yesterday, false)) frames += page.shown
+
+        assertEquals(listOf(today, today, yesterday, yesterday, yesterday), frames.map { it.day.summary.date })
+        assertEquals(listOf(Moving, None, None, Still, Moving), frames.map { it.rows })
+    }
+
+    // Whatever is on screen, a loaded day with its card decided has moving rows within four frames, and keeps them
+    @Test
+    fun theRowsNeverStayWithoutANodeOrStillOnceTheDayIsLoadedAndSettled() {
+        val starts = listOf(notLoaded(today), loaded(today, 500.0), loaded(yesterday, 2100.0))
+        val targets = listOf(loaded(today, 500.0), loaded(today, 800.0), loaded(yesterday, 2100.0))
+        for (start in starts) for (card in listOf(null, true, false)) for (rows in MbRowMotion.entries) for (target in targets) {
+            val page = page(start, card = card, rows = rows)
+            var frames = 0
+            while (page.step(target, target.summary.date, false)) frames++
+
+            assertTrue("$start $card $rows -> $target took $frames frames", frames <= 4)
+            assertEquals(HomeShown(target, setTargetCard = false, rows = Moving), page.shown)
+        }
     }
 }

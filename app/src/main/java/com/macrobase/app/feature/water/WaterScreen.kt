@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.water
 
+import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import androidx.compose.ui.unit.Dp
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.feature.dashboard.homeRowMotion
@@ -250,7 +251,7 @@ fun WaterScreen(
     val page = shown.content
     // With animations removed in the system nothing moves: every change shows at once
     val reducedMotion = rememberReducedMotion()
-    val rowsAnimate = shown.rowsAnimate && !reducedMotion
+    val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)
 
     val animatedProgress by animateFloatAsState(
         targetValue = page.progressRatio,
@@ -370,7 +371,7 @@ fun WaterScreen(
                     text = emptyText,
                     style = AppTypography.Body2,
                     color = AppColors.TextMuted,
-                    modifier = homeRowMotion(rowsAnimate).padding(top = AppSpacing.rowGap)
+                    modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.rowGap)
                 )
             }
         } else {
@@ -387,7 +388,7 @@ fun WaterScreen(
                     subtitle = entryTime,
                     icon = Ph.Drop.light,
                     // Every row the same: a row that becomes first while it slides keeps its height
-                    modifier = homeRowMotion(rowsAnimate).padding(top = AppSpacing.rowGap),
+                    modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.rowGap),
                     trailing = {
                         MbIconButton(
                             icon = Ph.PencilSimple.light,

@@ -3,6 +3,8 @@ package com.macrobase.app.feature.dashboard
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import com.macrobase.app.core.designsystem.components.MbRowMotion
+import com.macrobase.app.core.designsystem.components.mbRowMotionNext
 import com.macrobase.app.domain.model.DailyNutritionSummary
 import java.time.LocalDate
 
@@ -34,12 +36,12 @@ internal fun homeChangeIsCounted(from: HomeDay, to: HomeDay): Boolean =
 
 /**
  * What Home's page has on screen: the day, whether the first-run card is there (null while that is
- * not known yet) and whether its rows fade and slide when the list changes.
+ * not known yet) and what its rows carry ([MbRowMotion]).
  */
 internal data class HomeShown(
     val day: HomeDay,
     val setTargetCard: Boolean? = null,
-    val rowsAnimate: Boolean = false
+    val rows: MbRowMotion = MbRowMotion.None
 )
 
 /**
@@ -93,26 +95,32 @@ internal fun homeDayToShow(shownDay: HomeDay, current: HomeDay, selectedDate: Lo
 
 /**
  * What Home's page shows one frame after [shown], given the diary's [current] day, the day picked
- * and whether the first-run card shows ([setTargetCard], null while not known).
+ * and whether the first-run card shows ([setTargetCard], null while not known). The rows step as
+ * every list's do (`mbListShownNext`, [MbRowMotion]):
  *
- * - A food logged, edited or deleted on the day on screen: shown at once; the rows fade and slide.
+ * - A food logged, edited or deleted on the day on screen: shown at once; with moving rows the rows
+ *   fade and slide. Still rows start moving first (a frame).
  * - Another day, the first day to load, or the card coming or going: the list would play as a
- *   shuffle (every row's key changes, or every row moves down). So the rows' animation is switched
- *   off for one frame, then the change is made in one step, rows still.
- * - Nothing to change: the rows animate once the day has loaded and the card is decided, and not
- *   before, so nothing slides while the app is still opening.
+ *   shuffle (every row's key changes, or every row moves down). So the rows lose their node for one
+ *   frame, then the change is made in one step with no node, then the rows are still for a frame.
+ * - Nothing to change: the rows step towards moving once the day has loaded and the card is
+ *   decided, and not before, so nothing slides while the app is still opening.
  *
- * The page is never more than these two frames behind the day picked.
+ * The page is never more than two frames behind the day picked (the frame without the node, then
+ * the swap); its rows move again two frames after that.
  */
 internal fun homeShownNext(shown: HomeShown, current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?): HomeShown {
     val day = homeDayToShow(shown.day, current, selectedDate)
     val settled = day.loaded && setTargetCard != null
     return when {
-        day == shown.day && setTargetCard == shown.setTargetCard ->
-            if (shown.rowsAnimate == settled) shown else shown.copy(rowsAnimate = settled)
-        setTargetCard == shown.setTargetCard && homeChangeIsCounted(shown.day, day) -> shown.copy(day = day)
-        shown.rowsAnimate -> shown.copy(rowsAnimate = false)
-        else -> HomeShown(day = day, setTargetCard = setTargetCard, rowsAnimate = false)
+        day == shown.day && setTargetCard == shown.setTargetCard -> {
+            val rows = mbRowMotionNext(shown.rows, settled)
+            if (rows == shown.rows) shown else shown.copy(rows = rows)
+        }
+        setTargetCard == shown.setTargetCard && homeChangeIsCounted(shown.day, day) ->
+            if (shown.rows == MbRowMotion.Still) shown.copy(rows = MbRowMotion.Moving) else shown.copy(day = day)
+        shown.rows != MbRowMotion.None -> shown.copy(rows = MbRowMotion.None)
+        else -> HomeShown(day = day, setTargetCard = setTargetCard, rows = MbRowMotion.None)
     }
 }
 

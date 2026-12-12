@@ -1,7 +1,12 @@
 package com.macrobase.app
 
 import com.macrobase.app.core.designsystem.components.MbListShown
+import com.macrobase.app.core.designsystem.components.MbRowMotion
+import com.macrobase.app.core.designsystem.components.MbRowMotion.Moving
+import com.macrobase.app.core.designsystem.components.MbRowMotion.None
+import com.macrobase.app.core.designsystem.components.MbRowMotion.Still
 import com.macrobase.app.core.designsystem.components.mbListShownNext
+import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import com.macrobase.app.domain.model.WaterEntry
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.feature.water.WaterUiState
@@ -49,42 +54,53 @@ class TrackerListMotionTests {
 
     @Test
     fun aRowAddedToTheListOnScreenShowsAtOnceWithItsRowsAnimating() {
-        val shown = MbListShown(monday, rowsAnimate = true)
+        val shown = MbListShown(monday, rows = Moving)
         val added = monday.copy(rows = listOf(1, 2, 3))
 
-        assertEquals(listOf(MbListShown(added, rowsAnimate = true)), steps(shown, added))
+        assertEquals(listOf(MbListShown(added, rows = Moving)), steps(shown, added))
     }
 
     @Test
     fun aRowDeletedFromTheListOnScreenShowsAtOnceWithItsRowsAnimating() {
-        val shown = MbListShown(monday, rowsAnimate = true)
+        val shown = MbListShown(monday, rows = Moving)
         val deleted = monday.copy(rows = listOf(2))
 
-        assertEquals(listOf(MbListShown(deleted, rowsAnimate = true)), steps(shown, deleted))
+        assertEquals(listOf(MbListShown(deleted, rows = Moving)), steps(shown, deleted))
     }
 
-    // A leaving row plays the animation it had the frame before, so the switch comes before the swap
+    // A still row that moved would be drawn a frame at its old place, so still rows start moving first
     @Test
-    fun anotherDayIsSwappedWithTheRowsStill() {
-        val shown = MbListShown(monday, rowsAnimate = true)
+    fun aRowAddedWhileTheRowsAreStillWaitsAFrameForThemToMove() {
+        val shown = MbListShown(monday, rows = Still)
+        val added = monday.copy(rows = listOf(1, 2, 3))
+
+        assertEquals(listOf(MbListShown(monday, rows = Moving), MbListShown(added, rows = Moving)), steps(shown, added))
+    }
+
+    // A leaving row plays the animation it had the frame before, so the node goes before the swap; the frame
+    // after the swap the rows are still, so the list's animator learns the new rows without fading them in
+    @Test
+    fun anotherDayIsSwappedWithNoNodeThenStillThenMoving() {
+        val shown = MbListShown(monday, rows = Moving)
         val tuesday = Page(day = 2, rows = listOf(7, 8, 9))
 
         assertEquals(
             listOf(
-                MbListShown(monday, rowsAnimate = false),
-                MbListShown(tuesday, rowsAnimate = false),
-                MbListShown(tuesday, rowsAnimate = true)
+                MbListShown(monday, rows = None),
+                MbListShown(tuesday, rows = None),
+                MbListShown(tuesday, rows = Still),
+                MbListShown(tuesday, rows = Moving)
             ),
             steps(shown, tuesday)
         )
     }
 
     @Test
-    fun theFirstListToLoadArrivesWithTheRowsStill() {
+    fun theFirstListToLoadArrivesWithNoNodeThenStillThenMoving() {
         val opening = MbListShown(Page(day = 1, rows = emptyList(), loaded = false))
 
         assertEquals(
-            listOf(MbListShown(monday, rowsAnimate = false), MbListShown(monday, rowsAnimate = true)),
+            listOf(MbListShown(monday, rows = None), MbListShown(monday, rows = Still), MbListShown(monday, rows = Moving)),
             steps(opening, monday)
         )
     }
@@ -94,23 +110,77 @@ class TrackerListMotionTests {
         val opening = MbListShown(Page(day = 1, rows = emptyList(), loaded = false))
 
         assertSame(opening, next(opening, opening.content))
-        assertFalse(opening.rowsAnimate)
+        assertEquals(None, opening.rows)
     }
 
-    // Coming back to a screen whose ViewModel still holds the list: its first frame has still rows
+    // Coming back to a screen whose ViewModel still holds the list: its first frame has no node on the rows
     @Test
-    fun aListAlreadyLoadedOnOpenStartsStillAndThenAnimates() {
+    fun aListAlreadyLoadedOnOpenStartsWithNoNodeThenIsStillThenAnimates() {
         val opened = MbListShown(monday)
 
-        assertFalse(opened.rowsAnimate)
-        assertEquals(listOf(MbListShown(monday, rowsAnimate = true)), steps(opened, monday))
+        assertEquals(None, opened.rows)
+        assertEquals(listOf(MbListShown(monday, rows = Still), MbListShown(monday, rows = Moving)), steps(opened, monday))
     }
 
     @Test
     fun aSettledPageStaysAsItIs() {
-        val shown = MbListShown(monday, rowsAnimate = true)
+        val shown = MbListShown(monday, rows = Moving)
 
         assertSame(shown, next(shown, monday))
+    }
+
+    // ----- The rule through every start: never stuck, a swap always no node -> still -> moving
+
+    private val tuesday = Page(day = 2, rows = listOf(7, 8, 9))
+    private val unloaded = Page(day = 1, rows = emptyList(), loaded = false)
+    private val starts = listOf(monday, tuesday, unloaded).flatMap { page -> MbRowMotion.entries.map { MbListShown(page, it) } }
+
+    @Test
+    fun aLoadedListThatStaysAsItIsHasMovingRowsWithinFourFrames() {
+        for (start in starts) for (target in listOf(monday, tuesday, monday.copy(rows = listOf(1, 2, 3)))) {
+            val frames = steps(start, target)
+
+            assertTrue("$start -> $target took ${frames.size} frames", frames.size <= 4)
+            assertEquals(MbListShown(target, rows = Moving), frames.lastOrNull() ?: start)
+        }
+    }
+
+    @Test
+    fun aListThatHasNotLoadedNeverHasANode() {
+        for (start in starts) {
+            val end = steps(start, unloaded).lastOrNull() ?: start
+
+            assertEquals(MbListShown(unloaded, rows = None), end)
+        }
+    }
+
+    @Test
+    fun aSwapAlwaysGoesNoNodeThenStillThenMovingAndNoChangeIsShownWithStillRows() {
+        for (start in starts) for (target in listOf(monday, tuesday, monday.copy(rows = listOf(2)), unloaded)) {
+            val frames = listOf(start) + steps(start, target)
+            for (i in 1 until frames.size) {
+                val before = frames[i - 1]
+                val after = frames[i]
+                if (before.content == after.content) continue
+                assertNotEquals("a change shown with still rows: $before -> $after", Still, after.rows)
+                val sameList = before.content.loaded && after.content.loaded && before.content.day == after.content.day
+                if (!sameList) {
+                    assertEquals("$start -> $target: a node the frame before a swap", None, before.rows)
+                    assertEquals("$start -> $target: a node on the swap", None, after.rows)
+                    if (after.content.loaded) {
+                        assertEquals(listOf(Still, Moving), frames.drop(i + 1).map { it.rows })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun withAnimationsRemovedNoRowEverCarriesANode() {
+        for (rows in MbRowMotion.entries) {
+            assertEquals(None, mbRowMotionShown(rows, reducedMotion = true))
+            assertEquals(rows, mbRowMotionShown(rows, reducedMotion = false))
+        }
     }
 
     // ----- Water
@@ -208,9 +278,10 @@ class TrackerListMotionTests {
 
             // Home's helper, so the three timings live in one place (HomeMotion.kt)
             assertTrue(path, screen.contains("import com.macrobase.app.feature.dashboard.homeRowMotion"))
-            assertTrue(path, Regex("""homeRowMotion\(rowsAnimate\)""").findAll(screen).count() >= 2)
+            assertTrue(path, Regex("""homeRowMotion\(rowMotion\)""").findAll(screen).count() >= 2)
             assertFalse(path, screen.contains("animateItem("))
-            assertTrue(path, screen.contains("val rowsAnimate = shown.rowsAnimate && !reducedMotion"))
+            // With animations removed in the system the rows carry no node at all
+            assertTrue(path, screen.contains("val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)"))
         }
     }
 
