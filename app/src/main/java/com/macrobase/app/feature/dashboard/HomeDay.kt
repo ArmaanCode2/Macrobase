@@ -97,8 +97,9 @@ internal fun homeDayToShow(shownDay: HomeDay, current: HomeDay, selectedDate: Lo
  *
  * - A food logged, edited or deleted on the day on screen: shown at once; the rows fade and slide.
  * - Another day, the first day to load, or the card coming or going: the list would play as a
- *   shuffle (every row's key changes, or every row moves down). So the rows' animation is switched
- *   off for one frame, then the change is made in one step, rows still.
+ *   shuffle (every row's key changes, or every row moves down). So the rows are made still for one
+ *   frame (they keep their animation node, with specs that do nothing: `homeRowMotion`), then the
+ *   change is made in one step, rows still.
  * - Nothing to change: the rows animate once the day has loaded and the card is decided, and not
  *   before, so nothing slides while the app is still opening.
  *

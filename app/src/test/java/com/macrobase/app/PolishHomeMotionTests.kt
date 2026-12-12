@@ -21,6 +21,13 @@ import com.macrobase.app.feature.dashboard.homeReturnsToItsDay
 import com.macrobase.app.feature.dashboard.HomePage
 import com.macrobase.app.feature.dashboard.homeDayFor
 import com.macrobase.app.feature.dashboard.homeDayToShow
+import com.macrobase.app.feature.dashboard.RowsMoving
+import com.macrobase.app.feature.dashboard.RowsStill
+import com.macrobase.app.feature.dashboard.rowMotionSpecs
+import com.macrobase.app.core.designsystem.components.MbMotion
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.unit.IntOffset
 import com.macrobase.app.testutil.MutableTestClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,6 +44,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -520,7 +528,75 @@ class PolishHomeMotionTests {
         assertTrue(motion.contains("tween(MbMotion.LabelMs, easing = MbMotion.Ease)"))
         assertTrue(motion.contains("tween(MbMotion.SwipeMs, easing = MbMotion.Ease)"))
         assertTrue(motion.contains("tween(MbMotion.ExitMs, easing = MbMotion.Ease)"))
-        assertTrue(motion.contains("Modifier.animateItem(fadeInSpec = HomeRowFadeIn, placementSpec = HomeRowPlacement, fadeOutSpec = HomeRowFadeOut)"))
+        assertTrue(motion.contains("internal val RowsMoving = RowMotionSpecs(fadeIn = HomeRowFadeIn, placement = HomeRowPlacement, fadeOut = HomeRowFadeOut)"))
         assertTrue(motion.contains("tween(MbMotion.RingMs, easing = MbMotion.Ease)"))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Which specs a row gets (review D1)
+    // ---------------------------------------------------------------------------------------
+
+    // Removing animateItem for the still frames reset the list's animator (no row with a node, and nothing it
+    // remembered): on the next frame every row on screen faded in, on opening, rotation and a day change.
+    // The node now stays on every row at all times; only its specs change
+    @Test
+    fun everyRowAlwaysHasItsAnimationNode() {
+        val motion = source("feature/dashboard/HomeMotion.kt")
+        val rowMotion = motion.substring(motion.indexOf("internal fun LazyItemScope.homeRowMotion(")).substringBefore("\n}\n")
+
+        assertTrue(rowMotion.contains("Modifier.animateItem(fadeInSpec = specs.fadeIn, placementSpec = specs.placement, fadeOutSpec = specs.fadeOut)"))
+        assertFalse(rowMotion.contains("if (animate)"))
+        // Never all three null, which would add no node at all: the placement's type has no null
+        assertTrue(motion.contains("    val placement: FiniteAnimationSpec<IntOffset>,\n"))
+    }
+
+    @Test
+    fun stillRowsNeitherFadeInNorFadeOutAndJumpToTheirPlace() {
+        val still = rowMotionSpecs(animate = false)
+
+        assertSame(RowsStill, still)
+        assertNull(still.fadeIn)
+        assertNull(still.fadeOut)
+        assertEquals(snap<IntOffset>(), still.placement)
+    }
+
+    @Test
+    fun movingRowsFadeInSlideAndFadeOutOnTheDesignsTimings() {
+        val moving = rowMotionSpecs(animate = true)
+
+        assertSame(RowsMoving, moving)
+        assertEquals(tween<Float>(MbMotion.LabelMs, easing = MbMotion.Ease), moving.fadeIn)
+        assertEquals(tween<IntOffset>(MbMotion.SwipeMs, easing = MbMotion.Ease), moving.placement)
+        assertEquals(tween<Float>(MbMotion.ExitMs, easing = MbMotion.Ease), moving.fadeOut)
+    }
+
+    // A new row reads its specs in the pass it first appears in, a leaving row keeps those of its last pass:
+    // the frame before the swap and the swap itself are still, and only then do the rows move again
+    @Test
+    fun aDayChangeIsStillOnTheFrameBeforeTheSwapAndOnTheSwapItself() {
+        val old = loaded(today, 1450.0)
+        val new = loaded(yesterday, 2100.0)
+        val page = page(old, rowsAnimate = true)
+        val frames = mutableListOf(page.shown)
+
+        while (page.step(new, yesterday, false)) frames += page.shown
+
+        assertEquals(listOf(today, today, yesterday, yesterday), frames.map { it.day.summary.date })
+        assertEquals(listOf(RowsMoving, RowsStill, RowsStill, RowsMoving), frames.map { rowMotionSpecs(it.rowsAnimate) })
+    }
+
+    // Opening: the first frames are still (with the node), so the day that loads comes in still and nothing fades
+    @Test
+    fun aColdStartIsStillUntilTheDayHasLoadedAndTheCardIsDecided() {
+        val day = loaded(today, 1450.0)
+        val page = page(notLoaded(today), card = null)
+        val frames = mutableListOf(page.shown)
+
+        for (card in listOf(null, false, false, false)) {
+            if (page.step(day, today, card)) frames += page.shown
+        }
+
+        assertEquals(listOf(RowsStill, RowsStill, RowsStill, RowsMoving), frames.map { rowMotionSpecs(it.rowsAnimate) })
+        assertTrue(frames.last().day.loaded)
     }
 }

@@ -2,6 +2,9 @@ package com.macrobase.app
 
 import com.macrobase.app.core.designsystem.components.MbListShown
 import com.macrobase.app.core.designsystem.components.mbListShownNext
+import com.macrobase.app.feature.dashboard.RowsMoving
+import com.macrobase.app.feature.dashboard.RowsStill
+import com.macrobase.app.feature.dashboard.rowMotionSpecs
 import com.macrobase.app.domain.model.WaterEntry
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.feature.water.WaterUiState
@@ -14,6 +17,7 @@ import com.macrobase.app.feature.weight.weightLogKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -212,5 +216,40 @@ class TrackerListMotionTests {
             assertFalse(path, screen.contains("animateItem("))
             assertTrue(path, screen.contains("val rowsAnimate = shown.rowsAnimate && !reducedMotion"))
         }
+        // Still is not "no animation": the rows keep their node, with specs that do nothing (review D1)
+        assertEquals(RowsStill, rowMotionSpecs(animate = false))
+        assertNotNull(RowsStill.placement)
+    }
+
+    // ----- Which specs the rows get through a change (review D1)
+
+    @Test
+    fun anotherDayIsStillOnTheFrameBeforeTheSwapAndOnTheSwapItself() {
+        val shown = MbListShown(monday, rowsAnimate = true)
+        val tuesday = Page(day = 2, rows = listOf(7, 8, 9))
+
+        val frames = listOf(shown) + steps(shown, tuesday)
+
+        assertEquals(listOf(1, 1, 2, 2), frames.map { it.content.day })
+        assertEquals(listOf(RowsMoving, RowsStill, RowsStill, RowsMoving), frames.map { rowMotionSpecs(it.rowsAnimate) })
+    }
+
+    @Test
+    fun theFirstListToLoadComesInStillAndOnlyThenMoves() {
+        val opening = MbListShown(Page(day = 1, rows = emptyList(), loaded = false))
+
+        val frames = listOf(opening) + steps(opening, monday)
+
+        assertEquals(listOf(RowsStill, RowsStill, RowsMoving), frames.map { rowMotionSpecs(it.rowsAnimate) })
+    }
+
+    // A weigh-in or a glass added on the list on screen: the rows were moving and stay moving
+    @Test
+    fun aRowAddedToTheListOnScreenKeepsTheMovingSpecs() {
+        val shown = MbListShown(monday, rowsAnimate = true)
+
+        val frames = listOf(shown) + steps(shown, monday.copy(rows = listOf(1, 2, 3)))
+
+        assertEquals(listOf(RowsMoving, RowsMoving), frames.map { rowMotionSpecs(it.rowsAnimate) })
     }
 }
