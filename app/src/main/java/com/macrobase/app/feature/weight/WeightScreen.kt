@@ -449,14 +449,14 @@ fun WeightScreen(
                 label = AppDates.weekdayAndDay(page.selectedDate, page.today),
                 onPrevious = { viewModel.onPreviousDay() },
                 onNext = { viewModel.onNextDay() },
-                modifier = margin
+                modifier = homeRowMotion(rowMotion).then(margin)
             )
         }
 
         // 2. Interval chips, scrolling sideways from edge to edge
         item(key = "intervals", contentType = "intervals") {
             MbChipRow(
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = homeRowMotion(rowMotion).padding(top = 4.dp),
                 contentPadding = PaddingValues(horizontal = AppSpacing.screenMargin)
             ) {
                 WeightTimeInterval.entries.forEach { interval ->
@@ -472,7 +472,8 @@ fun WeightScreen(
         // 3. From / To: picking either day sets a custom range
         item(key = "range", contentType = "range") {
             Row(
-                modifier = margin
+                modifier = homeRowMotion(rowMotion)
+                    .then(margin)
                     .fillMaxWidth()
                     .padding(top = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -508,7 +509,8 @@ fun WeightScreen(
             } else AppColors.TextSecondary
 
             Row(
-                modifier = margin
+                modifier = homeRowMotion(rowMotion)
+                    .then(margin)
                     .fillMaxWidth()
                     .padding(top = 14.dp)
                     .height(IntrinsicSize.Min),
@@ -528,7 +530,8 @@ fun WeightScreen(
         // 5. Graph or empty state
         item(key = "graph", contentType = "graph") {
             MbPanel(
-                modifier = margin
+                modifier = homeRowMotion(rowMotion)
+                    .then(margin)
                     .fillMaxWidth()
                     .padding(top = 8.dp),
                 contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
@@ -574,7 +577,8 @@ fun WeightScreen(
                     }
                 },
                 icon = if (hasSelectedDateWeight) Ph.PencilSimple.regular else Ph.Plus.regular,
-                modifier = margin
+                modifier = homeRowMotion(rowMotion)
+                    .then(margin)
                     .fillMaxWidth()
                     .padding(top = 14.dp)
             )
@@ -584,7 +588,7 @@ fun WeightScreen(
         // logged or deleted fades in or out and the rows under it slide to their new place
         item(key = "logsTitle", contentType = "logsTitle") {
             // The gap to the first row is the rows' own top padding, as between rows
-            TrackerSectionTitle(title = weightLogsTitle(page.entries.size, page.isLoaded), modifier = margin, bottomGap = TrackerTitleGap - AppSpacing.rowGap)
+            TrackerSectionTitle(title = weightLogsTitle(page.entries.size, page.isLoaded), modifier = homeRowMotion(rowMotion).then(margin), bottomGap = TrackerTitleGap - AppSpacing.rowGap)
         }
         val emptyText = weightLogsEmptyText(page.entries.size, page.isLoaded)
         if (emptyText != null) {
@@ -631,7 +635,7 @@ fun WeightScreen(
         }
 
         item(key = "end", contentType = "end") {
-            Spacer(modifier = Modifier.height(AppSpacing.xxl))
+            Spacer(modifier = homeRowMotion(rowMotion).height(AppSpacing.xxl))
         }
     }
 

@@ -294,14 +294,15 @@ fun WaterScreen(
             TrackerDateRibbon(
                 label = AppDates.weekdayAndDay(page.selectedDate),
                 onPrevious = { viewModel.onPreviousDay() },
-                onNext = { viewModel.onNextDay() }
+                onNext = { viewModel.onNextDay() },
+                modifier = homeRowMotion(rowMotion)
             )
         }
 
         // 2. Hero: intake against the goal
         item(key = "hero", contentType = "hero") {
             MbPanel(
-                modifier = Modifier
+                modifier = homeRowMotion(rowMotion)
                     .fillMaxWidth()
                     .padding(top = 4.dp)
                     .semantics(mergeDescendants = true) {},
@@ -333,7 +334,7 @@ fun WaterScreen(
 
         // 3. Quick add
         item(key = "quickAdd", contentType = "quickAdd") {
-            TrackerSection(title = "Quick add") {
+            TrackerSection(title = "Quick add", modifier = homeRowMotion(rowMotion)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -362,7 +363,7 @@ fun WaterScreen(
         // deleted fades in or out and the rows under it slide to their new place
         item(key = "logsTitle", contentType = "logsTitle") {
             // The gap to the first row is the rows' own top padding, as between rows
-            TrackerSectionTitle(title = waterLogsTitle(page.entries.size, page.isLoaded), bottomGap = TrackerTitleGap - AppSpacing.rowGap)
+            TrackerSectionTitle(title = waterLogsTitle(page.entries.size, page.isLoaded), modifier = homeRowMotion(rowMotion), bottomGap = TrackerTitleGap - AppSpacing.rowGap)
         }
         val emptyText = waterLogsEmptyText(page.entries.size, page.isLoaded)
         if (emptyText != null) {
@@ -409,7 +410,7 @@ fun WaterScreen(
         }
 
         item(key = "end", contentType = "end") {
-            Spacer(modifier = Modifier.height(AppSpacing.xxl))
+            Spacer(modifier = homeRowMotion(rowMotion).height(AppSpacing.xxl))
         }
     }
 
@@ -526,9 +527,9 @@ fun WaterScreen(
 
 /** Previous day / the day / next day, as the app had it, with round caret buttons. */
 @Composable
-private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () -> Unit) {
+private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -556,8 +557,8 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
 
 /** A titled block of the tracker ("Quick add"), 22 dp below the one above. */
 @Composable
-private fun TrackerSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = AppSpacing.sectionGap)) {
+private fun TrackerSection(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier = modifier.fillMaxWidth().padding(top = AppSpacing.sectionGap)) {
         Text(
             text = title,
             style = AppTypography.Header2,
@@ -572,12 +573,12 @@ private fun TrackerSection(title: String, content: @Composable ColumnScope.() ->
 
 /** The heading of the logs ("Water logs (N)"), 22 dp below the block above; its rows follow as list items. */
 @Composable
-private fun TrackerSectionTitle(title: String, bottomGap: Dp = TrackerTitleGap) {
+private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier, bottomGap: Dp = TrackerTitleGap) {
     Text(
         text = title,
         style = AppTypography.Header2,
         color = AppColors.TextPrimary,
-        modifier = Modifier
+        modifier = modifier
             .padding(top = AppSpacing.sectionGap, bottom = bottomGap)
             .semantics { heading() }
     )

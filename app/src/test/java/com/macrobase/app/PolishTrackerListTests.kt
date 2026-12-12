@@ -285,6 +285,25 @@ class TrackerListMotionTests {
         }
     }
 
+    // A frame with no node on any item on screen resets the list's animator, and the rows scrolled back into view
+    // after it fade in as if new: so every item of the three lists carries the rows' motion, not only the rows
+    @Test
+    fun everyItemOfHomesWeightsAndWatersListCarriesTheRowMotion() {
+        val lists = mapOf(
+            "feature/dashboard/HomeScreen.kt" to Pair("// Where the header row centres it", 9),
+            "feature/weight/WeightScreen.kt" to Pair("// From / To date picker", 10),
+            "feature/water/WaterScreen.kt" to Pair("// 5. Custom Amount Dialog", 7)
+        )
+        for ((path, end) in lists) {
+            val screen = source(path)
+            val list = screen.substring(screen.indexOf("LazyColumn("), screen.indexOf(end.first))
+            val items = Regex("""\bitem[(]key = |\bitemsIndexed[(]""").split(list).drop(1)
+
+            assertEquals(path, end.second, items.size)
+            for (item in items) assertTrue("$path: ${item.take(50)}", item.contains("homeRowMotion(rowMotion)"))
+        }
+    }
+
     // Review D10: the first row had no top padding, so a row that became first lost 8 dp at once while it slid.
     // Every row has the same padding now, and the heading leaves that much less under it, so nothing moves at rest
     @Test

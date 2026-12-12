@@ -86,6 +86,9 @@ class RowMotionFrameTests {
     private val recomposer = Recomposer(dispatcher + clock)
     private var timeNanos = 0L
 
+    /** An item above the rows, taller than the window: none, one without the rows' motion, or one with it. */
+    private enum class Header { None, Plain, WithMotion }
+
     private lateinit var activity: ComponentActivity
     private var current by mutableStateOf(Page(day = 0, rows = emptyList(), loaded = false))
     private var reducedMotion = false
@@ -106,7 +109,7 @@ class RowMotionFrameTests {
         scheduler.runCurrent()
     }
 
-    private fun open() {
+    private fun open(header: Header = Header.None) {
         activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         activity.setContent(parent = recomposer) {
             val page = rememberMbListShown(current, settled = Page::loaded, sameList = ::sameList)
@@ -115,6 +118,12 @@ class RowMotionFrameTests {
             val state = rememberLazyListState()
             listState = state
             LazyColumn(Modifier.fillMaxSize(), state = state) {
+                if (header != Header.None) {
+                    item(key = "header") {
+                        val motion = if (header == Header.WithMotion) homeRowMotion(rowMotion) else Modifier
+                        Box(motion.fillMaxWidth().height(HeaderHeight))
+                    }
+                }
                 items(page.content.rows, key = { it }) { key ->
                     Box(
                         homeRowMotion(rowMotion)
@@ -313,7 +322,60 @@ class RowMotionFrameTests {
         assertNull(change.firstOrNull { f -> f.rows.values.any { it.node } })
     }
 
+    /** A day long enough to fill the window under the header. */
+    private val longDay = Page(day = 1, rows = (1..12).map { "r$it" })
+
+    /** Opens with a [header] taller than the window above [longDay]'s rows, scrolled to the rows, and steps until they move. */
+    private fun openScrolledToTheRowsUnder(header: Header) {
+        current = longDay
+        open(header)
+        frame()
+        listState!!.dispatchRawDelta(headerPx.toFloat())
+        val opening = frames(6)
+        assertEquals(MbRowMotion.Moving, opening.last().shown.rows)
+        assertEquals(1, listState!!.firstVisibleItemIndex)
+    }
+
+    private val headerPx: Int get() = (HeaderHeight.value * activity.resources.displayMetrics.density).roundToInt()
+
+    /** Scrolls up until only the header is on screen, a few frames there, then back down to the rows. */
+    private fun scrollAwayAndBack(): List<Frame> {
+        for (step in listOf(headerPx / 2, headerPx / 2 - 10, 10)) {
+            listState!!.dispatchRawDelta(-step.toFloat())
+            frame()
+        }
+        assertEquals(0, listState!!.firstVisibleItemIndex)
+        assertEquals(1, listState!!.layoutInfo.visibleItemsInfo.size)
+        listState!!.dispatchRawDelta(headerPx.toFloat())
+        return frames(4)
+    }
+
+    // Why every item of the lists has the node: a frame with only an item without it on screen resets the list's
+    // animator, and the rows scrolled back into view fade in as if new
+    @Test
+    fun rowsScrolledBackIntoViewFadeInWhenNothingOnScreenHadTheNode() {
+        openScrolledToTheRowsUnder(Header.Plain)
+
+        val back = scrollAwayAndBack()
+
+        assertTrue(back.first().rows.getValue("r1").appearing)
+    }
+
+    @Test
+    fun rowsScrolledBackIntoViewDoNotFadeInWhenEveryItemHasTheNode() {
+        openScrolledToTheRowsUnder(Header.WithMotion)
+
+        val back = scrollAwayAndBack()
+
+        for (f in back) for ((key, seen) in f.rows) {
+            assertFalse("$key fades in", seen.appearing)
+            assertEquals(key, 1f, seen.alpha, 0f)
+        }
+    }
+
     private companion object {
         val RowHeight = 50.dp
+        // Taller than Robolectric's window, so it can fill the screen alone
+        val HeaderHeight = 600.dp
     }
 }

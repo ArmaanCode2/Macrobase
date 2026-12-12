@@ -68,6 +68,12 @@ internal fun rowMotionSpecs(rows: MbRowMotion): RowMotionSpecs? = when (rows) {
  * ([homeShownNext], [com.macrobase.app.core.designsystem.components.mbListShownNext]); the frame
  * after, the rows are still; then a new row fades in, the rows below slide to their new place and a
  * removed row fades out.
+ *
+ * Every item of those lists carries it, the header and panels as well as the rows, on the item's
+ * outermost layout. A frame in which no item on screen has the node resets the list's animator, and
+ * the rows scrolled back into view after it would fade in as if new: with every item noded, a
+ * plain scroll always has a noded item on screen. The node only adds parent data: it does not clip,
+ * and gestures inside the item are untouched.
  */
 internal fun LazyItemScope.homeRowMotion(rows: MbRowMotion): Modifier {
     val specs = rowMotionSpecs(rows) ?: return Modifier

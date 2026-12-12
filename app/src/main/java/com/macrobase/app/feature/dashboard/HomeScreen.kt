@@ -755,7 +755,7 @@ fun HomeScreen(
         ) {
             // The basket button is pinned over the page (below), so the header leaves its place free
             item(key = "header", contentType = "header") {
-                HomeHeader(firstName = profile.firstName, onOpenProfile = onOpenProfile)
+                HomeHeader(firstName = profile.firstName, onOpenProfile = onOpenProfile, modifier = homeRowMotion(rowMotion))
             }
 
             // Until a target is saved: where "2,000 kcal" comes from, and the way to set one's own
@@ -764,7 +764,7 @@ fun HomeScreen(
                     SetTargetCard(
                         calorieGoal = summary.calorieGoal,
                         onSetTarget = onOpenProfile,
-                        modifier = Modifier.padding(top = AppSpacing.sectionGap)
+                        modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.sectionGap)
                     )
                 }
             }
@@ -776,7 +776,7 @@ fun HomeScreen(
                     onSearch = onOpenSearch,
                     onScan = onScanLabel,
                     ringsFillIn = !ringsShown.value,
-                    modifier = Modifier
+                    modifier = homeRowMotion(rowMotion)
                         .padding(top = AppSpacing.sectionGap)
                         // A sideways swipe steps a day, as a swipe on the calendar steps a month
                         .pointerInput(viewModel, reducedMotion) {
@@ -835,7 +835,7 @@ fun HomeScreen(
             // The day on screen, between its arrows: its name opens the date picker, the arrows step a day
             item(key = "day", contentType = "day") {
                 Row(
-                    modifier = Modifier
+                    modifier = homeRowMotion(rowMotion)
                         .fillMaxWidth()
                         .padding(top = 14.dp)
                         .heightIn(min = 40.dp),
@@ -1081,9 +1081,9 @@ private fun DoneLoggingControl(finished: Boolean?, onToggle: () -> Unit, modifie
 
 /** The avatar with the first name's initial, the greeting, and the basket. */
 @Composable
-private fun HomeHeader(firstName: String, onOpenProfile: () -> Unit) {
+private fun HomeHeader(firstName: String, onOpenProfile: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
