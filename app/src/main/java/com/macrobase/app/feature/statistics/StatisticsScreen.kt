@@ -189,7 +189,9 @@ data class StatisticsUiState(
     val macroStats: MacroAveragesStatistics? = null,
     /** True when the averages count only the days marked "Done logging" on Home. */
     val finishedDaysOnly: Boolean = false,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    /** The day these figures were worked out on: its bar on the calories chart is still in progress. */
+    val today: LocalDate = LocalDate.now()
 )
 
 /** The Averages view's text when no day counts. */
@@ -266,7 +268,8 @@ class StatisticsViewModel(
                 macroInterval = p.mInt,
                 macroStats = macroStats,
                 finishedDaysOnly = p.finishedOnly,
-                isLoading = false
+                isLoading = false,
+                today = p.today
             )
         }
     }.stateIn(
@@ -649,9 +652,9 @@ internal fun heatmapCellSize(interval: ConsistencyInterval): Dp = when (interval
 }
 
 /**
- * Consistency: the range chips, then the score, the weekday-row heatmap (it scrolls sideways and
- * opens on the newest weeks) and the legend naming its colours. Tapping a day opens its details
- * in a sheet.
+ * Consistency: the range chips, then the score, the calories per day as bars (a bar a week over the
+ * longer ranges), the weekday-row heatmap (it scrolls sideways and opens on the newest weeks) and
+ * the legend naming the colours both use. Tapping a day opens its details in a sheet.
  */
 @Composable
 private fun NutritionConsistencyTab(
@@ -697,6 +700,16 @@ private fun NutritionConsistencyTab(
                 )
             }
             Spacer(modifier = Modifier.height(14.dp))
+
+            // The calories behind the colours, in the same colours; nothing when no day is logged
+            if (stats != null) {
+                CaloriesChartSection(
+                    cells = stats.allCells,
+                    interval = uiState.consistencyInterval,
+                    today = uiState.today,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+            }
 
             ConsistencyHeatmap(
                 stats = stats,
