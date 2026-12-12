@@ -7,8 +7,16 @@ import com.macrobase.app.domain.model.Nutrition
 import com.macrobase.app.domain.model.Serving
 import com.macrobase.app.domain.model.ServingUnit
 import com.macrobase.app.domain.repository.FoodRepository
+import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_GONE_TEXT
+import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_LOAD_FAILED_MESSAGE
+import com.macrobase.app.feature.customfoods.CustomFoodEditState
 import com.macrobase.app.feature.customfoods.CustomFoodForm
+import com.macrobase.app.feature.customfoods.CustomFoodSaveTarget
 import com.macrobase.app.feature.customfoods.CustomFoodsViewModel
+import com.macrobase.app.feature.customfoods.customFoodEditState
+import com.macrobase.app.feature.customfoods.customFoodFormTitle
+import com.macrobase.app.feature.customfoods.customFoodGoneLine
+import com.macrobase.app.feature.customfoods.customFoodSaveTarget
 import com.macrobase.app.feature.customfoods.customFoodWritesAllowed
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -20,24 +28,30 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
 
 /**
- * Review D2: an edit form brought back after the app was closed shows its fields at once, from the
- * saved state, while its stored food is still loading. A Save in that time stored the edit as a
- * second food (the id was not known yet), and a Delete did nothing. Both now wait for the load.
+ * Review D2 and its follow-up. An edit form brought back after the app was closed shows its fields
+ * at once, from the saved state, while its stored food is still loading. A Save in that time stored
+ * the edit as a second food (the id was not known yet), and a Delete did nothing. Both wait for the
+ * load. The ViewModel, not the screen, decides which stored food an edit writes over; it keeps the
+ * edit's id in the saved state, lives through a load that fails, and says when the food is gone.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CustomFoodEditGateTests {
 
     private val dispatcher = UnconfinedTestDispatcher()
 
-    /** Custom foods whose stored food is read only once [answer] is completed. */
-    private class Foods(private val stored: CustomFood) : FoodRepository {
+    /** Custom foods whose stored food is read only once [answer] is completed; while [failing] a read throws. */
+    private class Foods(private val stored: CustomFood?) : FoodRepository {
         val answer = CompletableDeferred<Unit>()
+        var failing = false
+        var reads = 0
         val saved = mutableListOf<CustomFood>()
         val deleted = mutableListOf<Long>()
 
@@ -57,8 +71,10 @@ class CustomFoodEditGateTests {
             deleted += id
         }
         override suspend fun getCustomFood(id: Long): CustomFood? {
+            reads++
             answer.await()
-            return stored.takeIf { it.id == id }
+            if (failing) throw IllegalStateException("database unreadable")
+            return stored?.takeIf { it.id == id }
         }
     }
 
@@ -81,18 +97,21 @@ class CustomFoodEditGateTests {
         Dispatchers.resetMain()
     }
 
-    /** The edit form as the app brings it back after it was closed: what was typed is in the saved state. */
-    private fun restoredEditForm(foods: Foods) = CustomFoodsViewModel(
-        foods,
+    /** What the app keeps of an edit form when it is closed: what was typed. */
+    private fun typedState() =
         SavedStateHandle(mapOf("custom_food_form" to CustomFoodForm(name = "Protein bar, edited", calories = "210")))
-    )
 
-    /** What the form's Save sends: the stored food's id and uuid once it has loaded, a new food's before. */
-    private fun CustomFoodsViewModel.saveTheForm() {
-        val existing = existingFood.value
+    /** The edit form as the app brings it back after it was closed: what was typed is in the saved state. */
+    private fun restoredEditForm(foods: Foods, saved: SavedStateHandle = typedState()) = CustomFoodsViewModel(foods, saved)
+
+    /**
+     * What the form's Save sends: the form, and no id or uuid, since the ViewModel knows which stored
+     * food an edit writes over. [id] and [uuid] stand for a caller that passes wrong ones.
+     */
+    private fun CustomFoodsViewModel.saveTheForm(id: Long = 0L, uuid: String = "a-new-uuid") {
         saveCustomFood(
-            id = existing?.id ?: 0L,
-            uuid = existing?.uuid ?: "a-new-uuid",
+            id = id,
+            uuid = uuid,
             name = form.value.name,
             servingSize = 1.0,
             servingUnit = ServingUnit.SERVING,
@@ -108,6 +127,9 @@ class CustomFoodEditGateTests {
         foods.answer.complete(Unit)
         dispatcher.scheduler.advanceUntilIdle()
     }
+
+    private fun CustomFoodsViewModel.state(foodId: Long = storedFood.id) =
+        customFoodEditState(foodId, editLoadFinished.value, foodFound = existingFood.value != null, loadFailed = editLoadFailed.value)
 
     @Test
     fun aSaveBeforeTheStoredFoodHasLoadedStoresNothing() {
@@ -142,6 +164,20 @@ class CustomFoodEditGateTests {
     }
 
     @Test
+    fun aSaveGivenAnotherIdStillUpdatesTheFoodThatLoaded() {
+        val foods = Foods(storedFood)
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+
+        vm.saveTheForm(id = 12345L, uuid = "wrong")
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(storedFood.id, foods.saved.single().id)
+        assertEquals("stored", foods.saved.single().uuid)
+    }
+
+    @Test
     fun aDeleteBeforeTheLoadDoesNothingAndOneAfterItDeletes() {
         val foods = Foods(storedFood)
         val vm = restoredEditForm(foods)
@@ -157,6 +193,19 @@ class CustomFoodEditGateTests {
         assertEquals(listOf(storedFood.id), foods.deleted)
     }
 
+    @Test
+    fun aDeleteGivenAnotherIdDeletesTheFoodThatLoaded() {
+        val foods = Foods(storedFood)
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+
+        vm.deleteCustomFood(12345L) {}
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(storedFood.id), foods.deleted)
+    }
+
     // A new food has nothing to wait for, and the list's delete never opened a food for edit
     @Test
     fun aNewFoodAndTheListAreNeverHeldBack() {
@@ -169,28 +218,171 @@ class CustomFoodEditGateTests {
         dispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(listOf(0L), foods.saved.map { it.id })
+        assertEquals("a-new-uuid", foods.saved.single().uuid)
         assertEquals(listOf(3L), foods.deleted)
     }
 
+    // Only a form with something in it can be typed in while its food loads (an empty one shows no fields yet)
     @Test
-    fun saveAndDeleteActForANewFoodAndForAnEditOnlyOnceLoaded() {
-        assertTrue(customFoodWritesAllowed(foodId = 0L, loadFinished = false))
-        assertFalse(customFoodWritesAllowed(foodId = 7L, loadFinished = false))
-        assertTrue(customFoodWritesAllowed(foodId = 7L, loadFinished = true))
+    fun whatIsTypedWhileTheFoodLoadsIsKeptAndSavedOverThatFood() {
+        val foods = Foods(storedFood)
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+
+        vm.updateForm { it.copy(name = "Typed while it loaded") }
+        finishTheLoad(foods)
+
+        assertEquals("Typed while it loaded", vm.form.value.name)
+        assertEquals("210", vm.form.value.calories)
+        assertEquals(storedFood.id, vm.existingFood.value?.id)
+        vm.saveTheForm()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(storedFood.id, foods.saved.single().id)
+        assertEquals("Typed while it loaded", foods.saved.single().name)
+    }
+
+    // Deleted elsewhere while the form was away: the form stays usable, says so, and Save stores a new food
+    @Test
+    fun aLoadThatFindsNothingLeavesAFormThatSavesANewFoodAndSaysSo() {
+        val foods = Foods(stored = null)
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+
+        assertTrue(vm.editLoadFinished.value)
+        assertNull(vm.existingFood.value)
+        assertEquals(CustomFoodEditState.Gone, vm.state())
+        assertEquals(CUSTOM_FOOD_GONE_TEXT, customFoodGoneLine(vm.state()))
+        assertEquals("Protein bar, edited", vm.form.value.name)
+
+        vm.saveTheForm(id = storedFood.id, uuid = storedFood.uuid)
+        vm.deleteCustomFood(storedFood.id) {}
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(0L, foods.saved.single().id)
+        assertNotEquals(storedFood.uuid, foods.saved.single().uuid)
+        assertNotEquals("a-new-uuid", foods.saved.single().uuid)
+        assertEquals(emptyList<Long>(), foods.deleted)
+    }
+
+    // The app was closed while the form loaded its food: the ViewModel brought back has the same saved state
+    @Test
+    fun aViewModelBroughtBackRefusesToWriteUntilItsFoodLoadsAgain() {
+        val saved = typedState()
+        restoredEditForm(Foods(storedFood), saved).openForEdit(storedFood.id)
+
+        val foods = Foods(storedFood)
+        val restored = restoredEditForm(foods, saved)
+        // Before the screen has called openForEdit again
+        restored.saveTheForm()
+        restored.deleteCustomFood(storedFood.id) {}
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(emptyList<CustomFood>(), foods.saved)
+        assertEquals(emptyList<Long>(), foods.deleted)
+
+        restored.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+        restored.saveTheForm()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(storedFood.id), foods.saved.map { it.id })
     }
 
     @Test
-    fun theFormsSaveAndDeleteButtonsFollowTheSameRule() {
+    fun aLoadThatFailsSaysSoAndNeitherSavesNorDeletesUntilAnotherLoadWorks() {
+        val foods = Foods(storedFood).apply { failing = true }
+        val vm = restoredEditForm(foods)
+
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+
+        // No crash: the message the write failures use, and the form left as it was
+        assertTrue(vm.editLoadFinished.value)
+        assertTrue(vm.editLoadFailed.value)
+        assertEquals(CUSTOM_FOOD_LOAD_FAILED_MESSAGE, vm.writes.error.value)
+        assertEquals(CustomFoodEditState.Failed, vm.state())
+        assertNull(customFoodGoneLine(vm.state()))
+        vm.saveTheForm()
+        vm.deleteCustomFood(storedFood.id) {}
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(emptyList<CustomFood>(), foods.saved)
+        assertEquals(emptyList<Long>(), foods.deleted)
+
+        // Opened again (a rotation, or the form opened anew), the load is tried again
+        foods.failing = false
+        vm.openForEdit(storedFood.id)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(CustomFoodEditState.Found, vm.state())
+        vm.saveTheForm()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(storedFood.id), foods.saved.map { it.id })
+    }
+
+    @Test
+    fun aRotationWhileTheFoodLoadsStartsNoSecondLoad() {
+        val foods = Foods(storedFood)
+        val vm = restoredEditForm(foods)
+
+        vm.openForEdit(storedFood.id)
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+        vm.openForEdit(storedFood.id)
+
+        assertEquals(1, foods.reads)
+    }
+
+    @Test
+    fun eachStateAllowsTheWritesItCanMakeSafely() {
+        assertEquals(CustomFoodEditState.New, customFoodEditState(0L, loadFinished = false, foodFound = false, loadFailed = false))
+        assertEquals(CustomFoodEditState.Loading, customFoodEditState(7L, loadFinished = false, foodFound = false, loadFailed = false))
+        assertEquals(CustomFoodEditState.Found, customFoodEditState(7L, loadFinished = true, foodFound = true, loadFailed = false))
+        assertEquals(CustomFoodEditState.Gone, customFoodEditState(7L, loadFinished = true, foodFound = false, loadFailed = false))
+        assertEquals(CustomFoodEditState.Failed, customFoodEditState(7L, loadFinished = true, foodFound = false, loadFailed = true))
+
+        assertTrue(customFoodWritesAllowed(CustomFoodEditState.New))
+        assertFalse(customFoodWritesAllowed(CustomFoodEditState.Loading))
+        assertTrue(customFoodWritesAllowed(CustomFoodEditState.Found))
+        assertTrue(customFoodWritesAllowed(CustomFoodEditState.Gone))
+        assertFalse(customFoodWritesAllowed(CustomFoodEditState.Failed))
+    }
+
+    @Test
+    fun aSaveWritesOverTheFoundFoodANewRowForAGoneOneAndWhatWasGivenForANewOne() {
+        assertEquals(CustomFoodSaveTarget(7L, "stored"), customFoodSaveTarget(CustomFoodEditState.Found, storedFood, 12345L, "wrong"))
+        assertEquals(CustomFoodSaveTarget(0L, "given"), customFoodSaveTarget(CustomFoodEditState.New, null, 0L, "given"))
+        val gone = customFoodSaveTarget(CustomFoodEditState.Gone, null, 7L, "stored")
+        assertEquals(0L, gone.id)
+        assertNotEquals("stored", gone.uuid)
+    }
+
+    // The title is the route's: a food found gone keeps "Edit" (the line above the form says what changed)
+    @Test
+    fun theTitleNeverChangesWhileTheFormIsOpen() {
+        assertEquals("Edit custom food", customFoodFormTitle(7L))
+        assertEquals("Create custom food", customFoodFormTitle(0L))
+        for (state in CustomFoodEditState.entries) {
+            assertEquals(state == CustomFoodEditState.Gone, customFoodGoneLine(state) != null)
+        }
+    }
+
+    @Test
+    fun theFormsSaveAndDeleteButtonsFollowTheViewModelsRule() {
         val screen = listOf(File("src/main/java/com/macrobase/app"), File("app/src/main/java/com/macrobase/app"))
             .first { it.isDirectory }
             .resolve("feature/customfoods/CustomFoodsScreen.kt")
             .readText()
 
-        assertTrue(screen.contains("val writesAllowed = customFoodWritesAllowed(foodId, editLoadFinished)"))
+        assertTrue(screen.contains("val writesAllowed = customFoodWritesAllowed(editState)"))
         assertTrue(screen.contains("enabled = isFormValid && writesAllowed,"))
         assertTrue(screen.contains("enabled = writesAllowed,"))
+        // The screen no longer works out which food an edit saves over
+        assertFalse(screen.contains("existingFood?.id ?: 0L"))
+        assertFalse(screen.contains("existingFood?.uuid"))
+        assertTrue(screen.contains("Text(text = customFoodFormTitle(foodId), style = AppTypography.Header1)"))
+        assertTrue(screen.contains("customFoodGoneLine(editState)?.let { line ->"))
+        // The scan button is only ever a new food's, so it never appears above an edit's fields
+        assertTrue(screen.contains("if (foodId <= 0L) {"))
         // The ViewModel refuses a stray call too, before the one-save guard
         val save = screen.substring(screen.indexOf("fun saveCustomFood("))
-        assertTrue(save.indexOf("if (!customFoodWritesAllowed(editFoodId, _editLoadFinished.value)) return") in 0 until save.indexOf("if (saveInFlight) return"))
+        assertTrue(save.indexOf("if (!customFoodWritesAllowed(state)) return") in 0 until save.indexOf("if (saveInFlight) return"))
     }
 }
