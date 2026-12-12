@@ -335,7 +335,7 @@ class ScanToLogTests {
     fun theSheetsScanRowCarriesTheChosenMeal() {
         val sheet = source("core/navigation/AddFoodSheet.kt")
 
-        assertTrue(sheet.contains("onClick = { go(action = onScanLabel) }"))
+        assertTrue(sheet.contains("onClick = { go { onScanLabel() } }"))
         assertTrue(sheet.contains("val onScanLabel: () -> Unit = { onScanLabelFor(meal) }"))
     }
 }

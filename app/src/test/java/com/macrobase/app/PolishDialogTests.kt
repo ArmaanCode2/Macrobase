@@ -1,5 +1,9 @@
 package com.macrobase.app
 
+import androidx.compose.ui.unit.dp
+import com.macrobase.app.feature.recipes.IngredientResultsHeight
+import com.macrobase.app.feature.recipes.IngredientResultsMinHeight
+import com.macrobase.app.feature.recipes.ingredientResultsHeightPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -125,8 +129,15 @@ class PolishDialogTests {
 
         // The dialog does not scroll this content, so the list is the one thing that does
         assertTrue(picker.contains("scrollContent = false,"))
-        // 220 dp when there is room, less when the keyboard takes it: the weight lets it give way, the field does not
-        assertTrue(picker.contains("LazyColumn(modifier = Modifier.weight(1f, fill = false).height(220.dp))"))
+        // 220 dp when there is room, less when the keyboard takes it, never under 96 dp (review C2): the search
+        // step gives the list its height, and the list fills it
+        assertTrue(picker.contains("IngredientSearchStep("))
+        assertTrue(picker.contains("LazyColumn(modifier = Modifier.fillMaxSize())"))
+        val step = recipes.substring(recipes.indexOf("private fun IngredientSearchStep("))
+        assertTrue(step.contains("val resultsHeight = ingredientResultsHeightPx(roomPx, fieldPlaceable.height, minPx, fullPx)"))
+        assertTrue(step.contains("val resultsPlaceable = measurables[1].measure(Constraints.fixed(width, resultsHeight))"))
+        // The field is in one place only, so a change of window height never rebuilds it (and its focus)
+        assertEquals(1, Regex("""placeholder = "Search ingredient\.\.\.",""").findAll(recipes).count())
         // The step without a list scrolls by itself
         val chosen = picker.substring(picker.indexOf("} else {", picker.indexOf("LazyColumn(")))
         assertTrue(chosen.contains("Column(modifier = Modifier.verticalScroll(rememberScrollState()))"))
@@ -134,6 +145,42 @@ class PolishDialogTests {
         assertEquals(2, Regex("""scrollContent: Boolean = true,""").findAll(dialog).count())
         assertTrue(dialog.contains(".then(if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier)"))
         assertEquals(1, Regex("""scrollContent = false""").findAll(recipes).count())
+    }
+
+    // ----- "Add ingredient" on a short window (review C2)
+
+    private val minPx = 96
+    private val fullPx = 220
+
+    @Test
+    fun theIngredientResultsAre220DpWhenTheDialogHasRoom() {
+        assertEquals(220, ingredientResultsHeightPx(roomPx = 600, fieldPx = 64, minPx = minPx, fullPx = fullPx))
+        assertEquals(220, ingredientResultsHeightPx(roomPx = 284, fieldPx = 64, minPx = minPx, fullPx = fullPx))
+    }
+
+    // The keyboard takes part of the window: the list gives way, the field stays in view, nothing else scrolls
+    @Test
+    fun theResultsGiveWayToWhatIsLeftUnderTheField() {
+        assertEquals(150, ingredientResultsHeightPx(roomPx = 214, fieldPx = 64, minPx = minPx, fullPx = fullPx))
+        assertEquals(96, ingredientResultsHeightPx(roomPx = 160, fieldPx = 64, minPx = minPx, fullPx = fullPx))
+        // The field and the results fit the room exactly: there is nothing to scroll
+        assertTrue(64 + ingredientResultsHeightPx(roomPx = 214, fieldPx = 64, minPx = minPx, fullPx = fullPx) <= 214)
+    }
+
+    // Landscape, split screen or large text: the results keep 96 dp and the step scrolls as a whole
+    @Test
+    fun theResultsNeverShrinkBelow96DpAndTheStepScrollsInstead() {
+        assertEquals(96, ingredientResultsHeightPx(roomPx = 120, fieldPx = 64, minPx = minPx, fullPx = fullPx))
+        assertEquals(96, ingredientResultsHeightPx(roomPx = 0, fieldPx = 64, minPx = minPx, fullPx = fullPx))
+        assertTrue(64 + ingredientResultsHeightPx(roomPx = 120, fieldPx = 64, minPx = minPx, fullPx = fullPx) > 120)
+        assertEquals(96.dp, IngredientResultsMinHeight)
+        assertEquals(220.dp, IngredientResultsHeight)
+    }
+
+    // A dialog with no bound on its height (never on a phone) gives the list its full height
+    @Test
+    fun anUnboundedRoomGivesTheFullHeight() {
+        assertEquals(220, ingredientResultsHeightPx(roomPx = Int.MAX_VALUE, fieldPx = 64, minPx = minPx, fullPx = fullPx))
     }
 
     // "Restoring your data" must not be dismissable (BUG-010): what its call site asks for has to reach the window

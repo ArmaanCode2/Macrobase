@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.dashboard
 
+import kotlin.math.max
+import androidx.compose.ui.platform.LocalViewConfiguration
+import android.os.SystemClock
 import androidx.compose.animation.core.updateTransition
 import kotlinx.coroutines.launch
 import com.macrobase.app.core.designsystem.components.slideSheetAway
@@ -113,6 +116,23 @@ internal fun mealCardActionCounts(shown: MealCardMode, target: MealCardMode, set
     mealCardTapCounts(shown, target) && settled == target
 
 /**
+ * How long Copy, Save and Delete wait after the card changes mode: longer than a double tap
+ * ([doubleTapTimeoutMs], the system's, 300 ms on most phones) with 100 ms to spare, and never less
+ * than 400 ms. The change itself is over in 220 ms, or in one frame with animations off, which is
+ * inside a slow double tap: the trash icon sits where the Danger "Delete" lands.
+ */
+internal fun mealCardActionWaitMs(doubleTapTimeoutMs: Long): Long = max(400L, doubleTapTimeoutMs + 100L)
+
+/**
+ * Whether Copy, Save or Delete may act at [nowMs], besides [mealCardActionCounts]: [waitMs] has
+ * passed since the card last changed mode, at [changedAtMs] (both uptime). Null [changedAtMs] is
+ * a card that has not changed mode since it opened, so Copy works at once. Once the wait is over
+ * they always act; nothing looks disabled meanwhile.
+ */
+internal fun mealCardActionWaitIsOver(changedAtMs: Long?, nowMs: Long, waitMs: Long): Boolean =
+    changedAtMs == null || nowMs - changedAtMs >= waitMs
+
+/**
  * The sheet the meal's (i) opens: its calories and macros and, for a meal with food in it, Copy
  * (every food into the basket), Move (to another meal and day, with the basket's When table) and
  * Delete (after one check). [day] is the day the meal was logged on. While moving or deleting, the
@@ -121,7 +141,8 @@ internal fun mealCardActionCounts(shown: MealCardMode, target: MealCardMode, set
  *
  * [onCopy], [onMove] and [onDelete] start their work at once; the sheet then slides away and calls
  * [onDismiss], so they must not take the sheet off the screen themselves. Only the first of them
- * acts: the buttons stay on screen while the sheet slides.
+ * acts: the buttons stay on screen while the sheet slides. [uptimeMs] is the clock the wait after
+ * a mode change is measured on ([mealCardActionWaitIsOver]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,9 +153,14 @@ internal fun MealCardDialog(
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onMove: (LocalDate, MealType) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    uptimeMs: () -> Long = SystemClock::uptimeMillis
 ) {
     var mode by remember(meal.type, day) { mutableStateOf(MealCardMode.INFO) }
+    // When the card last changed mode, on [uptimeMs]; null until it first does
+    var modeChangedAtMs by remember(meal.type, day) { mutableStateOf<Long?>(null) }
+    // The system's double tap time (ViewConfiguration.getDoubleTapTimeout())
+    val actionWaitMs = mealCardActionWaitMs(LocalViewConfiguration.current.doubleTapTimeoutMillis)
     var moveToMeal by remember(meal.type, day) { mutableStateOf(meal.type) }
     var moveToDate by remember(meal.type, day) { mutableStateOf(day) }
     val mealName = mealLabel(meal.type)
@@ -154,10 +180,16 @@ internal fun MealCardDialog(
     // finished changing to, and it equals the target at once when nothing is animating
     val modeChange = updateTransition(targetState = mode, label = "mealCardMode")
 
+    // Every change of mode goes through here, so the wait after it starts with it
+    fun changeMode(to: MealCardMode) {
+        mode = to
+        modeChangedAtMs = uptimeMs()
+    }
+
     // Cancel returns to the totals and forgets the move choice
     fun backToTotals() {
         if (closing) return
-        mode = MealCardMode.INFO
+        changeMode(MealCardMode.INFO)
         moveToMeal = meal.type
         moveToDate = day
     }
@@ -173,6 +205,8 @@ internal fun MealCardDialog(
     fun actThenSlideAway(shown: MealCardMode, action: () -> Unit) {
         if (closing) return
         if (!mealCardActionCounts(shown, target = mode, settled = modeChange.currentState)) return
+        // Nor within a double tap of the change, however quickly the change itself ended
+        if (!mealCardActionWaitIsOver(modeChangedAtMs, nowMs = uptimeMs(), waitMs = actionWaitMs)) return
         closing = true
         action()
         scope.launch { slideSheetAway(hide = { sheetState.hide() }, dismiss = onDismiss) }
@@ -214,12 +248,12 @@ internal fun MealCardDialog(
                                 )
                                 MbButton(
                                     text = "Move",
-                                    onClick = { onTap(shown) { mode = MealCardMode.MOVE } },
+                                    onClick = { onTap(shown) { changeMode(MealCardMode.MOVE) } },
                                     kind = MbButtonKind.Secondary,
                                     icon = Ph.ArrowsLeftRight.light,
                                     modifier = Modifier.weight(1f)
                                 )
-                                MbDangerGhostButton(onClick = { onTap(shown) { mode = MealCardMode.DELETE } }, contentDescription = "Delete")
+                                MbDangerGhostButton(onClick = { onTap(shown) { changeMode(MealCardMode.DELETE) } }, contentDescription = "Delete")
                             }
                             MealCardMode.MOVE -> {
                                 MbButton(text = "Cancel", onClick = { onTap(shown) { backToTotals() } }, kind = MbButtonKind.Secondary)
@@ -234,7 +268,7 @@ internal fun MealCardDialog(
                                 MbButton(text = "Cancel", onClick = { onTap(shown) { backToTotals() } }, kind = MbButtonKind.Secondary)
                                 MbButton(
                                     text = "Delete",
-                                    // Only once the check has finished appearing: a double tap on the trash icon lands here
+                                    // Only once the check has finished appearing and a double tap's time has passed: a double tap on the trash icon lands here
                                     onClick = { actThenSlideAway(shown, onDelete) },
                                     kind = MbButtonKind.Danger,
                                     modifier = Modifier.weight(1f)

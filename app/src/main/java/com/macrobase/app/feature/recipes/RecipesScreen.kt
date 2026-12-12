@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.recipes
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
+import androidx.compose.foundation.layout.BoxWithConstraints
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.core.designsystem.components.slideSheetAway
 import com.macrobase.app.core.designsystem.components.LocalMbMessages
@@ -194,6 +198,19 @@ data class IngredientPicker(
  * The servings Add Ingredient offers: the food's own, and "1 g" ("1 ml" for a drink) when it has no
  * single-unit serving and can scale one, so 250 g is typed as 250 (BUG-019).
  */
+/** The ingredient results' height when the dialog has room for it, and the least they are given. */
+internal val IngredientResultsHeight = 220.dp
+internal val IngredientResultsMinHeight = 96.dp
+
+/**
+ * How tall "Add ingredient"'s results are, in pixels, under a search field [fieldPx] tall when the
+ * dialog leaves [roomPx] for the two: [fullPx] when there is room, what is left under the field
+ * when there is less (the keyboard is up), and never less than [minPx]. Only at [minPx] can the
+ * two be taller than [roomPx], and only then does the search step scroll as a whole.
+ */
+internal fun ingredientResultsHeightPx(roomPx: Int, fieldPx: Int, minPx: Int, fullPx: Int): Int =
+    (roomPx - fieldPx).coerceIn(minPx, maxOf(minPx, fullPx))
+
 internal fun ingredientServings(food: Food): List<Serving> {
     val own = food.servings.ifEmpty { listOf(Serving(description = "100 g", gramWeight = 100.0, isDefault = true)) }
     // By name: "1 leaf" may weigh 1 g, but it does not read as grams
@@ -906,34 +923,41 @@ fun EditRecipeScreen(
                 if (chosen == null) {
                     // "Add ingredient" opens straight into the search, keyboard up
                     val ingredientFocus = rememberSearchFocus()
-                    MbTextField(
-                        value = current.query,
-                        onValueChange = { viewModel.onIngredientQuery(it) },
-                        placeholder = "Search ingredient...",
-                        leadingIcon = Ph.MagnifyingGlass.light,
-                        modifier = Modifier.fillMaxWidth().focusRequester(ingredientFocus)
-                    )
-                    Spacer(modifier = Modifier.height(AppSpacing.sm))
-                    current.searchError?.let { error ->
-                        Text(text = error, style = AppTypography.Body2, color = AppColors.Error)
-                    }
-
-                    // 220 dp when there is room, and what is left under the field when the keyboard takes the rest
-                    LazyColumn(modifier = Modifier.weight(1f, fill = false).height(220.dp)) {
-                        items(current.results) { food ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .mbClickable(pressedScale = 0.98f) { viewModel.selectIngredientFood(food) }
-                                    .padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(text = food.name, style = AppTypography.Body1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text(text = "${food.nutrition.calories.roundToInt()} cal ${food.nutritionBasisLabel}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+                    // The field and the results are laid out once, whether or not the step scrolls, so the
+                    // field keeps its focus (and the keyboard stays up) when the window changes height
+                    IngredientSearchStep(
+                        field = {
+                            MbTextField(
+                                value = current.query,
+                                onValueChange = { viewModel.onIngredientQuery(it) },
+                                placeholder = "Search ingredient...",
+                                leadingIcon = Ph.MagnifyingGlass.light,
+                                modifier = Modifier.fillMaxWidth().focusRequester(ingredientFocus)
+                            )
+                            Spacer(modifier = Modifier.height(AppSpacing.sm))
+                            current.searchError?.let { error ->
+                                Text(text = error, style = AppTypography.Body2, color = AppColors.Error)
                             }
-                            HorizontalDivider(color = AppColors.Divider)
+                        },
+                        results = {
+                            // The height IngredientSearchStep gives it: 220 dp when there is room, never under 96 dp
+                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                items(current.results) { food ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .mbClickable(pressedScale = 0.98f) { viewModel.selectIngredientFood(food) }
+                                            .padding(vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(text = food.name, style = AppTypography.Body1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(text = "${food.nutrition.calories.roundToInt()} cal ${food.nutritionBasisLabel}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+                                    }
+                                    HorizontalDivider(color = AppColors.Divider)
+                                }
+                            }
                         }
-                    }
+                    )
                 } else {
                     // This step has no list, so it scrolls as a whole when the screen is short
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -966,6 +990,42 @@ fun EditRecipeScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * "Add ingredient"'s search step: [field] above [results]. The results are 220 dp when the dialog
+ * has room and give way to what is left under the field when it has less, so the field stays in
+ * view and the list is the one thing that scrolls. They never go under 96 dp: on a window too
+ * short for that (landscape, split screen, large text, the keyboard up) the step scrolls as a
+ * whole instead, and the results keep that fixed height ([ingredientResultsHeightPx]). The list
+ * always has a fixed height, so it is never measured inside an unbounded scroll.
+ */
+@Composable
+private fun IngredientSearchStep(field: @Composable () -> Unit, results: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val minPx = with(density) { IngredientResultsMinHeight.roundToPx() }
+    val fullPx = with(density) { IngredientResultsHeight.roundToPx() }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // What the dialog leaves for the step: the window less its title and its buttons
+        val roomPx = constraints.maxHeight
+        Layout(
+            content = {
+                Column(modifier = Modifier.fillMaxWidth()) { field() }
+                Box(modifier = Modifier.fillMaxWidth()) { results() }
+            },
+            // While the two fit there is nothing to scroll; they are taller than the room only with the results at 96 dp
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val fieldPlaceable = measurables[0].measure(Constraints(minWidth = width, maxWidth = width))
+            val resultsHeight = ingredientResultsHeightPx(roomPx, fieldPlaceable.height, minPx, fullPx)
+            val resultsPlaceable = measurables[1].measure(Constraints.fixed(width, resultsHeight))
+            layout(width, fieldPlaceable.height + resultsPlaceable.height) {
+                fieldPlaceable.placeRelative(0, 0)
+                resultsPlaceable.placeRelative(0, fieldPlaceable.height)
             }
         }
     }

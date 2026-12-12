@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -49,19 +50,33 @@ internal class FirstTapOnly {
 /**
  * One tap of the "+" sheet, after its first-tap check. [action] runs at once, so the next screen
  * opens under the sheet while it slides away ([hide]); with [afterSheet] it runs once the slide
- * has ended instead. [dismiss] takes the sheet off the screen when the slide ends.
+ * has ended instead. [dismiss] takes the sheet off the screen when the slide ends. [action] is
+ * handed what to call once its work is done ([onDone]: the copy opens the basket).
  *
  * "Ends" is any ending: the slide finished, it was cut short (Back, a finger on the sheet), or
  * this scope was cancelled (the screen was rebuilt). [dismiss] and a waiting [action] run in all
- * three, so the sheet is never left on screen and a copy that was asked for is not dropped.
+ * three, so the sheet is never left on screen and a copy that was asked for is not dropped. Only
+ * this scope being cancelled skips [onDone]: the screen that showed the sheet is gone (a
+ * rotation), and [onDone] would act on it, on a NavController that no longer exists.
  */
-internal fun CoroutineScope.leaveAddSheet(afterSheet: Boolean, hide: suspend () -> Unit, dismiss: () -> Unit, action: () -> Unit) {
-    if (!afterSheet) action()
+internal fun CoroutineScope.leaveAddSheet(
+    afterSheet: Boolean,
+    hide: suspend () -> Unit,
+    dismiss: () -> Unit,
+    onDone: () -> Unit = {},
+    action: (onDone: () -> Unit) -> Unit
+) {
+    if (!afterSheet) action(onDone)
     launch { hide() }.invokeOnCompletion {
+        // A slide cut short ends with a cancellation too; only the scope's own state tells the two apart
+        val screenStays = this@leaveAddSheet.isActive
         dismiss()
-        if (afterSheet) action()
+        if (afterSheet) action(if (screenStays) onDone else NothingAfterwards)
     }
 }
+
+/** What a sheet's action calls when its work is done and the screen that showed the sheet has gone. */
+private val NothingAfterwards: () -> Unit = {}
 
 /**
  * C7 The "+" button's sheet: a meal chip row (starting on the meal for the time of day) that sets
@@ -102,13 +117,14 @@ fun AddFoodSheet(
 
     // Only the first tap acts: two taps copied a meal twice and stacked two screens (BUG-023).
     // The action runs at once, so the next screen opens under the sheet while it slides away;
-    // with [afterSheet] it waits until the sheet has gone.
+    // with [afterSheet] it waits until the sheet has gone. [onDone] is what the action calls once
+    // its work is done; it is left out when the screen was rebuilt during the slide (leaveAddSheet).
     // Known cost, not checked on a phone: during the slide the sheet's window still takes Back and
     // touches, so a Back press in that time closes the sheet and a second press leaves the new screen
-    fun go(afterSheet: Boolean = false, action: () -> Unit) {
+    fun go(afterSheet: Boolean = false, onDone: () -> Unit = {}, action: (onDone: () -> Unit) -> Unit) {
         if (!firstTap.claim()) return
         onLeaving()
-        scope.leaveAddSheet(afterSheet, hide = { sheetState.hide() }, dismiss = onDismiss, action = action)
+        scope.leaveAddSheet(afterSheet, hide = { sheetState.hide() }, dismiss = onDismiss, onDone = onDone, action = action)
     }
 
     MbSheet(onDismiss = onDismiss, title = "Add food", sheetState = sheetState) {
@@ -119,8 +135,8 @@ fun AddFoodSheet(
         }
         Column(modifier = Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MbRowTile(title = "Search foods", icon = Ph.MagnifyingGlass.light, onClick = { go { onSearch(meal) } })
-            MbRowTile(title = "Scan nutrition label", icon = Ph.Scan.light, onClick = { go(action = onScanLabel) })
-            MbRowTile(title = "Create custom food", icon = Ph.NotePencil.light, onClick = { go(action = onCreateCustomFood) })
+            MbRowTile(title = "Scan nutrition label", icon = Ph.Scan.light, onClick = { go { onScanLabel() } })
+            MbRowTile(title = "Create custom food", icon = Ph.NotePencil.light, onClick = { go { onCreateCustomFood() } })
             MbRowTile(title = "Log a recipe", icon = Ph.CookingPot.light, onClick = { go { onLogRecipe(meal) } })
             MbRowTile(
                 title = copyFromYesterdayLabel(meal),
@@ -130,15 +146,16 @@ fun AddFoodSheet(
                     {
                         val target = meal
                         // The basket opens once the foods are in it; a failed copy shows its message instead (BUG-022).
-                        // Its order is as it was: the sheet closes, then the copy runs, then the basket opens
-                        go(afterSheet = true) { homeViewModel.copyMealFrom(yesterday, target, toMeal = target, onDone = onOpenBasket) }
+                        // Its order is as it was: the sheet closes, then the copy runs, then the basket opens.
+                        // After a rotation during the slide the copy still runs, but the old screen opens nothing
+                        go(afterSheet = true, onDone = onOpenBasket) { onDone -> homeViewModel.copyMealFrom(yesterday, target, toMeal = target, onDone = onDone) }
                     }
                 },
                 showChevron = !yesterdayMealIsEmpty,
                 modifier = if (yesterdayMealIsEmpty) Modifier.alpha(0.5f) else Modifier
             )
-            MbRowTile(title = "Log water", icon = Ph.Drop.light, onClick = { go(action = onLogWater) })
-            MbRowTile(title = "Log weight", icon = Ph.Scales.light, onClick = { go(action = onLogWeight) })
+            MbRowTile(title = "Log water", icon = Ph.Drop.light, onClick = { go { onLogWater() } })
+            MbRowTile(title = "Log weight", icon = Ph.Scales.light, onClick = { go { onLogWeight() } })
         }
     }
 }

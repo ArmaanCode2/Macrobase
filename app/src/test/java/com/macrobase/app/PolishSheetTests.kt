@@ -15,6 +15,8 @@ import com.macrobase.app.feature.dashboard.MEAL_CARD_MODE_EXIT_MS
 import com.macrobase.app.feature.dashboard.MealCardMode
 import com.macrobase.app.feature.dashboard.MealCardModeRise
 import com.macrobase.app.feature.dashboard.mealCardActionCounts
+import com.macrobase.app.feature.dashboard.mealCardActionWaitIsOver
+import com.macrobase.app.feature.dashboard.mealCardActionWaitMs
 import com.macrobase.app.feature.dashboard.mealCardModeChange
 import com.macrobase.app.feature.dashboard.mealCardRisePx
 import com.macrobase.app.feature.dashboard.mealCardTapCounts
@@ -164,6 +166,7 @@ class PolishSheetTests {
             act,
             "if (closing) return",
             "if (!mealCardActionCounts(shown, target = mode, settled = modeChange.currentState)) return",
+            "if (!mealCardActionWaitIsOver(modeChangedAtMs, nowMs = uptimeMs(), waitMs = actionWaitMs)) return",
             "closing = true",
             "action()",
             "slideSheetAway(hide = { sheetState.hide() }, dismiss = onDismiss)"
@@ -269,6 +272,70 @@ class PolishSheetTests {
         assertTrue(mealCardActionCounts(shown = MealCardMode.MOVE, target = MealCardMode.MOVE, settled = MealCardMode.MOVE))
     }
 
+    // ----- The wait after a mode change (review C1)
+
+    // Android's double tap window is 300 ms: the wait is longer, and never under 400 ms
+    @Test
+    fun copySaveAndDeleteWaitLongerThanADoubleTapAfterAModeChange() {
+        assertEquals(400L, mealCardActionWaitMs(doubleTapTimeoutMs = 300L))
+        assertEquals(400L, mealCardActionWaitMs(doubleTapTimeoutMs = 120L))
+        assertEquals(600L, mealCardActionWaitMs(doubleTapTimeoutMs = 500L))
+    }
+
+    // The second tap of a slow double tap on the trash icon, 280 ms after the first, lands on "Delete"
+    @Test
+    fun aTapJustAfterTheModeChangedIsIgnored() {
+        assertFalse(mealCardActionWaitIsOver(changedAtMs = 10_000L, nowMs = 10_000L, waitMs = 400L))
+        assertFalse(mealCardActionWaitIsOver(changedAtMs = 10_000L, nowMs = 10_280L, waitMs = 400L))
+        assertFalse(mealCardActionWaitIsOver(changedAtMs = 10_000L, nowMs = 10_399L, waitMs = 400L))
+    }
+
+    // Never dead: from the end of the wait on, every tap acts
+    @Test
+    fun onceTheWaitIsOverTheButtonsAlwaysAct() {
+        assertTrue(mealCardActionWaitIsOver(changedAtMs = 10_000L, nowMs = 10_400L, waitMs = 400L))
+        assertTrue(mealCardActionWaitIsOver(changedAtMs = 10_000L, nowMs = 60_000L, waitMs = 400L))
+        // A card that has not changed mode since it opened: Copy works at once
+        assertTrue(mealCardActionWaitIsOver(changedAtMs = null, nowMs = 0L, waitMs = 400L))
+    }
+
+    // With animations off the change has settled in one frame; the wait still holds
+    @Test
+    fun withAnimationsOffTheChangeHasSettledButTheWaitStillHolds() {
+        val settledAtOnce = mealCardActionCounts(shown = MealCardMode.DELETE, target = MealCardMode.DELETE, settled = MealCardMode.DELETE)
+        val waited = mealCardActionWaitIsOver(changedAtMs = 10_000L, nowMs = 10_016L, waitMs = 400L)
+
+        assertTrue(settledAtOnce)
+        assertFalse(settledAtOnce && waited)
+    }
+
+    // Delete, then Cancel, then Delete again: the wait counts from the last change, not the first
+    @Test
+    fun aSecondModeChangeStartsTheWaitAgain() {
+        val firstChange = 10_000L
+        val secondChange = 11_000L
+
+        assertTrue(mealCardActionWaitIsOver(changedAtMs = firstChange, nowMs = 11_100L, waitMs = 400L))
+        assertFalse(mealCardActionWaitIsOver(changedAtMs = secondChange, nowMs = 11_100L, waitMs = 400L))
+        assertTrue(mealCardActionWaitIsOver(changedAtMs = secondChange, nowMs = 11_400L, waitMs = 400L))
+    }
+
+    // Every change of mode stamps the time; the card opening does not, and the wait is the system's double tap time
+    @Test
+    fun everyModeChangeStartsTheWait() {
+        val card = source("feature/dashboard/MealCardDialog.kt")
+
+        assertTrue(card.contains("var modeChangedAtMs by remember(meal.type, day) { mutableStateOf<Long?>(null) }"))
+        assertTrue(card.contains("val actionWaitMs = mealCardActionWaitMs(LocalViewConfiguration.current.doubleTapTimeoutMillis)"))
+        assertTrue(card.contains("uptimeMs: () -> Long = SystemClock::uptimeMillis"))
+        val change = card.functionBody("fun changeMode(")
+        assertTrue(change.contains("mode = to"))
+        assertTrue(change.contains("modeChangedAtMs = uptimeMs()"))
+        // Nothing else sets the mode
+        assertFalse(Regex("""\bmode = MealCardMode""").containsMatchIn(card))
+        assertEquals(3, Regex("""changeMode\(MealCardMode\.""").findAll(card).count())
+    }
+
     // Every tap inside the two animated parts says which mode it was drawn for; none acts on its own
     @Test
     fun everyButtonOfTheMealCardSaysWhichModeItIsFrom() {
@@ -293,29 +360,36 @@ class PolishSheetTests {
         val sheet = source("core/navigation/AddFoodSheet.kt")
 
         assertTrue(
-            Regex("""fun go\(afterSheet: Boolean = false, action: \(\) -> Unit\) \{\r?\n\s*if \(!firstTap\.claim\(\)\) return\r?\n""")
+            Regex("""fun go\(afterSheet: Boolean = false, onDone: \(\) -> Unit = \{\}, action: \(onDone: \(\) -> Unit\) -> Unit\) \{\r?\n\s*if \(!firstTap\.claim\(\)\) return\r?\n""")
                 .containsMatchIn(sheet)
         )
         // Then the saved "open" flag goes false, and the rest is leaveAddSheet, which the tests below run
         assertInOrder(
-            sheet.functionBody("fun go(afterSheet: Boolean = false, action: () -> Unit) {"),
+            sheet.functionBody("fun go(afterSheet: Boolean = false, onDone: () -> Unit = {}, action: (onDone: () -> Unit) -> Unit) {"),
             "if (!firstTap.claim()) return",
             "onLeaving()",
-            "scope.leaveAddSheet(afterSheet, hide = { sheetState.hide() }, dismiss = onDismiss, action = action)"
+            "scope.leaveAddSheet(afterSheet, hide = { sheetState.hide() }, dismiss = onDismiss, onDone = onDone, action = action)"
         )
         // Only one place takes a tap, and only one place ends the slide
         assertEquals(1, Regex("""firstTap\.claim\(\)""").findAll(sheet).count())
         assertEquals(1, Regex("""invokeOnCompletion""").findAll(sheet).count())
     }
 
-    /** What one tap of the "+" sheet did, in order, for a slide that ends as [hide] does. */
+    /**
+     * What one tap of the "+" sheet did, in order, for a slide that ends as [hide] does. The action's
+     * work is done at once and then calls what it was handed ("onDone", the copy's basket).
+     */
     private fun addSheetSteps(scope: CoroutineScope, afterSheet: Boolean, hide: suspend (MutableList<String>) -> Unit): MutableList<String> {
         val steps = mutableListOf<String>()
         scope.leaveAddSheet(
             afterSheet = afterSheet,
             hide = { hide(steps) },
             dismiss = { steps += "dismiss" },
-            action = { steps += "action" }
+            onDone = { steps += "onDone" },
+            action = { onDone ->
+                steps += "action"
+                onDone()
+            }
         )
         return steps
     }
@@ -324,24 +398,25 @@ class PolishSheetTests {
     fun aScreenRowOpensItsScreenBeforeTheSheetSlidesAway() = runTest {
         val steps = addSheetSteps(this, afterSheet = false) { it += "hide" }
         // With the tap, before the slide has even started
-        assertEquals(listOf("action"), steps)
+        assertEquals(listOf("action", "onDone"), steps)
 
         runCurrent()
 
-        assertEquals(listOf("action", "hide", "dismiss"), steps)
+        assertEquals(listOf("action", "onDone", "hide", "dismiss"), steps)
     }
 
     @Test
-    fun copyFromYesterdayRunsOnlyAfterTheSheetHasGone() = runTest {
+    fun copyFromYesterdayRunsOnlyAfterTheSheetHasGoneAndThenOpensTheBasket() = runTest {
         val steps = addSheetSteps(this, afterSheet = true) { it += "hide" }
         assertEquals(emptyList<String>(), steps)
 
         runCurrent()
 
-        assertEquals(listOf("hide", "dismiss", "action"), steps)
+        assertEquals(listOf("hide", "dismiss", "action", "onDone"), steps)
     }
 
-    // Back or a finger on the sliding sheet: the sheet is taken off, the screen is opened once, the copy still runs
+    // Back or a finger on the sliding sheet: the sheet is taken off, the screen is opened once, the copy still
+    // runs and the basket still opens: the screen is still there
     @Test
     fun aSlideOfTheAddSheetCutShortStillTakesItOffAndRunsItsActionOnce() = runTest {
         val atOnce = addSheetSteps(this, afterSheet = false) { throw CancellationException("the slide was interrupted") }
@@ -349,27 +424,28 @@ class PolishSheetTests {
 
         runCurrent()
 
-        assertEquals(listOf("action", "dismiss"), atOnce)
-        assertEquals(listOf("dismiss", "action"), afterSheet)
+        assertEquals(listOf("action", "onDone", "dismiss"), atOnce)
+        assertEquals(listOf("dismiss", "action", "onDone"), afterSheet)
     }
 
     // The screen was rebuilt during the slide (a rotation): its scope is cancelled. The sheet is still let go,
-    // the screen that opened is not opened again, and a copy that was asked for is not dropped
+    // the screen that opened is not opened again, and a copy that was asked for is not dropped. What the copy
+    // would open next belongs to the screen that is gone (its NavController), so that alone is skipped
     @Test
-    fun aCancelledScopeStillTakesTheAddSheetOffAndRunsItsActionOnce() = runTest {
+    fun aCancelledScopeStillTakesTheAddSheetOffAndRunsTheCopyButNotWhatFollowsIt() = runTest {
         val atOnceScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
         val afterSheetScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
         val atOnce = addSheetSteps(atOnceScope, afterSheet = false) { it += "hide"; awaitCancellation() }
         val afterSheet = addSheetSteps(afterSheetScope, afterSheet = true) { it += "hide"; awaitCancellation() }
         runCurrent()
-        assertEquals(listOf("action", "hide"), atOnce)
+        assertEquals(listOf("action", "onDone", "hide"), atOnce)
         assertEquals(listOf("hide"), afterSheet)
 
         atOnceScope.cancel()
         afterSheetScope.cancel()
         runCurrent()
 
-        assertEquals(listOf("action", "hide", "dismiss"), atOnce)
+        assertEquals(listOf("action", "onDone", "hide", "dismiss"), atOnce)
         assertEquals(listOf("hide", "dismiss", "action"), afterSheet)
     }
 
@@ -379,17 +455,25 @@ class PolishSheetTests {
 
         for (row in listOf(
             "onClick = { go { onSearch(meal) } }",
-            "onClick = { go(action = onScanLabel) }",
-            "onClick = { go(action = onCreateCustomFood) }",
+            "onClick = { go { onScanLabel() } }",
+            "onClick = { go { onCreateCustomFood() } }",
             "onClick = { go { onLogRecipe(meal) } }",
-            "onClick = { go(action = onLogWater) }",
-            "onClick = { go(action = onLogWeight) }"
+            "onClick = { go { onLogWater() } }",
+            "onClick = { go { onLogWeight() } }"
         )) {
             assertTrue(row, sheet.contains(row))
         }
-        // Copy from yesterday keeps its order: the sheet closes, the copy runs, the basket opens once the foods are in (BUG-022)
+        // Copy from yesterday keeps its order: the sheet closes, the copy runs, the basket opens once the foods are in
+        // (BUG-022). The basket is handed through the sheet, which leaves it out after a rotation during the slide
         assertEquals(1, Regex("""afterSheet = true""").findAll(sheet).count())
-        assertTrue(sheet.contains("go(afterSheet = true) { homeViewModel.copyMealFrom(yesterday, target, toMeal = target, onDone = onOpenBasket) }"))
+        assertTrue(
+            sheet.contains(
+                "go(afterSheet = true, onDone = onOpenBasket) { onDone -> homeViewModel.copyMealFrom(yesterday, target, toMeal = target, onDone = onDone) }"
+            )
+        )
+        // Read before the sheet is let go: only this scope's own state tells a rotation from a slide cut short
+        val leave = sheet.functionBody("internal fun CoroutineScope.leaveAddSheet(")
+        assertInOrder(leave, "val screenStays = this@leaveAddSheet.isActive", "dismiss()", "if (afterSheet) action(if (screenStays) onDone else NothingAfterwards)")
     }
 
     // With the next screen already open, a rotation during the slide must not bring the sheet back over it
