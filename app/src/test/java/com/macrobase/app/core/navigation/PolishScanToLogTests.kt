@@ -212,6 +212,54 @@ class ScanToLogTests {
         }
     }
 
+    // Review: the food's page the "+" sheet's scan ends on was kept with the tab, so Profile came back as that page
+    @Test
+    fun aTabLeftOnTheFoodsPageItsScanOpenedReopensAtItsOwnScreen() {
+        for (tab in listOf(Screen.Statistics, Screen.Rank, Screen.Preferences)) {
+            val navController = navController()
+            navController.navigateToTopLevel(tab, homeViewModel = null)
+            scannedFromHome(navController, LogContext(date = null, meal = MealType.LUNCH))
+            navController.saved(newFoodId)
+            assertEquals(tab.route, Screen.FoodDetail.route, navController.currentDestination?.route)
+
+            navController.navigateToTopLevel(Screen.Home, homeViewModel = null)
+            navController.navigateToTopLevel(tab, homeViewModel = null)
+
+            assertEquals(tab.route, tab.route, navController.currentDestination?.route)
+            assertEquals(tab.route, Screen.Home.route, navController.previousBackStackEntry?.destination?.route)
+        }
+    }
+
+    // A half-filled form pushed onto a tab, with or without the scanner over it, never comes back with the tab
+    @Test
+    fun aTabLeftOnAFoodFormReopensAtItsOwnScreen() {
+        for (scanning in listOf(false, true)) {
+            val navController = navController()
+            navController.navigateToTopLevel(Screen.Preferences, homeViewModel = null)
+            navController.navigate(Screen.EditCustomFood.createRoute())
+            if (scanning) navController.navigate(Screen.NutritionLabelScanner.route)
+
+            navController.navigateToTopLevel(Screen.Statistics, homeViewModel = null)
+            navController.navigateToTopLevel(Screen.Preferences, homeViewModel = null)
+
+            assertEquals(Screen.Preferences.route, navController.currentDestination?.route)
+            assertEquals(Screen.Home.route, navController.previousBackStackEntry?.destination?.route)
+        }
+    }
+
+    // A tab left on its own screen still comes back as it was
+    @Test
+    fun aTabLeftOnItsOwnScreenStillComesBackAsItWas() {
+        val navController = navController()
+        navController.navigateToTopLevel(Screen.Preferences, homeViewModel = null)
+        val profile = navController.currentBackStackEntry!!.id
+
+        navController.navigateToTopLevel(Screen.Home, homeViewModel = null)
+        navController.navigateToTopLevel(Screen.Preferences, homeViewModel = null)
+
+        assertEquals(profile, navController.currentBackStackEntry!!.id)
+    }
+
     // BUG-025's path: Search, "Create custom food", save. It goes back to Search, as before
     @Test
     fun aFoodCreatedFromSearchStillGoesBackToSearch() {

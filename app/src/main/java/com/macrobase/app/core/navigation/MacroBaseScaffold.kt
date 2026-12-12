@@ -446,11 +446,19 @@ fun NavHostController.navigateToTodayDashboard(homeViewModel: HomeViewModel?, ke
 }
 
 /**
- * Whether the screens open above Home are saved when they are left, to come back to. The Foods
- * tab is never restored (a half-filled food form must not come back), so its screens are never
- * saved either: a saved copy would only keep its ViewModels in memory.
+ * Whether the screens open above Home ([openRoutes], bottom first) are saved when they are left,
+ * to come back to. Not when coming back would bring back something half done; the tab then
+ * reopens at its own screen:
+ * - the Foods tab, which is never restored, so a saved copy would only keep its ViewModels in memory;
+ * - a custom food form anywhere on them (the "+" sheet's "Create custom food", or its scan), since
+ *   a half-filled form must not come back, and the label scanner, which only opens over one;
+ * - a food's page on top. The "+" sheet's scan ends on the new food's page in place of the form,
+ *   right over the tab (Profile, Stats, Rank), and the tab must not come back as that page. A
+ *   route cannot tell how its page was opened, so any food's page on top counts.
  */
-internal fun savesTabLeft(openRoutes: List<String?>): Boolean = openRoutes.none { it == Screen.CustomFoods.route }
+internal fun savesTabLeft(openRoutes: List<String?>): Boolean =
+    openRoutes.none { it == Screen.CustomFoods.route || it == Screen.EditCustomFood.route || it == Screen.NutritionLabelScanner.route } &&
+        openRoutes.lastOrNull() != Screen.FoodDetail.route
 
 private fun NavHostController.openRoutes(): List<String?> = currentBackStack.value.map { it.destination.route }
 

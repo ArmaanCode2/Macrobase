@@ -102,7 +102,7 @@ class PolishDialogTests {
     fun overwritingTheDatabaseIsADangerButton() {
         val overwrite = source("feature/importexport/ImportExportScreen.kt").between("title = \"Replace your data?\"", "// Export in progress")
 
-        assertTrue(overwrite.contains("confirmText = \"Overwrite database\""))
+        assertTrue(overwrite.contains("confirmText = \"Replace my data\""))
         assertTrue(overwrite.contains("confirmKind = MbButtonKind.Danger"))
     }
 

@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.foundation.layout.requiredWidth
 import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -175,8 +176,12 @@ fun MbDatePickerDialog(
         dismissButton = {
             MbButton(text = "Cancel", onClick = onDismiss, kind = MbButtonKind.Secondary)
         },
-        // The outline is drawn over the dialog's own panel, which has the same size and corners
-        modifier = Modifier.border(1.dp, AppColors.Edge2, AppShapes.Dialog),
+        // Material 3 1.3.1 hands this modifier to the dialog's outer box (280 to 560 dp, held to the
+        // window), not to the panel: the panel is a Surface of requiredWidth(360.dp) inside it, and
+        // no parameter reaches it. So the outline's box is given the panel's own width first: it is
+        // then the panel's box on every window, on one narrower than 360 dp too, where the outer box
+        // alone was narrower than the panel and its outline was drawn inside it
+        modifier = Modifier.requiredWidth(DatePickerPanelWidth).border(1.dp, AppColors.Edge2, AppShapes.Dialog),
         shape = AppShapes.Dialog,
         tonalElevation = 0.dp,
         colors = DatePickerDefaults.colors(containerColor = AppColors.SheetFill)
@@ -202,6 +207,13 @@ fun MbDatePickerDialog(
         )
     }
 }
+
+/**
+ * The width of Material's date picker panel (DatePickerModalTokens.ContainerWidth in material3
+ * 1.3.1, which the dialog's Surface is given as requiredWidth). The outline's box takes it, so the
+ * outline and the panel's fill always have the same edges.
+ */
+internal val DatePickerPanelWidth = 360.dp
 
 /**
  * One 46 dp cell of the table, in chip colours: outlined, or green-tinted when selected. The label

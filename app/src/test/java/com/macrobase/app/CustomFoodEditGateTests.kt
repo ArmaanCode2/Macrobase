@@ -1,5 +1,9 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.customfoods.customFoodLoadingLine
+import com.macrobase.app.feature.customfoods.customFoodLeavePrompt
+import com.macrobase.app.feature.customfoods.CustomFoodLeavePrompt
+import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_LOADING_LINE
 import androidx.lifecycle.SavedStateHandle
 import com.macrobase.app.domain.model.CustomFood
 import com.macrobase.app.domain.model.Food
@@ -13,7 +17,6 @@ import com.macrobase.app.feature.customfoods.CustomFoodEditState
 import com.macrobase.app.feature.customfoods.CustomFoodForm
 import com.macrobase.app.feature.customfoods.CustomFoodSaveTarget
 import com.macrobase.app.feature.customfoods.CustomFoodsViewModel
-import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_LOAD_FAILED_LINE
 import com.macrobase.app.feature.customfoods.customFoodEditState
 import com.macrobase.app.feature.customfoods.customFoodFormShowsFields
 import com.macrobase.app.feature.customfoods.customFoodFormTitle
@@ -402,7 +405,98 @@ class CustomFoodEditGateTests {
         assertTrue(failed.contains("onClick = { viewModel.openForEdit(foodId) },"))
         assertFalse(failed.contains("MbTextField("))
         assertTrue(screen.contains("loadFailed = editLoadFailed)"))
-        assertTrue(CUSTOM_FOOD_LOAD_FAILED_LINE.startsWith("MacroBase couldn't open this food"))
+    }
+
+    // Review: a form brought back with what was typed shows its fields while its food loads, and
+    // Update and Delete were greyed out with no reason given
+    @Test
+    fun whileItsFoodLoadsAFormWithFieldsSaysSo() {
+        val foods = Foods(storedFood)
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+
+        assertEquals(CustomFoodEditState.Loading, vm.state())
+        assertTrue(showsFields(vm))
+        assertFalse(customFoodWritesAllowed(vm.state()))
+        assertEquals(CUSTOM_FOOD_LOADING_LINE, customFoodLoadingLine(vm.state(), showsFields(vm)))
+
+        finishTheLoad(foods)
+        assertEquals(CustomFoodEditState.Found, vm.state())
+        assertNull(customFoodLoadingLine(vm.state(), showsFields(vm)))
+    }
+
+    @Test
+    fun theLoadingLineIsOnlyForFieldsThatWaitForTheirFood() {
+        for (state in CustomFoodEditState.entries) {
+            assertEquals(state.name, state == CustomFoodEditState.Loading, customFoodLoadingLine(state, showsFields = true) != null)
+            // Fields still hidden: the spinner says it
+            assertNull(state.name, customFoodLoadingLine(state, showsFields = false))
+        }
+        val screen = listOf(File("src/main/java/com/macrobase/app"), File("app/src/main/java/com/macrobase/app"))
+            .first { it.isDirectory }
+            .resolve("feature/customfoods/CustomFoodsScreen.kt")
+            .readText()
+            .replace("\r\n", "\n")
+        // Written with the escape, never the raw character
+        assertTrue(screen.contains("internal const val CUSTOM_FOOD_LOADING_LINE = \"Loading this food\\u2026\""))
+        // Above the fields, before the failed form and the spinner, read out when it appears
+        val line = screen.indexOf("customFoodLoadingLine(editState, showsFields)?.let { line ->")
+        assertTrue(line in 0 until screen.indexOf("if (editState == CustomFoodEditState.Failed) {"))
+        assertTrue(screen.substring(line, screen.indexOf("if (editState == CustomFoodEditState.Failed) {")).contains("liveRegion = LiveRegionMode.Polite"))
+    }
+
+    @Test
+    fun backAsksAboutTheFieldsOnlyWhenTheyAreOnScreen() {
+        assertEquals(
+            CustomFoodLeavePrompt("Discard this food?", "What you entered here has not been saved."),
+            customFoodLeavePrompt(showsFields = true)
+        )
+        val hidden = customFoodLeavePrompt(showsFields = false)
+        assertEquals("Leave without saving?", hidden.title)
+        assertFalse(hidden.text.contains("here"))
+
+        // A form brought back with what was typed, whose food could not be opened: something to lose, no fields shown
+        val foods = Foods(storedFood).apply { failing = true }
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+        assertTrue(vm.hasUnsavedChanges())
+        assertFalse(showsFields(vm))
+        assertEquals(hidden, customFoodLeavePrompt(showsFields(vm)))
+    }
+
+    // Opened again while the failure's dialog is still up (a rotation): once the food is in, the dialog has nothing left to say
+    @Test
+    fun aLoadThatWorksAfterAFailureTakesTheFailureOffTheDialog() {
+        val foods = Foods(storedFood).apply { failing = true }
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+        assertEquals(CUSTOM_FOOD_LOAD_FAILED_MESSAGE, vm.writes.error.value)
+
+        foods.failing = false
+        vm.openForEdit(storedFood.id)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(CustomFoodEditState.Found, vm.state())
+        assertNull(vm.writes.error.value)
+    }
+
+    @Test
+    fun aLoadThatWorksLeavesAnotherFailuresMessage() {
+        val foods = Foods(storedFood).apply { failing = true }
+        val vm = restoredEditForm(foods)
+        vm.openForEdit(storedFood.id)
+        finishTheLoad(foods)
+        vm.writes.launch(failedMessage = "Another write failed") { throw IllegalStateException("disk full") }
+        dispatcher.scheduler.advanceUntilIdle()
+
+        foods.failing = false
+        vm.openForEdit(storedFood.id)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(CustomFoodEditState.Found, vm.state())
+        assertEquals("Another write failed", vm.writes.error.value)
     }
 
     @Test

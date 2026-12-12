@@ -695,7 +695,7 @@ fun RecipeCard(
         }
 
         Text(
-            text = "${perServing.calories.roundToInt()} kcal per serving",
+            text = "${wholeNumber(perServing.calories)} kcal per serving",
             style = AppTypography.Header3,
             color = AppColors.TextPrimary,
             modifier = Modifier.padding(top = 12.dp)
@@ -822,7 +822,7 @@ fun EditRecipeScreen(
                     .padding(top = 6.dp)
             ) {
                 Text(
-                    text = "${perServingNutr.calories.roundToInt()}",
+                    text = wholeNumber(perServingNutr.calories),
                     style = AppTypography.BigStat,
                     color = AppColors.TextPrimary,
                     modifier = Modifier.alignByBaseline()

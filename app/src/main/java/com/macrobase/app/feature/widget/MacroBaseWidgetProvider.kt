@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.widget
 
+import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.util.AppDates
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -87,7 +88,7 @@ class MacroBaseWidgetProvider : AppWidgetProvider() {
         val intake = summary?.totalCaloriesIntake ?: 0.0
         val targetCal = goal.dailyCalorieGoal
         val (statusText, statusColor) = widgetCalorieStatus(intake, targetCal)
-        views.setTextViewText(R.id.tv_widget_intake, "${intake.roundToInt()} kcal intake")
+        views.setTextViewText(R.id.tv_widget_intake, "${wholeNumber(intake)} kcal intake")
         views.setTextViewText(R.id.tv_widget_remaining, statusText)
         views.setTextColor(R.id.tv_widget_remaining, statusColor)
 
@@ -211,18 +212,16 @@ internal fun widgetCalorieStatus(intake: Double, targetCal: Double): Pair<String
     val diff = targetCal - intake
     return when {
         targetCal <= 0.0 -> {
-            "${intake.roundToInt()} kcal" to WIDGET_TEXT_COLOR
+            "${wholeNumber(intake)} kcal" to WIDGET_TEXT_COLOR
         }
         intake > targetCal + 25.0 -> {
-            val overAmount = (intake - targetCal).roundToInt()
-            "$overAmount kcal over" to WIDGET_OVER_COLOR
+            "${wholeNumber(intake - targetCal)} kcal over" to WIDGET_OVER_COLOR
         }
         kotlin.math.abs(diff) <= 50.0 && intake > 0.0 -> {
             "Target Hit \u2713" to WIDGET_HIT_COLOR
         }
         else -> {
-            val remaining = diff.coerceAtLeast(0.0).roundToInt()
-            "$remaining kcal remaining" to WIDGET_TEXT_COLOR
+            "${wholeNumber(diff.coerceAtLeast(0.0))} kcal remaining" to WIDGET_TEXT_COLOR
         }
     }
 }

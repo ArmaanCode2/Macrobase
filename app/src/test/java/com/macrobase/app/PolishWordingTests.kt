@@ -77,7 +77,10 @@ class PolishWordingTests {
         for (gone in listOf("REPLACE", " NOT ", "Schema v", "50k", "Format v")) {
             assertFalse(gone, backup.contains(gone))
         }
-        assertTrue(backup.contains("50,000 foods"))
+        // The bundled catalogs hold about 1,000 and 1,600 foods: no count is given, so none is wrong
+        assertTrue(backup.contains("text = \"The built-in food catalog is not changed.\","))
+        assertFalse(backup.contains("50,000"))
+        assertTrue(backup.contains("confirmText = \"Replace my data\""))
     }
 
     @Test

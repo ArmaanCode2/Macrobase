@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -129,7 +130,7 @@ fun FoodResultItem(
         title = food.name,
         subtitle = food.listSubtitle,
         icon = com.macrobase.app.core.designsystem.Ph.BowlFood.light,
-        value = "${food.nutrition.calories.roundToInt()}",
+        value = wholeNumber(food.nutrition.calories),
         onClick = onClick,
         modifier = modifier
     )

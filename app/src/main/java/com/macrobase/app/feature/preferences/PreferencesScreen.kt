@@ -683,6 +683,16 @@ internal fun todayStrategyWarning(
 internal fun profileStrategyLine(goal: Goal): String =
     "${goal.fitnessGoal.displayName} \u2022 ${formatKcal(goal.dailyCalorieGoal)} kcal a day"
 
+/**
+ * The line under the next-day notice for a strategy change that waits for tomorrow: "Pending:
+ * Switching to Cutting (2,400 kcal) starting tomorrow." With no maintenance stored for it, the
+ * line leaves the number out rather than print "null kcal".
+ */
+internal fun pendingStrategyText(strategy: String, maintenanceCalories: Double?): String {
+    val kcal = maintenanceCalories?.let { " (${formatKcal(it)} kcal)" }.orEmpty()
+    return "Pending: Switching to $strategy$kcal starting tomorrow."
+}
+
 /** The profile card's name; "Your profile" before a name is saved. */
 internal fun profileDisplayName(firstName: String, lastName: String): String =
     listOf(firstName.trim(), lastName.trim()).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { "Your profile" }
@@ -808,7 +818,7 @@ fun PreferencesScreen(
                 )
                 if (goals.scheduledFitnessGoal != null && (goals.scheduledFitnessGoal != goals.fitnessGoal || goals.scheduledMaintenanceCalories != goals.maintenanceCalories)) {
                     Text(
-                        text = "Pending: Switching to ${goals.scheduledFitnessGoal?.displayName} (${goals.scheduledMaintenanceCalories?.roundToInt()} kcal) starting tomorrow.",
+                        text = pendingStrategyText(goals.scheduledFitnessGoal?.displayName.orEmpty(), goals.scheduledMaintenanceCalories),
                         style = NoteStyle,
                         color = AppColors.AccentStrong
                     )

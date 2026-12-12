@@ -770,7 +770,7 @@ internal fun heatmapCellLabel(cell: HeatmapCellData): String {
         // Today, nothing logged yet: not counted as a missed day (BUG-032)
         cell.caloriesLogged <= 0.0 && !cell.isEligible -> "nothing logged yet"
         cell.caloriesLogged <= 0.0 -> "no food logged"
-        else -> "${cell.caloriesLogged.roundToInt()} kcal, ${cell.percentageOfGoal}% of target"
+        else -> "${wholeNumber(cell.caloriesLogged)} kcal, ${cell.percentageOfGoal}% of target"
     }
     return "${AppDates.fullWeekdayAndDay(cell.date)}: $status"
 }

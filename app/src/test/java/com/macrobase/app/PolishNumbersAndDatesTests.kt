@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.widget.widgetCalorieStatus
+import com.macrobase.app.feature.preferences.pendingStrategyText
 import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.feature.dashboard.formatKcal
@@ -146,5 +148,45 @@ class PolishNumbersAndDatesTests {
 
         assertFalse(recipes.contains(")} cal"))
         assertFalse(recipes.contains("roundToInt()} cal"))
+    }
+
+    // ----- Review: kcal and counts still printed without a thousands separator
+
+    @Test
+    fun aPendingStrategyChangeNamesItsMaintenanceWithASeparatorAndNeverNull() {
+        assertEquals("Pending: Switching to Cutting (2,400 kcal) starting tomorrow.", pendingStrategyText("Cutting", 2400.0))
+        assertEquals("Pending: Switching to Bulking (1,999 kcal) starting tomorrow.", pendingStrategyText("Bulking", 1999.4))
+        // No maintenance stored for it: no number, never "null kcal"
+        assertEquals("Pending: Switching to Cutting starting tomorrow.", pendingStrategyText("Cutting", null))
+        val profile = source("feature/preferences/PreferencesScreen.kt")
+        assertTrue(profile.contains("text = pendingStrategyText(goals.scheduledFitnessGoal?.displayName.orEmpty(), goals.scheduledMaintenanceCalories),"))
+    }
+
+    @Test
+    fun theWidgetsCaloriesHaveASeparator() {
+        assertEquals("1,250 kcal over", widgetCalorieStatus(3250.0, 2000.0).first)
+        assertEquals("2,500 kcal remaining", widgetCalorieStatus(0.0, 2500.0).first)
+        assertEquals("1,500 kcal", widgetCalorieStatus(1499.6, 0.0).first)
+        assertTrue(source("feature/widget/MacroBaseWidgetProvider.kt").contains("\"\${wholeNumber(intake)} kcal intake\""))
+    }
+
+    @Test
+    fun foodRowsAndRecipesPrintTheirCaloriesWithASeparator() {
+        for (path in listOf("core/designsystem/components/CoreComponents.kt", "feature/customfoods/CustomFoodsScreen.kt")) {
+            assertTrue(path, source(path).contains("value = wholeNumber(food.nutrition.calories),"))
+        }
+        val recipes = source("feature/recipes/RecipesScreen.kt")
+        assertTrue(recipes.contains("text = \"\${wholeNumber(perServing.calories)} kcal per serving\","))
+        assertTrue(recipes.contains("text = wholeNumber(perServingNutr.calories),"))
+        assertTrue(source("feature/scanner/NutritionValidator.kt").contains("(\${wholeNumber(calories)} kcal)"))
+    }
+
+    // No calorie figure in the app is a bare rounded number followed by "kcal"
+    @Test
+    fun noKcalIsPrintedAsABareRoundedNumber() {
+        val root = listOf(File("src/main/java/com/macrobase/app"), File("app/src/main/java/com/macrobase/app")).first { it.isDirectory }
+        val bare = Regex("""roundToInt\(\)\}\s?kcal""")
+        val offenders = root.walkTopDown().filter { it.extension == "kt" }.filter { bare.containsMatchIn(it.readText()) }.map { it.name }.toList()
+        assertEquals(emptyList<String>(), offenders)
     }
 }

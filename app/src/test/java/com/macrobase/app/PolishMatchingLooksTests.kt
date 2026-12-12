@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.core.designsystem.components.DatePickerPanelWidth
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.macrobase.app.core.designsystem.AppColors
@@ -34,11 +35,23 @@ class PolishMatchingLooksTests {
 
         assertFalse(dialog.contains("TextButton("))
         assertTrue(dialog.contains("tonalElevation = 0.dp"))
-        assertTrue(dialog.contains("modifier = Modifier.border(1.dp, AppColors.Edge2, AppShapes.Dialog)"))
+        // The outline's box is the panel's own width, so the two have the same edges on every window
+        assertTrue(dialog.contains("modifier = Modifier.requiredWidth(DatePickerPanelWidth).border(1.dp, AppColors.Edge2, AppShapes.Dialog),"))
         assertTrue(dialog.contains("containerColor = AppColors.SheetFill"))
         // Cancel in the dismiss slot, OK in the confirm slot, as every other dialog of the app has them
         assertTrue(dialog.contains("MbButton(text = \"Cancel\", onClick = onDismiss, kind = MbButtonKind.Secondary)"))
         assertTrue(dialog.indexOf("confirmButton = {") < dialog.indexOf("text = \"OK\""))
+    }
+
+    // Review: on a window narrower than 360 dp the outline sat inside the panel. Its box now takes the
+    // width Material gives the panel; read from material3 itself, so an upgrade that changes it fails here
+    @Test
+    fun theDatePickersOutlineIsAsWideAsMaterialsPanel() {
+        val tokens = Class.forName("androidx.compose.material3.tokens.DatePickerModalTokens")
+        val instance = tokens.getField("INSTANCE").get(null)
+        val panelWidth = tokens.getMethod("getContainerWidth-D9Ej5fM").invoke(instance) as Float
+
+        assertEquals(panelWidth, DatePickerPanelWidth.value, 0f)
     }
 
     // ----- Pinned bars
@@ -88,6 +101,20 @@ class PolishMatchingLooksTests {
         assertTrue(detail.contains("FoodDetailBasketButtons("))
         assertEquals(1, Regex("""text = "Log 1 food",""").findAll(detail).count())
         assertEquals(1, Regex("""contentDescription = "Remove from basket",""").findAll(detail).count())
+    }
+
+    // Review: a diary entry's Copy and "Save changes" could be squeezed at a large font, as the basket's were
+    @Test
+    fun foodDetailsDiaryEditRowStacksAsTheBasketRowDoes() {
+        val detail = source("feature/detail/FoodDetailScreen.kt")
+        val edit = detail.substring(detail.indexOf("isDiaryEdit -> {"), detail.indexOf("                        else -> {"))
+
+        assertTrue(edit.contains("FoodDetailBasketButtons("))
+        assertTrue(edit.indexOf("leading = {") in 0 until edit.indexOf("contentDescription = \"Delete entry\","))
+        assertTrue(edit.indexOf("second = {") in 0 until edit.indexOf("text = \"Copy\","))
+        assertTrue(edit.indexOf("primary = {") in 0 until edit.indexOf("text = \"Save changes\","))
+        // The layout decides the widths: only the row itself takes its share of the bar
+        assertEquals(1, Regex("""Modifier\.weight\(1f\)""").findAll(edit).count())
     }
 
     // ----- Swipe rows

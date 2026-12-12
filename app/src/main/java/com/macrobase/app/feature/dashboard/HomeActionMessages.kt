@@ -33,15 +33,25 @@ internal sealed interface HomeDone {
 }
 
 /**
+ * A day as a word inside a sentence: the basket's name for it ([basketDateLabel]), with "today"
+ * and "yesterday" in lower case. A date ("Tue, 8 Dec") stays as it is.
+ */
+internal fun dayInSentence(date: LocalDate, today: LocalDate): String {
+    val label = basketDateLabel(date, today)
+    return if (date == today || date == today.minusDays(1)) label.lowercase() else label
+}
+
+/**
  * Where a meal went, in the words the move really changed: "Breakfast moved to Lunch" on the
- * same day, "Breakfast moved to Yesterday" for the same meal on another day, and "Breakfast moved
- * to Lunch, Yesterday" when both changed. A day is named as the basket and Food Detail name it.
+ * same day, "Breakfast moved to yesterday" for the same meal on another day, and "Breakfast moved
+ * to Lunch, yesterday" when both changed. The day is named as the basket names it, in lower case
+ * inside the sentence ([dayInSentence]).
  */
 internal fun mealMovedMessage(meal: MealType, fromDate: LocalDate, toMeal: MealType, toDate: LocalDate, today: LocalDate): String {
     val to = when {
         toDate == fromDate -> mealLabel(toMeal)
-        toMeal == meal -> basketDateLabel(toDate, today)
-        else -> "${mealLabel(toMeal)}, ${basketDateLabel(toDate, today)}"
+        toMeal == meal -> dayInSentence(toDate, today)
+        else -> "${mealLabel(toMeal)}, ${dayInSentence(toDate, today)}"
     }
     return "${mealLabel(meal)} moved to $to"
 }

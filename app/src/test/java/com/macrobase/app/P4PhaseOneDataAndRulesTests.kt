@@ -239,7 +239,9 @@ class P4PhaseOneWaterAndRulesTests {
     @Test
     fun anAmountOverTheLimitOrNotPositiveIsRefused() {
         assertEquals("Enter 10,000 mL or less", waterInputError("10001", 10001.0, isImperial = false))
-        assertEquals("Please enter a valid positive number", waterInputError("0", 0.0, isImperial = false))
+        // Worded as Weight words it
+        assertEquals("Enter a number above 0", waterInputError("0", 0.0, isImperial = false))
+        assertEquals("Enter a number above 0", waterInputError("abc", null, isImperial = true))
         assertNull(waterInputError("250", 250.0, isImperial = false))
     }
 

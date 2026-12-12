@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.customfoods
 
+import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import com.macrobase.app.core.designsystem.components.MbEmptyState
@@ -179,8 +180,13 @@ class CustomFoodsViewModel(
         loadRunning = true
         _editLoadFinished.value = false
         _editLoadFailed.value = false
-        // A failure (the database unreadable) is shown as a write's is, and never closes the app
-        writes.launch(failedMessage = CUSTOM_FOOD_LOAD_FAILED_MESSAGE) {
+        // A failure (the database unreadable) is shown as a write's is, and never closes the app. A
+        // later load that works takes that failure's message away, so the dialog no longer says the
+        // food could not be opened; any other failure's message stays
+        writes.launch(
+            failedMessage = CUSTOM_FOOD_LOAD_FAILED_MESSAGE,
+            onSaved = { if (writes.error.value == CUSTOM_FOOD_LOAD_FAILED_MESSAGE) writes.dismiss() }
+        ) {
             var answered = false
             try {
                 val found = foodRepository.getCustomFood(foodId)
@@ -533,7 +539,7 @@ fun CustomFoodRow(
         title = food.name,
         subtitle = food.listSubtitle,
         icon = Ph.ForkKnife.light,
-        value = "${food.nutrition.calories.roundToInt()}",
+        value = wholeNumber(food.nutrition.calories),
         onClick = onClick,
         showChevron = false,
         modifier = modifier
@@ -617,6 +623,31 @@ internal const val CUSTOM_FOOD_LOAD_FAILED_MESSAGE = "MacroBase couldn't open th
 /** The line an edit form shows in place of its fields while its food could not be read, above "Try again". */
 internal const val CUSTOM_FOOD_LOAD_FAILED_LINE = "MacroBase couldn't open this food, so it can't be edited yet."
 
+/** Said above an edit form's fields while its stored food loads, so Update and Delete are not greyed out for no reason. */
+internal const val CUSTOM_FOOD_LOADING_LINE = "Loading this food\u2026"
+
+/**
+ * The line above an edit form's fields while they wait for its stored food: only when the fields
+ * are shown ([showsFields]: brought back with what was typed), since otherwise the spinner says it.
+ */
+internal fun customFoodLoadingLine(state: CustomFoodEditState, showsFields: Boolean): String? =
+    if (state == CustomFoodEditState.Loading && showsFields) CUSTOM_FOOD_LOADING_LINE else null
+
+/** What Back asks before what was entered is thrown away. */
+internal data class CustomFoodLeavePrompt(val title: String, val text: String)
+
+/**
+ * The question Back asks when the form holds something unsaved. With its fields hidden (its food
+ * could not be opened) it does not speak of fields the user cannot see: "Leave without saving?",
+ * with the same Discard and Keep editing buttons.
+ */
+internal fun customFoodLeavePrompt(showsFields: Boolean): CustomFoodLeavePrompt =
+    if (showsFields) {
+        CustomFoodLeavePrompt("Discard this food?", "What you entered here has not been saved.")
+    } else {
+        CustomFoodLeavePrompt("Leave without saving?", "What you entered earlier has not been saved.")
+    }
+
 /** The line above the form: only for an edit whose food is gone, so the Save that follows is not a surprise. */
 internal fun customFoodGoneLine(state: CustomFoodEditState): String? = if (state == CustomFoodEditState.Gone) CUSTOM_FOOD_GONE_TEXT else null
 
@@ -673,9 +704,12 @@ fun EditCustomFoodScreen(
 
     BackHandler(enabled = viewModel.hasUnsavedChanges()) { showDiscardPrompt = true }
     if (showDiscardPrompt) {
+        val prompt = customFoodLeavePrompt(
+            customFoodFormShowsFields(foodId, editLoadFinished, formHasContent = form != CustomFoodForm(), loadFailed = editLoadFailed)
+        )
         MbConfirmDialog(
-            title = "Discard this food?",
-            text = "What you entered here has not been saved.",
+            title = prompt.title,
+            text = prompt.text,
             confirmText = "Discard",
             dismissText = "Keep editing",
             onConfirm = {
@@ -731,6 +765,17 @@ fun EditCustomFoodScreen(
 
         customFoodGoneLine(editState)?.let { line ->
             // Read out when it appears, as it changes what Save does
+            Text(
+                text = line,
+                style = AppTypography.Body2,
+                color = AppColors.TextSecondary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+        }
+
+        customFoodLoadingLine(editState, showsFields)?.let { line ->
+            // Read out when it appears: Update and Delete wait for the stored food
             Text(
                 text = line,
                 style = AppTypography.Body2,

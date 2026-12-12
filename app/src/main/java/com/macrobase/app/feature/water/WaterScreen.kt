@@ -699,7 +699,7 @@ private fun isWaterPrefill(text: String, prefillMl: Double, isImperial: Boolean)
  */
 internal fun waterInputError(text: String, ml: Double?, isImperial: Boolean): String? = when {
     ml == null && !isImperial && hasThousandsSeparator(text) -> "Leave out the thousands separator"
-    ml == null || ml <= 0.0 -> "Please enter a valid positive number"
+    ml == null || ml <= 0.0 -> "Enter a number above 0"
     ml > WATER_MAX_ML -> waterMaxText(isImperial)
     else -> null
 }

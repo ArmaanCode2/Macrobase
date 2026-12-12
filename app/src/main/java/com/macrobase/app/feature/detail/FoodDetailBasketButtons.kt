@@ -17,9 +17,9 @@ internal fun basketButtonsFitOneRow(available: Int, leading: Int, second: Int, p
 }
 
 /**
- * Food Detail's buttons for a food that goes into the basket: the optional [leading] button
- * (remove from basket), the quieter [second] one ("Add to basket" or "Keep in basket") and the
- * main [primary] one ("Log 1 food"). Side by side when every label fits at full length, the main
+ * Food Detail's row of buttons: the optional [leading] button (remove from basket, delete the
+ * entry), the quieter [second] one ("Add to basket", "Keep in basket", or a diary entry's "Copy")
+ * and the main [primary] one ("Log 1 food", or a diary entry's "Save changes"). Side by side when every label fits at full length, the main
  * button taking the rest of the row; otherwise stacked, so no label is cut at a large font on a
  * narrow phone: [leading] and [second] share the first row, and [primary] fills the row below it,
  * where the thumb is.

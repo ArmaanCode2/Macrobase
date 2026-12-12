@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import com.macrobase.app.core.util.wholeNumber
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -104,7 +105,7 @@ fun DailyMealSection(
     onEntryClick: (DiaryEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val sectionCalories = meal.totalCalories.roundToInt()
+    val sectionCalories = wholeNumber(meal.totalCalories)
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Section Header Row
@@ -157,7 +158,7 @@ fun DailyMealSection(
             }
 
             Text(
-                text = "$sectionCalories",
+                text = sectionCalories,
                 style = AppTypography.Header3,
                 color = AppColors.TextPrimary,
                 modifier = Modifier.padding(start = AppSpacing.xs)

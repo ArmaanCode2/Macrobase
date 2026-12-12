@@ -154,6 +154,22 @@ class BottomBarNavigationTests {
         assertTrue(savesTabLeft(listOf(null, Screen.Home.route, Screen.Preferences.route, Screen.ImportExport.route)))
     }
 
+    // Review: Profile's "+", Scan, Save left the new food's page over Profile, and switching tabs saved
+    // it, so Profile came back as that page; a half-filled food form pushed onto a tab came back too
+    @Test
+    fun aTabWithAFoodFormOrAFoodsPageOnTopIsNotSaved() {
+        for (tab in listOf(Screen.Statistics, Screen.Rank, Screen.Preferences)) {
+            // The scan's ending: the food's page in place of the form
+            assertFalse(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.FoodDetail.route)))
+            // A form, alone or under the scanner
+            assertFalse(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.EditCustomFood.route)))
+            assertFalse(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.EditCustomFood.route, Screen.NutritionLabelScanner.route)))
+            // The tab's own screen, and a screen opened from it, are still kept
+            assertTrue(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route)))
+            assertTrue(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.ImportExport.route)))
+        }
+    }
+
     // Back from a kept tab goes to Home as before, and the tab comes back as it was
     @Test
     fun backFromStatsKeepsItToComeBackTo() {

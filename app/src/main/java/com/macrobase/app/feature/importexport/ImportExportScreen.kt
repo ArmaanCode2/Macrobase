@@ -486,7 +486,7 @@ fun ImportExportScreen(
         MbDialog(
             onDismiss = { viewModel.dismissOverwriteConfirmation() },
             title = "Replace your data?",
-            confirmText = "Overwrite database",
+            confirmText = "Replace my data",
             onConfirm = { viewModel.confirmOverwriteImport() },
             confirmKind = MbButtonKind.Danger,
             icon = { MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 36.dp, tint = AppColors.Error) }
@@ -498,7 +498,7 @@ fun ImportExportScreen(
                     color = AppColors.TextPrimary
                 )
                 Text(
-                    text = "The built-in catalog of 50,000 foods is not changed.",
+                    text = "The built-in food catalog is not changed.",
                     style = AppTypography.Caption,
                     color = AppColors.AccentStrong
                 )

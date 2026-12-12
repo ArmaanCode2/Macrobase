@@ -1023,35 +1023,45 @@ fun FoodDetailScreen(
                                     onDismiss = { confirmingDelete = false }
                                 )
                             }
-                            MbDangerGhostButton(
-                                onClick = { confirmingDelete = true },
-                                contentDescription = "Delete entry",
-                                enabled = !uiState.isSaving
-                            )
-                            MbButton(
-                                text = "Copy",
-                                kind = MbButtonKind.Secondary,
-                                icon = Ph.Copy.light,
-                                enabled = canSave,
-                                onClick = {
-                                    viewModel.copyEntry { copiedFoodId, copiedMealType, copiedDateEpochDay, newBasketItemId ->
-                                        viewModel.loadFood(
-                                            foodId = copiedFoodId,
-                                            mealType = copiedMealType,
-                                            date = LocalDate.ofEpochDay(copiedDateEpochDay),
-                                            entryId = 0L,
-                                            basketItemId = newBasketItemId
-                                        )
-                                        // The copy is in the basket: said and felt as "Add to basket" is, with
-                                        // "View". This screen stays open on the copy
-                                        announce(FoodDetailDone.AddedToBasket)
-                                    }
-                                }
-                            )
-                            MbButton(
-                                text = "Save changes",
-                                onClick = { viewModel.logFood(onDone) },
-                                enabled = canSave,
+                            // Side by side while every label fits at full length, stacked when not (a
+                            // large font on a narrow phone), as the basket's buttons are, so no label is cut
+                            FoodDetailBasketButtons(
+                                leading = {
+                                    MbDangerGhostButton(
+                                        onClick = { confirmingDelete = true },
+                                        contentDescription = "Delete entry",
+                                        enabled = !uiState.isSaving
+                                    )
+                                },
+                                second = {
+                                    MbButton(
+                                        text = "Copy",
+                                        kind = MbButtonKind.Secondary,
+                                        icon = Ph.Copy.light,
+                                        enabled = canSave,
+                                        onClick = {
+                                            viewModel.copyEntry { copiedFoodId, copiedMealType, copiedDateEpochDay, newBasketItemId ->
+                                                viewModel.loadFood(
+                                                    foodId = copiedFoodId,
+                                                    mealType = copiedMealType,
+                                                    date = LocalDate.ofEpochDay(copiedDateEpochDay),
+                                                    entryId = 0L,
+                                                    basketItemId = newBasketItemId
+                                                )
+                                                // The copy is in the basket: said and felt as "Add to basket" is, with
+                                                // "View". This screen stays open on the copy
+                                                announce(FoodDetailDone.AddedToBasket)
+                                            }
+                                        }
+                                    )
+                                },
+                                primary = {
+                                    MbButton(
+                                        text = "Save changes",
+                                        onClick = { viewModel.logFood(onDone) },
+                                        enabled = canSave
+                                    )
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }

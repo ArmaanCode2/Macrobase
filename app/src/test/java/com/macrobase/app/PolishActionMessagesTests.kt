@@ -98,22 +98,26 @@ class PolishActionMessagesTests {
 
     @Test
     fun aMealMovedToAnotherDayNamesTheDayAsTheBasketDoes() {
-        assertEquals("Breakfast moved to Yesterday", mealMovedMessage(MealType.BREAKFAST, today, MealType.BREAKFAST, today.minusDays(1), today))
-        assertEquals("Lunch moved to Today", mealMovedMessage(MealType.LUNCH, today.minusDays(1), MealType.LUNCH, today, today))
+        // Inside the sentence the day words are lower case; a date stays as it is
+        assertEquals("Breakfast moved to yesterday", mealMovedMessage(MealType.BREAKFAST, today, MealType.BREAKFAST, today.minusDays(1), today))
+        assertEquals("Lunch moved to today", mealMovedMessage(MealType.LUNCH, today.minusDays(1), MealType.LUNCH, today, today))
         assertEquals("Dinner moved to Tue, 8 Dec", mealMovedMessage(MealType.DINNER, today, MealType.DINNER, LocalDate.of(2026, 12, 8), today))
         assertEquals("Dinner moved to Wed, 31 Dec 2025", mealMovedMessage(MealType.DINNER, today, MealType.DINNER, LocalDate.of(2025, 12, 31), today))
     }
 
     @Test
     fun aMealMovedToAnotherMealAndDayNamesBoth() {
-        assertEquals("Breakfast moved to Lunch, Yesterday", mealMovedMessage(MealType.BREAKFAST, today, MealType.LUNCH, today.minusDays(1), today))
-        // As Food Detail's "Logged to Lunch, Yesterday" words the same meal and day
-        assertEquals(
-            loggedToMessage(MealType.LUNCH, today.minusDays(1), today).removePrefix("Logged to "),
-            mealMovedMessage(MealType.BREAKFAST, today, MealType.LUNCH, today.minusDays(1), today).removePrefix("Breakfast moved to ")
+        assertEquals("Breakfast moved to Lunch, yesterday", mealMovedMessage(MealType.BREAKFAST, today, MealType.LUNCH, today.minusDays(1), today))
+        // The same meal and day as Food Detail's "Logged to Lunch, Yesterday" names, the day in lower case
+        assertTrue(
+            loggedToMessage(MealType.LUNCH, today.minusDays(1), today).removePrefix("Logged to ").equals(
+                mealMovedMessage(MealType.BREAKFAST, today, MealType.LUNCH, today.minusDays(1), today).removePrefix("Breakfast moved to "),
+                ignoreCase = true
+            )
         )
         val moved = HomeDone.MealMoved(MealType.BREAKFAST, today, MealType.DINNER, today.minusDays(1), today)
-        assertEquals("Breakfast moved to Dinner, Yesterday", homeDoneMessage(moved))
+        assertEquals("Breakfast moved to Dinner, yesterday", homeDoneMessage(moved))
+        assertEquals("Dinner moved to Lunch, Tue, 8 Dec", mealMovedMessage(MealType.DINNER, today, MealType.LUNCH, LocalDate.of(2026, 12, 8), today))
         assertNull(homeDoneActionLabel(moved))
     }
 

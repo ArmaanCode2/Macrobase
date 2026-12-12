@@ -1,5 +1,12 @@
 package com.macrobase.app
 
+import java.io.ByteArrayOutputStream
+import java.io.ByteArrayInputStream
+import com.macrobase.app.domain.model.UserPreferencesBackupDto
+import com.macrobase.app.domain.model.MacroBaseBackupData
+import com.macrobase.app.domain.model.BackupRecordCountsDto
+import com.macrobase.app.domain.model.BackupManifestDto
+import com.macrobase.app.data.portability.BackupArchiveManager
 import androidx.compose.ui.unit.dp
 import com.macrobase.app.core.navigation.ScaffoldChrome
 import com.macrobase.app.core.navigation.messageBottomInset
@@ -508,15 +515,23 @@ class ProfileLayoutTests {
         assertEquals("Asia/Kolkata", prefs.flow.value.timeZone)
     }
 
-    // The stored preference and the backup keep the value, as before
+    // The stored preference keeps the value, and a backup carries it out and back in: the real
+    // archive is written and read again, through the backup's own serializer
     @Test
     fun theStoredTimeZoneStillGoesIntoBackupsAndComesBack() {
         val repository = source("data/repository/PreferencesRepositoryImpl.kt")
-        val backup = source("data/portability/BackupJsonSerializer.kt")
-
         assertTrue(repository.contains("val TIME_ZONE = stringPreferencesKey(\"time_zone\")"))
         assertTrue(repository.contains("prefs[Keys.TIME_ZONE] = preferences.timeZone"))
-        assertTrue(backup.contains("\"timeZone\": \"\${escapeJson(prefs.timeZone)}\","))
-        assertTrue(backup.contains("timeZone = obj.getString(\"timeZone\") ?: \"UTC\","))
+
+        val exported = MacroBaseBackupData(
+            manifest = BackupManifestDto(exportedAt = "2026-12-12T08:00:00Z", timeZone = "UTC", counts = BackupRecordCountsDto()),
+            preferences = UserPreferencesBackupDto("Asha", "Rao", "Asia/Kolkata", "METRIC", 165.0, 72.5, 65.0, 3000.0)
+        )
+        val archive = ByteArrayOutputStream().also { BackupArchiveManager.createBackupArchive(exported, it) }.toByteArray()
+        val imported = BackupArchiveManager.extractAndValidateBackup(ByteArrayInputStream(archive))
+
+        assertTrue(imported.errorMessage, imported.isValid)
+        // Not the "UTC" a backup without the value reads as
+        assertEquals("Asia/Kolkata", imported.backupData!!.preferences!!.timeZone)
     }
 }
