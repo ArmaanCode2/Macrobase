@@ -608,8 +608,8 @@ internal fun customFoodSaveTarget(state: CustomFoodEditState, existing: CustomFo
 /** Said above an edit form whose food is no longer stored. */
 internal const val CUSTOM_FOOD_GONE_TEXT = "This food was deleted. Saving creates it again as a new food."
 
-/** Shown when the food an edit form opens for cannot be read. */
-internal const val CUSTOM_FOOD_LOAD_FAILED_MESSAGE = "MacroBase couldn't open this food. Please go back and try again."
+/** Shown when the food an edit form opens for cannot be read, under the failure dialog's "Not saved". */
+internal const val CUSTOM_FOOD_LOAD_FAILED_MESSAGE = "MacroBase couldn't open this food, so nothing here can be saved. Please go back and try again."
 
 /** The line above the form: only for an edit whose food is gone, so the Save that follows is not a surprise. */
 internal fun customFoodGoneLine(state: CustomFoodEditState): String? = if (state == CustomFoodEditState.Gone) CUSTOM_FOOD_GONE_TEXT else null
