@@ -125,7 +125,8 @@ fun MbDangerGhostButton(
 
 /**
  * A round icon button. Plain ones are tinted secondary; [outlined] ones (header buttons) get the
- * faint fill and the Edge-2 ring.
+ * faint fill and the Edge-2 ring. [fill] is a disc of its own colour under the icon (the scanner's
+ * controls over the camera), dimmed and pressed with the rest of the button.
  */
 @Composable
 fun MbIconButton(
@@ -137,7 +138,8 @@ fun MbIconButton(
     iconSize: Dp = 21.dp,
     tint: Color = AppColors.TextSecondary,
     outlined: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    fill: Color? = null
 ) {
     Box(
         modifier = modifier
@@ -146,6 +148,7 @@ fun MbIconButton(
             .mbClickable(enabled = enabled, pressedScale = 0.94f, onClickLabel = null, onClick = onClick)
             .semantics { if (contentDescription != null) this.contentDescription = contentDescription }
             .clip(CircleShape)
+            .then(if (fill != null) Modifier.background(fill) else Modifier)
             .then(
                 if (outlined) Modifier.background(Color(0x05FFFFFF)).border(1.dp, AppColors.Edge2, CircleShape)
                 else Modifier

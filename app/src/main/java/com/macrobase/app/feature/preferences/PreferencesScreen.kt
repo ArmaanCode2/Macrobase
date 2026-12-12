@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.preferences
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import com.macrobase.app.core.navigation.ReportPinnedBottomBar
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
@@ -415,11 +416,13 @@ class PreferencesViewModel(
         viewModelScope.launch {
             try {
                 // Fields the user did not touch keep the latest stored value, so nothing drifts
-                // through a unit conversion and nothing changed elsewhere is overwritten (BUG-050)
+                // through a unit conversion and nothing changed elsewhere is overwritten (BUG-050).
+                // Nor does a field typed back to the text shown for its stored value: "Unsaved
+                // changes" does not count it, so a save must not write it (72.46 kg shows "72.5")
                 val currentPrefs = preferencesRepository.getPreferences()
                 val currentGoals = getGoalsUseCase().first()
                 fun value(field: PreferenceField, latest: Double?): Double? =
-                    if (field in form.typed) check.value(field) else latest
+                    if (isTypedChange(form, field)) check.value(field) else latest
                 fun edited(field: ProfileField) = field in form.profileEdited
                 // A strategy the user did not choose stays whatever is stored now
                 val choseStrategy = edited(ProfileField.STRATEGY) || autoMatches(form, currentGoals)
@@ -490,10 +493,7 @@ class PreferencesViewModel(
      */
     fun hasPendingChanges(form: PreferencesFormState = _form.value): Boolean {
         if (!form.isLoaded) return false
-        val unit = form.unitSystem
-        val numberChanged = form.typed.any { (field, typed) ->
-            !sameNumberText(shownTyped(field, typed, unit), storedText(field, unit))
-        }
+        val numberChanged = form.typed.keys.any { field -> isTypedChange(form, field) }
         val profileChanged = form.profileEdited.any { field ->
             when (field) {
                 ProfileField.FIRST_NAME -> form.firstName.trim() != storedPrefs.firstName
@@ -507,6 +507,17 @@ class PreferencesViewModel(
         val choseStrategy = ProfileField.STRATEGY in form.profileEdited || autoMatches(form, storedGoals)
         val strategyChanged = choseStrategy && form.selectedGoal != (storedGoals.scheduledFitnessGoal ?: storedGoals.fitnessGoal)
         return numberChanged || profileChanged || strategyChanged
+    }
+
+    /**
+     * Whether [field] holds a typed number that differs from the text shown for its stored value:
+     * what "Unsaved changes" counts ([hasPendingChanges]) and what a save writes ([save]). A field
+     * typed back to that text ("72.5" for a stored 72.46 kg) is neither, so the stored value stays.
+     */
+    private fun isTypedChange(form: PreferencesFormState, field: PreferenceField): Boolean {
+        val typed = form.typed[field] ?: return false
+        val unit = form.unitSystem
+        return !sameNumberText(shownTyped(field, typed, unit), storedText(field, unit))
     }
 
     /** Whether two field texts are the same number, or the same text when either is not a number. */
@@ -708,26 +719,46 @@ fun PreferencesScreen(
     ReportContentScrolled(scrollState.rememberIsScrolled())
 
     // The Save bar is pinned outside the scrolling form: above the dock, and directly above the
-    // keyboard while it is up (the dock is hidden then, and this screen's area ends at the keyboard)
+    // keyboard once it reaches the bar (the dock is hidden then, and this screen's area ends at the
+    // keyboard). Read from the keyboard's height as it slides, so the bar rides on it smoothly
     val density = LocalDensity.current
-    val imeVisible = WindowInsets.ime.getBottom(density) > 0
-    val saveBarBottom = profileSaveBarBottom(imeVisible, LocalDockInset.current)
+    val imeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val saveBarBottom = profileSaveBarBottom(imeBottom, LocalDockInset.current)
     var saveBarHeightPx by remember { mutableStateOf(0) }
     val saveBarHeight = with(density) { saveBarHeightPx.toDp() }
-    // The scaffold is told the bar's height, so a message sits above it and never on the button
-    ReportPinnedBottomBar(saveBarHeight, ridesKeyboard = true)
 
-    Box(
+    // Save, its error and its confirmation: pinned over the form, or at the end of it on a short window
+    val saveBar: @Composable (Boolean, Modifier) -> Unit = { pinned, barModifier ->
+        ProfileSaveBar(
+            notice = saveNotice,
+            saveError = form.saveError,
+            saveEnabled = form.isLoaded && !form.isSaving && check.isValid,
+            onSave = { viewModel.save() },
+            bottomInset = if (pinned) saveBarBottom else 0.dp,
+            onHeightPx = { saveBarHeightPx = it },
+            modifier = barModifier,
+            pinned = pinned
+        )
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .imePadding()
     ) {
+        // Pinned only while the form keeps a usable height above the bar (landscape and split screen do not)
+        val savePinned = profileSaveBarPinned(areaHeight = maxHeight, saveBarBottom = saveBarBottom, saveBarHeight = saveBarHeight)
+        // The scaffold is told the bar's height, so a message sits above it and never on the button.
+        // Only for a pinned bar: in the form it scrolls away, and nothing is pinned
+        if (savePinned) ReportPinnedBottomBar(saveBarHeight, ridesKeyboard = true)
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 // The form's scroll area ends at the Save bar: a field the keyboard brings into
-                // view stops above the bar, and nothing can be tapped through it
-                .padding(bottom = profileFormBottomInset(saveBarBottom, saveBarHeight))
+                // view stops above the bar, and nothing can be tapped through it. With Save in
+                // the form, it scrolls under the dock, as the other tabs do
+                .padding(bottom = if (savePinned) profileFormBottomInset(saveBarBottom, saveBarHeight) else 0.dp)
                 .verticalScroll(scrollState)
                 .padding(horizontal = AppSpacing.screenMargin)
                 .padding(top = AppSpacing.sm)
@@ -987,7 +1018,9 @@ fun PreferencesScreen(
                 )
             }
 
-            // The Save button, its error and its confirmation are in the bar pinned under this form
+            // The Save button, its error and its confirmation are in the bar pinned under this form;
+            // on a window too short for that they are here, where they were before the bar was pinned
+            if (!savePinned) saveBar(false, Modifier)
 
             ProfileSection(title = "More") {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
@@ -1022,20 +1055,13 @@ fun PreferencesScreen(
                     .fillMaxWidth()
                     .padding(top = AppSpacing.sm)
             )
-            // Clears the Save bar's fade, which lies over the end of the form
+            // Clears the Save bar's fade, which lies over the end of the form; with Save in the form, the dock
             Spacer(modifier = Modifier.height(ProfileSaveBarFade))
+            if (!savePinned) Spacer(modifier = Modifier.height(saveBarBottom))
         }
 
         // Save, pinned: reachable from every field without scrolling to the end of the form
-        ProfileSaveBar(
-            notice = saveNotice,
-            saveError = form.saveError,
-            saveEnabled = form.isLoaded && !form.isSaving && check.isValid,
-            onSave = { viewModel.save() },
-            bottomInset = saveBarBottom,
-            onHeightPx = { saveBarHeightPx = it },
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+        if (savePinned) saveBar(true, Modifier.align(Alignment.BottomCenter))
     }
 }
 

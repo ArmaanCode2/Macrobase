@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.water
 
+import androidx.compose.ui.unit.Dp
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.feature.dashboard.homeRowMotion
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
@@ -336,19 +337,21 @@ fun WaterScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Nothing before the first answer, which brings the user's units: until then the
+                    // chips show metric amounts, and a tap would add one to an imperial user's day
                     quickAddList.forEach { (label, ml) ->
                         QuickAddChip(
                             text = label,
                             icon = Ph.Plus.light,
                             onClickLabel = "Add $label",
-                            onClick = { viewModel.addWater(ml) }
+                            onClick = { if (waterQuickAddActs(page)) viewModel.addWater(ml) }
                         )
                     }
                     QuickAddChip(
                         text = "Custom",
                         icon = Ph.PencilSimple.light,
                         onClickLabel = "Add a custom amount",
-                        onClick = { showCustomAmountDialog = true }
+                        onClick = { if (waterQuickAddActs(page)) showCustomAmountDialog = true }
                     )
                 }
             }
@@ -357,7 +360,8 @@ fun WaterScreen(
         // 4. The day's logs: one row a log, each a list item of its own, so a log added or
         // deleted fades in or out and the rows under it slide to their new place
         item(key = "logsTitle", contentType = "logsTitle") {
-            TrackerSectionTitle(title = waterLogsTitle(page.entries.size, page.isLoaded))
+            // The gap to the first row is the rows' own top padding, as between rows
+            TrackerSectionTitle(title = waterLogsTitle(page.entries.size, page.isLoaded), bottomGap = TrackerTitleGap - AppSpacing.rowGap)
         }
         val emptyText = waterLogsEmptyText(page.entries.size, page.isLoaded)
         if (emptyText != null) {
@@ -366,11 +370,11 @@ fun WaterScreen(
                     text = emptyText,
                     style = AppTypography.Body2,
                     color = AppColors.TextMuted,
-                    modifier = homeRowMotion(rowsAnimate)
+                    modifier = homeRowMotion(rowsAnimate).padding(top = AppSpacing.rowGap)
                 )
             }
         } else {
-            itemsIndexed(page.entries, key = { _, entry -> waterLogKey(entry) }, contentType = { _, _ -> "entry" }) { position, entry ->
+            itemsIndexed(page.entries, key = { _, entry -> waterLogKey(entry) }, contentType = { _, _ -> "entry" }) { _, entry ->
                 val entryTime = entry.loggedAt.atZone(ZoneId.systemDefault()).format(timeFormatter)
                 val entryAmountDisplay = if (pageIsImperial) {
                     "${UnitConversions.mlToFlOz(entry.amountMl).roundToInt()} fl oz"
@@ -382,7 +386,8 @@ fun WaterScreen(
                     title = entryAmountDisplay,
                     subtitle = entryTime,
                     icon = Ph.Drop.light,
-                    modifier = homeRowMotion(rowsAnimate).padding(top = if (position == 0) 0.dp else AppSpacing.rowGap),
+                    // Every row the same: a row that becomes first while it slides keeps its height
+                    modifier = homeRowMotion(rowsAnimate).padding(top = AppSpacing.rowGap),
                     trailing = {
                         MbIconButton(
                             icon = Ph.PencilSimple.light,
@@ -566,13 +571,13 @@ private fun TrackerSection(title: String, content: @Composable ColumnScope.() ->
 
 /** The heading of the logs ("Water logs (N)"), 22 dp below the block above; its rows follow as list items. */
 @Composable
-private fun TrackerSectionTitle(title: String) {
+private fun TrackerSectionTitle(title: String, bottomGap: Dp = TrackerTitleGap) {
     Text(
         text = title,
         style = AppTypography.Header2,
         color = AppColors.TextPrimary,
         modifier = Modifier
-            .padding(top = AppSpacing.sectionGap, bottom = 10.dp)
+            .padding(top = AppSpacing.sectionGap, bottom = bottomGap)
             .semantics { heading() }
     )
 }
@@ -617,6 +622,18 @@ private fun QuickAddChip(text: String, @DrawableRes icon: Int, onClickLabel: Str
         Text(text = text, style = AppTypography.Chip, color = AppColors.ChipInk, maxLines = 1)
     }
 }
+
+/**
+ * Whether the quick-add chips act for [state]: only once the first answer has arrived, which comes
+ * with the user's preferences ([WaterUiState.isLoaded] is set only by it). Before that the chips
+ * show metric amounts whatever the units, and a tap would add the metric amount to an imperial
+ * user's day. They look the same meanwhile: the answer takes a frame or two, and dimmed chips
+ * lighting up would be a jump.
+ */
+internal fun waterQuickAddActs(state: WaterUiState): Boolean = state.isLoaded
+
+/** The space under a tracker's section title, to what follows it. */
+private val TrackerTitleGap = 10.dp
 
 /** The hero's three texts: the day's total, its goal with the unit, and the share line. */
 internal data class WaterHeroText(val total: String, val goal: String, val share: String)

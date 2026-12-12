@@ -32,6 +32,8 @@ import com.macrobase.app.feature.water.WaterUiState
 import com.macrobase.app.feature.water.waterHeroText
 import com.macrobase.app.feature.water.waterLogsEmptyText
 import com.macrobase.app.feature.water.waterLogsTitle
+import com.macrobase.app.feature.water.waterQuickAddActs
+import com.macrobase.app.feature.weight.weightLogButtonActs
 import com.macrobase.app.feature.weight.WeightGraphPanel
 import com.macrobase.app.feature.weight.WeightUiState
 import com.macrobase.app.feature.weight.weightGraphPanel
@@ -120,6 +122,32 @@ class FirstFrameTrackerTests {
         assertNull(weightLogsEmptyText(count = 0, loaded = false))
         assertEquals("No weight logs for this interval.", weightLogsEmptyText(count = 0, loaded = true))
         assertNull(weightLogsEmptyText(count = 2, loaded = true))
+    }
+
+    // Review D6: before the first answer Weight's button says "Log weight" for a day that may have a weigh-in, and
+    // Water's chips show metric amounts to an imperial user. Neither acts until the answer is in
+    @Test
+    fun theWeightButtonAndTheWaterChipsActOnlyOnceTheFirstAnswerIsIn() {
+        assertFalse(weightLogButtonActs(WeightUiState()))
+        assertTrue(weightLogButtonActs(WeightUiState(isLoaded = true)))
+        assertFalse(waterQuickAddActs(WaterUiState()))
+        // Water's first answer carries the units with it
+        assertTrue(waterQuickAddActs(WaterUiState(unitSystem = UnitSystem.IMPERIAL, isLoaded = true)))
+    }
+
+    @Test
+    fun theWeightButtonAndTheWaterChipsCheckTheDayTheyWereDrawnFor() {
+        fun source(path: String) = listOf(java.io.File("src/main/java/com/macrobase/app/$path"), java.io.File("app/src/main/java/com/macrobase/app/$path"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+        val weight = source("feature/weight/WeightScreen.kt")
+        val water = source("feature/water/WaterScreen.kt")
+
+        assertTrue(weight.contains("if (weightLogButtonActs(page)) {"))
+        assertTrue(water.contains("onClick = { if (waterQuickAddActs(page)) viewModel.addWater(ml) }"))
+        assertTrue(water.contains("onClick = { if (waterQuickAddActs(page)) showCustomAmountDialog = true }"))
+        // No dimmed look that would light up a frame later
+        assertFalse(weight.contains("enabled = page.isLoaded"))
+        assertFalse(water.contains("enabled = page.isLoaded"))
     }
 
     @Test

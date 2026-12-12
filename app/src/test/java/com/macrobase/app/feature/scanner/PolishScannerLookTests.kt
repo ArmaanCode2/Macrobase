@@ -116,6 +116,31 @@ class ScannerLookTests {
         assertEquals(5, Regex("""text = "Retake photo",""").findAll(code).count() + Regex("""text = "Try again",""").findAll(code).count())
     }
 
+    // Review D9: the disc was drawn outside the button, so a disabled control dimmed only its icon and a lit
+    // Flash kept a full green disc; the disc is the button's own now, dimmed and pressed with it
+    @Test
+    fun theDiscIsDimmedAndPressedWithTheControl() {
+        val control = code.substring(code.indexOf("private fun ScannerControl("), code.indexOf("private fun ScannerCard("))
+        assertTrue(control.contains("fill = if (active) AppColors.Primary else AppColors.Scrim"))
+        assertFalse(control.contains(".background("))
+        val controls = listOf(File("src/main/java/com/macrobase/app/core/designsystem/components/MbControls.kt"), File("app/src/main/java/com/macrobase/app/core/designsystem/components/MbControls.kt"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+        val button = controls.substring(controls.indexOf("fun MbIconButton(")).substringBefore("\n}\n")
+        val order = listOf(".alpha(if (enabled) 1f else 0.35f)", ".mbClickable(enabled = enabled, pressedScale = 0.94f", ".then(if (fill != null) Modifier.background(fill) else Modifier)")
+        assertTrue(order.all { button.contains(it) })
+        assertTrue(order.zipWithNext().all { (a, b) -> button.indexOf(a) < button.indexOf(b) })
+    }
+
+    // Flash and the debug overlay are switches: each says whether it is on
+    @Test
+    fun theSwitchesSayWhetherTheyAreOn() {
+        assertEquals("On", scannerSwitchState(on = true))
+        assertEquals("Off", scannerSwitchState(on = false))
+        assertTrue(code.contains("stateDescription = scannerSwitchState(uiState.isTorchOn)"))
+        assertTrue(code.contains("stateDescription = scannerSwitchState(isDebugMode)"))
+        assertTrue(code.contains("modifier = if (stateDescription != null) Modifier.semantics { this.stateDescription = stateDescription } else Modifier,"))
+    }
+
     @Test
     fun theDebugButtonAndItsOverlayStayInDebugBuildsOnly() {
         assertTrue(code.contains("if (com.macrobase.app.BuildConfig.DEBUG) ScannerControl("))

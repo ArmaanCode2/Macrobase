@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.scanner
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.launch
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
@@ -349,7 +351,8 @@ fun NutritionLabelScannerScreen(
                         contentDescription = "Debug Overlay",
                         onClick = { isDebugMode = !isDebugMode },
                         enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
-                        active = isDebugMode
+                        active = isDebugMode,
+                        stateDescription = scannerSwitchState(isDebugMode)
                     )
 
                     ScannerControl(
@@ -357,7 +360,8 @@ fun NutritionLabelScannerScreen(
                         contentDescription = "Flash",
                         onClick = { viewModel.toggleTorch() },
                         enabled = !uiState.isAnalyzing && !uiState.hasOpenModal,
-                        active = uiState.isTorchOn
+                        active = uiState.isTorchOn,
+                        stateDescription = scannerSwitchState(uiState.isTorchOn)
                     )
                 }
             }
@@ -850,6 +854,9 @@ private fun ScannerModal(onBack: () -> Unit, padding: Dp = AppSpacing.lg, conten
 /**
  * A control over the camera picture: the app's outlined round button, 48 dp, on a dark disc so it
  * reads over whatever the camera shows. [active] (the flash is on) fills it green with dark ink.
+ * The disc is the button's own, so a disabled control dims all of it and a press scales all of it.
+ * [stateDescription] says what a switch is set to ("On", "Off"), so it is not announced the same
+ * either way.
  */
 @Composable
 private fun ScannerControl(
@@ -857,19 +864,25 @@ private fun ScannerControl(
     contentDescription: String,
     onClick: () -> Unit,
     enabled: Boolean,
-    active: Boolean = false
+    active: Boolean = false,
+    stateDescription: String? = null
 ) {
     MbIconButton(
         icon = icon,
         contentDescription = contentDescription,
         onClick = onClick,
-        modifier = Modifier.background(if (active) AppColors.Primary else AppColors.Scrim, CircleShape),
+        modifier = if (stateDescription != null) Modifier.semantics { this.stateDescription = stateDescription } else Modifier,
         size = ScannerControlSize,
         tint = AppColors.OnPrimary,
         outlined = !active,
-        enabled = enabled
+        enabled = enabled,
+        fill = if (active) AppColors.Primary else AppColors.Scrim
     )
 }
+
+/** What a scanner switch is set to, for a screen reader. */
+internal fun scannerSwitchState(on: Boolean): String = if (on) "On" else "Off"
+
 
 /**
  * A card of the scanner (a result to review, or why there is none): the app's panel on the sheet's

@@ -19,6 +19,9 @@ import com.macrobase.app.feature.preferences.PreferencesViewModel
 import com.macrobase.app.feature.preferences.ProfileSaveNotice
 import com.macrobase.app.feature.preferences.profileFormBottomInset
 import com.macrobase.app.feature.preferences.profileSaveBarBottom
+import com.macrobase.app.feature.preferences.profileSaveBarPinned
+import com.macrobase.app.feature.preferences.ProfileSaveBarLeastHeight
+import com.macrobase.app.feature.preferences.ProfileFormMinHeight
 import com.macrobase.app.feature.preferences.profileSaveNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -187,6 +190,49 @@ class ProfileLayoutTests {
         assertFalse(vm.hasPendingChanges())
     }
 
+    // Review D5: a stored 72.46 kg shows "72.5". Typed again, "72.5" is no change, and a save must not write it
+    @Test
+    fun aFieldTypedBackToTheTextShownForItsStoredValueIsNeitherPendingNorSaved() {
+        val prefs = Prefs(UserPreferences(firstName = "Asha", currentWeightKg = 72.46, targetWeightKg = 70.0, heightCm = 172.0))
+        val vm = viewModel(prefs)
+
+        vm.onFieldChanged(PreferenceField.WEIGHT, "72.5")
+        assertFalse(vm.hasPendingChanges())
+        // Something that is a change, so the save writes the profile
+        vm.onFirstNameChanged("Ash")
+        vm.save()
+
+        assertEquals("Ash", prefs.flow.value.firstName)
+        assertEquals(72.46, prefs.flow.value.currentWeightKg!!, 0.0)
+        assertFalse(vm.hasPendingChanges())
+    }
+
+    // The same number written another way is the same text for this rule, as for the line
+    @Test
+    fun theSameNumberWrittenAnotherWayIsNotSavedEither() {
+        val prefs = Prefs(UserPreferences(firstName = "Asha", currentWeightKg = 72.46, targetWeightKg = 70.0, heightCm = 172.0))
+        val vm = viewModel(prefs)
+
+        vm.onFieldChanged(PreferenceField.WEIGHT, "72.50")
+        vm.save()
+
+        assertEquals(72.46, prefs.flow.value.currentWeightKg!!, 0.0)
+    }
+
+    // Anything the line does announce is what the save writes
+    @Test
+    fun aRealChangeIsPendingAndSaved() {
+        val prefs = Prefs(UserPreferences(firstName = "Asha", currentWeightKg = 72.46, targetWeightKg = 70.0, heightCm = 172.0))
+        val vm = viewModel(prefs)
+
+        vm.onFieldChanged(PreferenceField.WEIGHT, "72.4")
+        assertTrue(vm.hasPendingChanges())
+        vm.save()
+
+        assertEquals(72.4, prefs.flow.value.currentWeightKg!!, 0.0)
+        assertFalse(vm.hasPendingChanges())
+    }
+
     @Test
     fun aSaveLeavesNothingPending() {
         val prefs = Prefs()
@@ -259,11 +305,66 @@ class ProfileLayoutTests {
 
     @Test
     fun theSaveBarSitsAboveTheDockOrDirectlyAboveTheKeyboard() {
-        assertEquals(192.dp, profileSaveBarBottom(imeVisible = false, dockInset = 192.dp))
-        // The dock is hidden while the keyboard is up: never both
-        assertEquals(0.dp, profileSaveBarBottom(imeVisible = true, dockInset = 192.dp))
+        assertEquals(192.dp, profileSaveBarBottom(imeBottom = 0.dp, dockInset = 192.dp))
+        // The keyboard is up, taller than the dock (which is hidden then): never both
+        assertEquals(0.dp, profileSaveBarBottom(imeBottom = 300.dp, dockInset = 192.dp))
         // Pushed over another screen there is no dock
-        assertEquals(0.dp, profileSaveBarBottom(imeVisible = false, dockInset = 0.dp))
+        assertEquals(0.dp, profileSaveBarBottom(imeBottom = 0.dp, dockInset = 0.dp))
+    }
+
+    // Review D4: chosen from whether the keyboard was up, the space under the bar went from the dock to nothing in
+    // one frame while the keyboard was still at the bottom. From its height, the bar stays where the dock was until
+    // the keyboard reaches it, then rides on it
+    @Test
+    fun theSaveBarRidesTheKeyboardAsItSlidesWithoutAJump() {
+        val dock = 192.dp
+        var before = dock
+        for (ime in 0..320 step 8) {
+            // The screen's area ends at the keyboard, so the bar's height above the screen's bottom is the two together
+            val aboveScreenBottom = ime.dp + profileSaveBarBottom(imeBottom = ime.dp, dockInset = dock)
+            assertEquals(maxOf(dock, ime.dp), aboveScreenBottom)
+            assertTrue("a jump at $ime dp", aboveScreenBottom - before <= 8.dp)
+            before = aboveScreenBottom
+        }
+        assertEquals(150.dp, profileSaveBarBottom(imeBottom = 42.dp, dockInset = dock))
+        // The form's end follows the bar the same way
+        assertEquals(150.dp + 60.dp, profileFormBottomInset(profileSaveBarBottom(imeBottom = 42.dp, dockInset = dock), saveBarHeight = 76.dp))
+    }
+
+    // ----- Pinned only while the form keeps a usable height (review D3)
+
+    @Test
+    fun saveIsPinnedWhileTheFormKeepsAUsableHeight() {
+        // A phone upright on the Profile tab: the dock's 192 dp and a 76 dp bar leave plenty
+        assertTrue(profileSaveBarPinned(areaHeight = 720.dp, saveBarBottom = 192.dp, saveBarHeight = 76.dp))
+        // The keyboard up: the area ends at it, the dock is gone
+        assertTrue(profileSaveBarPinned(areaHeight = 420.dp, saveBarBottom = 0.dp, saveBarHeight = 76.dp))
+    }
+
+    // In landscape the bar and the dock left about 48 dp of form
+    @Test
+    fun inLandscapeOrSplitScreenSaveGoesToTheEndOfTheForm() {
+        assertEquals(200.dp, ProfileFormMinHeight)
+        assertFalse(profileSaveBarPinned(areaHeight = 300.dp, saveBarBottom = 192.dp, saveBarHeight = 76.dp))
+        // 200 dp of form is enough; a dp less is not
+        assertTrue(profileSaveBarPinned(areaHeight = 452.dp, saveBarBottom = 192.dp, saveBarHeight = 76.dp))
+        assertFalse(profileSaveBarPinned(areaHeight = 451.dp, saveBarBottom = 192.dp, saveBarHeight = 76.dp))
+        // A notice line makes the bar taller, and the form shorter
+        assertFalse(profileSaveBarPinned(areaHeight = 452.dp, saveBarBottom = 192.dp, saveBarHeight = 104.dp))
+    }
+
+    // Before the bar is measured it counts as one button tall, so the first frame decides as the next will
+    @Test
+    fun beforeTheBarIsMeasuredItCountsAsOneButtonTall() {
+        assertEquals(76.dp, ProfileSaveBarLeastHeight)
+        assertEquals(
+            profileSaveBarPinned(areaHeight = 300.dp, saveBarBottom = 192.dp, saveBarHeight = 76.dp),
+            profileSaveBarPinned(areaHeight = 300.dp, saveBarBottom = 192.dp, saveBarHeight = 0.dp)
+        )
+        assertEquals(
+            profileSaveBarPinned(areaHeight = 720.dp, saveBarBottom = 192.dp, saveBarHeight = 76.dp),
+            profileSaveBarPinned(areaHeight = 720.dp, saveBarBottom = 192.dp, saveBarHeight = 0.dp)
+        )
     }
 
     // Everything under the bar's 16 dp fade is the bar's: the form scrolls only above it
@@ -361,16 +462,27 @@ class ProfileLayoutTests {
         assertEquals(1, Regex("""text = "Save preferences and goals"""").findAll(bar).count())
         assertTrue(screen.contains("saveEnabled = form.isLoaded && !form.isSaving && check.isValid,"))
         assertTrue(screen.contains("onSave = { viewModel.save() },"))
-        // After the scrolling column has closed, at the bottom of the box around both
-        assertTrue(screen.indexOf("ProfileSaveBar(") > screen.indexOf("Spacer(modifier = Modifier.height(ProfileSaveBarFade))"))
-        // The form's scroll area ends at the bar, so a focused field is never brought into view behind it
+        // One bar, drawn in one of two places
+        assertEquals(1, Regex("""ProfileSaveBar\(""").findAll(screen).count())
+        assertTrue(screen.contains("val savePinned = profileSaveBarPinned(areaHeight = maxHeight, saveBarBottom = saveBarBottom, saveBarHeight = saveBarHeight)"))
+        // Pinned: after the scrolling column has closed, at the bottom of the box around both
+        val pinned = screen.indexOf("if (savePinned) saveBar(true, Modifier.align(Alignment.BottomCenter))")
+        assertTrue(pinned > screen.indexOf("Spacer(modifier = Modifier.height(ProfileSaveBarFade))"))
+        // On a short window: at the end of the form, where Save was before it was pinned, before "More"
+        val inForm = screen.indexOf("if (!savePinned) saveBar(false, Modifier)")
+        assertTrue(inForm in screen.indexOf("ProfileSection(title = \"Hydration target\")") until screen.indexOf("ProfileSection(title = \"More\")"))
+        // The form's scroll area ends at a pinned bar, so a focused field is never brought into view behind it
         assertTrue(
-            Regex("""\.padding\(bottom = profileFormBottomInset\(saveBarBottom, saveBarHeight\)\)\s+\.verticalScroll\(scrollState\)""")
+            Regex("""\.padding\(bottom = if \(savePinned\) profileFormBottomInset\(saveBarBottom, saveBarHeight\) else 0\.dp\)\s+\.verticalScroll\(scrollState\)""")
                 .containsMatchIn(screen)
         )
-        assertTrue(screen.contains("modifier = Modifier.align(Alignment.BottomCenter)"))
         assertTrue(screen.contains(".imePadding()"))
-        assertTrue(screen.contains("ReportPinnedBottomBar(saveBarHeight, ridesKeyboard = true)"))
+        // Only a pinned bar is reported to the scaffold: in the form it scrolls away
+        assertTrue(screen.contains("if (savePinned) ReportPinnedBottomBar(saveBarHeight, ridesKeyboard = true)"))
+        assertEquals(1, Regex("""ReportPinnedBottomBar\(""").findAll(screen).count())
+        // Review D4: from the keyboard's height, not from whether it is up
+        assertTrue(screen.contains("val saveBarBottom = profileSaveBarBottom(imeBottom, LocalDockInset.current)"))
+        assertFalse(screen.contains("getBottom(density) > 0"))
         assertTrue(screen.contains("profileSaveNotice(form.saveError, viewModel.hasPendingChanges(form), form.showSavedMessage)"))
     }
 

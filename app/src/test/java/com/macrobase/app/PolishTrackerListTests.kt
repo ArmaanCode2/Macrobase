@@ -221,6 +221,22 @@ class TrackerListMotionTests {
         assertNotNull(RowsStill.placement)
     }
 
+    // Review D10: the first row had no top padding, so a row that became first lost 8 dp at once while it slid.
+    // Every row has the same padding now, and the heading leaves that much less under it, so nothing moves at rest
+    @Test
+    fun everyRowHasTheSameTopPaddingAndTheHeadingLeavesTheRest() {
+        for (path in listOf("feature/water/WaterScreen.kt", "feature/weight/WeightScreen.kt")) {
+            val screen = source(path)
+
+            assertFalse(path, screen.contains("position == 0"))
+            assertTrue(path, screen.contains("bottomGap = TrackerTitleGap - AppSpacing.rowGap)"))
+            assertTrue(path, screen.contains("private val TrackerTitleGap = 10.dp"))
+            assertTrue(path, screen.contains(".padding(top = AppSpacing.sectionGap, bottom = bottomGap)"))
+            // The entries and the "nothing logged" line both start one row gap under the heading
+            assertEquals(path, 2, Regex("""\.padding\(top = AppSpacing\.rowGap\)""").findAll(screen).count())
+        }
+    }
+
     // ----- Which specs the rows get through a change (review D1)
 
     @Test

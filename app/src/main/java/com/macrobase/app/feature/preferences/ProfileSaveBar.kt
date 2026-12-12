@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.preferences
 
+import com.macrobase.app.core.designsystem.Dimensions
 import androidx.compose.ui.platform.LocalDensity
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -44,12 +45,14 @@ internal fun profileSaveNotice(saveError: String?, hasPendingChanges: Boolean, s
 }
 
 /**
- * How far above the bottom of the screen's area the Save button's bar ends: above the dock on the
- * Profile tab ([dockInset], which holds the navigation bar's inset), and directly above the
- * keyboard while it is up, when the dock is hidden and the screen's area already ends at the
- * keyboard. Never both. Zero where there is no dock (the screen pushed over another).
+ * How far above the bottom of the screen's area the Save button's bar ends, the area already
+ * ending at the keyboard ([imeBottom], the keyboard's height now): above the dock on the Profile
+ * tab ([dockInset], which holds the navigation bar's inset), and directly above the keyboard once
+ * the keyboard is taller than that. Never both. Read from the keyboard's height as it slides, not
+ * from whether it is up, so the bar rides on it without a jump: it stays where the dock was until
+ * the keyboard reaches it. Zero where there is no dock (the screen pushed over another).
  */
-internal fun profileSaveBarBottom(imeVisible: Boolean, dockInset: Dp): Dp = if (imeVisible) 0.dp else dockInset
+internal fun profileSaveBarBottom(imeBottom: Dp, dockInset: Dp): Dp = (dockInset - imeBottom).coerceAtLeast(0.dp)
 
 /** The fade over the form at the top of the bar, as Food Detail's and the Basket's pinned bars have. */
 internal val ProfileSaveBarFade = 16.dp
@@ -63,6 +66,23 @@ internal val ProfileSaveBarFade = 16.dp
 internal fun profileFormBottomInset(saveBarBottom: Dp, saveBarHeight: Dp): Dp =
     (saveBarBottom + saveBarHeight - ProfileSaveBarFade).coerceAtLeast(0.dp)
 
+/** The least height of form Profile keeps above a pinned Save bar; with less, Save goes to the end of the form. */
+internal val ProfileFormMinHeight = 200.dp
+
+/** The Save bar's height before it has been measured: its fade, one button and the space under the button. */
+internal val ProfileSaveBarLeastHeight = ProfileSaveBarFade + Dimensions.ButtonHeightMentor + 12.dp
+
+/**
+ * Whether Save is pinned over the form: only while the form keeps at least
+ * [ProfileFormMinHeight] of the screen's area ([areaHeight], which ends at the keyboard) above
+ * the bar and the space under it ([profileFormBottomInset]). In landscape or split screen the
+ * pinned bar and the dock leave a sliver of form, so the bar then sits at the end of the form.
+ * None of the three depends on where the bar is ([saveBarHeight] is the same in both places), so
+ * the choice never feeds itself.
+ */
+internal fun profileSaveBarPinned(areaHeight: Dp, saveBarBottom: Dp, saveBarHeight: Dp): Boolean =
+    areaHeight - profileFormBottomInset(saveBarBottom, maxOf(saveBarHeight, ProfileSaveBarLeastHeight)) >= ProfileFormMinHeight
+
 /** The text of the "nothing saved yet" line. */
 internal const val PROFILE_UNSAVED_TEXT = "Unsaved changes"
 
@@ -75,6 +95,9 @@ internal const val PROFILE_SAVED_TEXT = "Preferences and goals saved successfull
  * that changes are waiting, or that they were saved. [bottomInset] is the space under the bar
  * ([profileSaveBarBottom]); the bar's black reaches down through it, so the form never shows
  * between the bar and the dock. [onHeightPx] is told the bar's height above that space.
+ *
+ * Not [pinned], it is the end of the form ([profileSaveBarPinned]): no fade and no side margins
+ * of its own (the form has them), and the same height, so where it goes never changes it.
  */
 @Composable
 internal fun ProfileSaveBar(
@@ -84,17 +107,25 @@ internal fun ProfileSaveBar(
     onSave: () -> Unit,
     bottomInset: Dp,
     onHeightPx: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pinned: Boolean = true
 ) {
     // The fade is the bar's top padding and no taller, however much space is under the bar
     val fadePx = with(LocalDensity.current) { ProfileSaveBarFade.toPx() }
+    val sideMargin = if (pinned) AppSpacing.screenMargin else 0.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to Color.Transparent, 1f to AppColors.Background, startY = 0f, endY = fadePx))
+            .then(
+                if (pinned) {
+                    Modifier.background(Brush.verticalGradient(0f to Color.Transparent, 1f to AppColors.Background, startY = 0f, endY = fadePx))
+                } else {
+                    Modifier
+                }
+            )
             .padding(bottom = bottomInset)
             .onSizeChanged { onHeightPx(it.height) }
-            .padding(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, top = ProfileSaveBarFade, bottom = 12.dp)
+            .padding(start = sideMargin, end = sideMargin, top = ProfileSaveBarFade, bottom = 12.dp)
     ) {
         when (notice) {
             ProfileSaveNotice.NONE -> Unit

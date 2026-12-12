@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.weight
 
+import androidx.compose.ui.unit.Dp
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
 import com.macrobase.app.feature.dashboard.homeRowMotion
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
@@ -319,6 +320,14 @@ class WeightViewModel(
 internal fun weightButtonLabel(hasEntry: Boolean, date: LocalDate, today: LocalDate): String =
     if (hasEntry) "Edit ${basketDateLabel(date, today)}" else "Log weight"
 
+/**
+ * Whether the "Log weight" / "Edit" button acts for [state]: only once the day's figures have
+ * arrived. Before that it says "Log weight" for a day that may have a weigh-in, and its dialog
+ * would open empty. It looks the same meanwhile: the answer takes a frame or two, and a dimmed
+ * button lighting up would be a jump.
+ */
+internal fun weightLogButtonActs(state: WeightUiState): Boolean = state.isLoaded
+
 internal fun weightIntervalChipLabel(interval: WeightTimeInterval): String =
     interval.label.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) }
 
@@ -555,10 +564,13 @@ fun WeightScreen(
             val hasSelectedDateWeight = page.selectedDateWeight != null
             MbButton(
                 text = weightButtonLabel(hasSelectedDateWeight, page.selectedDate, page.today),
-                // Midnight fires nothing on an open screen, so the dialog opens on the day it will save to
+                // Midnight fires nothing on an open screen, so the dialog opens on the day it will save to.
+                // Nothing before the day's figures have arrived (its label may not be the day's yet)
                 onClick = {
-                    viewModel.refreshDay()
-                    showLogDialog = true
+                    if (weightLogButtonActs(page)) {
+                        viewModel.refreshDay()
+                        showLogDialog = true
+                    }
                 },
                 icon = if (hasSelectedDateWeight) Ph.PencilSimple.regular else Ph.Plus.regular,
                 modifier = margin
@@ -570,7 +582,8 @@ fun WeightScreen(
         // 7. Weight Entries List: one row a weigh-in, each a list item of its own, so a weigh-in
         // logged or deleted fades in or out and the rows under it slide to their new place
         item(key = "logsTitle", contentType = "logsTitle") {
-            TrackerSectionTitle(title = weightLogsTitle(page.entries.size, page.isLoaded), modifier = margin)
+            // The gap to the first row is the rows' own top padding, as between rows
+            TrackerSectionTitle(title = weightLogsTitle(page.entries.size, page.isLoaded), modifier = margin, bottomGap = TrackerTitleGap - AppSpacing.rowGap)
         }
         val emptyText = weightLogsEmptyText(page.entries.size, page.isLoaded)
         if (emptyText != null) {
@@ -579,13 +592,13 @@ fun WeightScreen(
                     text = emptyText,
                     style = AppTypography.Body2,
                     color = AppColors.TextMuted,
-                    modifier = homeRowMotion(rowsAnimate).then(margin)
+                    modifier = homeRowMotion(rowsAnimate).then(margin).padding(top = AppSpacing.rowGap)
                 )
             }
         } else {
             // Keyed by the day: a day holds one weigh-in, and saving it again stores a new row
             // under a new id, which would play as one row leaving and another arriving
-            itemsIndexed(logs, key = { _, entry -> weightLogKey(entry) }, contentType = { _, _ -> "entry" }) { position, entry ->
+            itemsIndexed(logs, key = { _, entry -> weightLogKey(entry) }, contentType = { _, _ -> "entry" }) { _, entry ->
                 val displayWeight = formatWeightValue(entry.weightKg, pageIsImperial)
                 val displayDate = AppDates.weekdayAndDay(entry.date, page.today)
 
@@ -593,9 +606,10 @@ fun WeightScreen(
                     title = displayWeight,
                     subtitle = displayDate,
                     icon = Ph.Scales.light,
+                    // Every row the same: a row that becomes first while it slides keeps its height
                     modifier = homeRowMotion(rowsAnimate)
                         .then(margin)
-                        .padding(top = if (position == 0) 0.dp else AppSpacing.rowGap),
+                        .padding(top = AppSpacing.rowGap),
                     trailing = {
                         MbIconButton(
                             icon = Ph.PencilSimple.light,
@@ -772,14 +786,17 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
 }
 
 /** The heading of a block of the tracker ("Weight logs (N)"), 22 dp below the one above; its rows follow as list items. */
+/** The space under a tracker's section title, to what follows it. */
+private val TrackerTitleGap = 10.dp
+
 @Composable
-private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier) {
+private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier, bottomGap: Dp = TrackerTitleGap) {
     Text(
         text = title,
         style = AppTypography.Header2,
         color = AppColors.TextPrimary,
         modifier = modifier
-            .padding(top = AppSpacing.sectionGap, bottom = 10.dp)
+            .padding(top = AppSpacing.sectionGap, bottom = bottomGap)
             .semantics { heading() }
     )
 }
