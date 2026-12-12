@@ -1,5 +1,8 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.dashboard.homeDoneMessage
+import com.macrobase.app.feature.dashboard.homeDoneActionLabel
+import com.macrobase.app.feature.dashboard.HomeDone
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.CompletableDeferred
@@ -836,25 +839,67 @@ class HomeDeleteUndoTests {
         assertEquals(0, diary.inserts)
     }
 
+    // Only another Undo takes its place (the next delete's): the one replaced is final, and its Undo is gone
     @Test
-    fun aMessageReplacedByAnotherMakesTheDeleteRealAndItsUndoIsGone() = runTest(testDispatcher) {
+    fun aMessageReplacedByTheNextUndoMakesTheDeleteRealAndItsUndoIsGone() = runTest(testDispatcher) {
         val vm = homeOnScreen()
         val messages = MbMessages()
         val undo = HomeDeleteUndo(vm, messages)
 
         vm.deleteEntryWithUndo(dal.id)
         val message = undo.show(dal.id)
-        messages.show("Logged to Lunch")
+        val next = messages.showUndo("Entry deleted", "Undo") {}
         assertTrue(undo.hasLeft(message))
         undo.onMessageLeft(dal.id)
         messages.act(message)
         advanceUntilIdle()
 
         assertFalse(diary.has(dal))
-        assertEquals("Logged to Lunch", messages.current?.text)
+        assertEquals(next, messages.current?.id)
         // Withdrawing the old message leaves the newer one alone
         undo.withdraw(message)
-        assertEquals("Logged to Lunch", messages.current?.text)
+        assertEquals(next, messages.current?.id)
+    }
+
+    // Review: a swipe Copy of another row, or a meal card's Copy, Move or Delete, said what it did
+    // over "Entry deleted", whose leaving made the delete final. Each is said here exactly as Home's
+    // announce says it, with the real View label where it has one
+    @Test
+    fun aCopyConfirmedWhileTheUndoIsUpLeavesTheDeleteWaitingAndUndoStillBringsItBack() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        val messages = MbMessages()
+        val undo = HomeDeleteUndo(vm, messages)
+        val announce: (HomeDone) -> Unit = { done ->
+            val actionLabel = homeDoneActionLabel(done)
+            messages.show(homeDoneMessage(done), actionLabel, if (actionLabel != null) ({}) else null)
+        }
+
+        vm.deleteEntryWithUndo(dal.id)
+        val message = undo.show(dal.id)
+        // Row B's swipe Copy: "Added to basket", with View
+        vm.copyEntry(rice) { announce(HomeDone.EntryCopied) }
+        advanceUntilIdle()
+        assertEquals(listOf("Rice"), basket.items.value.map { it.foodNameSnapshot })
+        // A meal card's Copy (View), and a Delete's words (no action)
+        vm.copyMeal(vm.day.value.summary.meals.single { it.type == MealType.BREAKFAST }) { announce(HomeDone.MealCopied(MealType.BREAKFAST)) }
+        advanceUntilIdle()
+        announce(HomeDone.MealDeleted(MealType.DINNER))
+
+        // Undo is still on screen, and the delete still waits
+        assertFalse(undo.hasLeft(message))
+        assertEquals("Entry deleted", messages.current?.text)
+        assertEquals(dal.id, vm.pendingDeleteId.value)
+        assertTrue(diary.deleted.isEmpty())
+
+        messages.act(message)
+        assertTrue(undo.hasLeft(message))
+        undo.onMessageLeft(dal.id)
+        advanceUntilIdle()
+
+        assertTrue(diary.has(dal))
+        assertTrue(diary.deleted.isEmpty())
+        assertNull(vm.pendingDeleteId.value)
+        assertEquals(listOf("Oats", "Rice", "Dal"), vm.foods())
     }
 
     // A second delete's message replaces the first: the first message leaving must not make the second delete real

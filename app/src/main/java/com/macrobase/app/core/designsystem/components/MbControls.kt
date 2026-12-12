@@ -59,7 +59,7 @@ enum class MbButtonKind { Primary, Secondary, Danger }
 
 /**
  * C3 Button: a pill at least 48 dp tall. Primary is the green gradient with dark ink, Secondary is
- * outlined, Danger is the red fill. Disabled buttons fade to 42 %.
+ * outlined, Danger is the red fill. Disabled buttons fade to AppColors.DisabledAlpha (60 %).
  */
 @Composable
 fun MbButton(

@@ -1,5 +1,7 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -38,12 +40,16 @@ import com.macrobase.app.core.designsystem.AppShapes
 import com.macrobase.app.core.designsystem.AppTypography
 import kotlinx.coroutines.delay
 
-/** A one-line confirmation: "Logged to Breakfast", or "Entry deleted" with an Undo. */
+/**
+ * A one-line confirmation: "Logged to Breakfast", or "Entry deleted" with an Undo. [undo] marks a
+ * message whose leaving makes what it offers to take back final ([MbMessages.showUndo]).
+ */
 data class MbMessage(
     val id: Long,
     val text: String,
     val actionLabel: String? = null,
-    val onAction: (() -> Unit)? = null
+    val onAction: (() -> Unit)? = null,
+    val undo: Boolean = false
 )
 
 private const val MESSAGE_BASE_MS = 1_600L
@@ -136,8 +142,26 @@ internal class MbMessageLeave(private val messages: MbMessages) {
 }
 
 /**
- * The app's messages. One shows at a time, and a new one replaces the one on screen: the newest
- * thing the user did is the one to confirm.
+ * Whether a new message takes the place of [current], the one on screen ([messageReplaces] is the
+ * rule [MbMessages] follows). An Undo ([undo]) always does: a second delete makes the first one
+ * final, as it always has. Over an Undo nothing else does, since its leaving would make the delete
+ * final while the user may still want it back. Over a message with an action (View) only one with
+ * an action of its own ([hasAction]) does, so a plain confirmation never takes a button away.
+ * Anything replaces a message without an action.
+ */
+internal fun messageReplaces(current: MbMessage?, hasAction: Boolean, undo: Boolean): Boolean = when {
+    current == null -> true
+    undo -> true
+    current.undo -> false
+    current.actionLabel != null -> hasAction
+    else -> true
+}
+
+/**
+ * The app's messages. One shows at a time. A new one replaces the one on screen, the newest thing
+ * the user did being the one to confirm, unless the one on screen offers something the new one
+ * would take away ([messageReplaces]): then the new one is dropped, and only its vibration (played
+ * by the screen that posted it) says it happened.
  */
 class MbMessages {
     private var lastId = 0L
@@ -145,10 +169,26 @@ class MbMessages {
     var current: MbMessage? by mutableStateOf(null)
         private set
 
-    /** Shows a message and returns its id, so the screen that posted it can [dismiss] it on leaving. */
-    fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null): Long {
+    /**
+     * Shows a message and returns its id, so the screen that posted it can [dismiss] it on leaving;
+     * or null when it was not shown, because the message on screen has an action this one would
+     * take away ([messageReplaces]). A message that was not shown has no id, so nothing can be
+     * dismissed, acted on or waited for in its name.
+     */
+    fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null): Long? =
+        post(MbMessage(0L, text, actionLabel, onAction))
+
+    /**
+     * Shows an Undo, whose leaving makes what it takes back final, and returns its id. It is always
+     * shown: it replaces any message, an earlier Undo too, and only another Undo replaces it.
+     */
+    fun showUndo(text: String, actionLabel: String, onAction: () -> Unit): Long =
+        checkNotNull(post(MbMessage(0L, text, actionLabel, onAction, undo = true)))
+
+    private fun post(message: MbMessage): Long? {
+        if (!messageReplaces(current, hasAction = message.actionLabel != null, undo = message.undo)) return null
         lastId += 1
-        current = MbMessage(lastId, text, actionLabel, onAction)
+        current = message.copy(id = lastId)
         return lastId
     }
 
@@ -232,9 +272,11 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
 }
 
 /**
- * The pill itself: the toast colours, an outline, the text and its action. A tap on a pill without
- * an action dismisses it; a pill with one is not a button, so only its action acts
- * ([messagePillDismissesOnTap]). Either way a tap on the pill never reaches what is underneath.
+ * The pill itself: the toast colours, an outline, the text and its action, centred in its band. A
+ * tap on a pill without an action dismisses it; a pill with one is not a button, so only its action
+ * acts ([messagePillDismissesOnTap]). Either way a tap on the pill never reaches what is underneath,
+ * and with an action no tap anywhere across the band does: a tap just beside Undo that opened a
+ * screen over Home would make the delete final.
  */
 @Composable
 internal fun MbMessagePill(
@@ -243,10 +285,36 @@ internal fun MbMessagePill(
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit = {}
 ) {
+    MbMessageBand(takesEveryTap = !messagePillDismissesOnTap(message.actionLabel), modifier = modifier) {
+        MessagePillRow(message, onAction, onDismiss)
+    }
+}
+
+/**
+ * The band a message's [pill] sits in, the pill centred with 16 dp to spare on each side. With
+ * [takesEveryTap] (a message with an action, which is not a button) the band is the full width and
+ * takes every tap on it, as a snackbar's surface does, so a tap that misses the action never lands
+ * on the screen underneath. Otherwise the band is only as wide as the pill and its margins, and
+ * the pill's own tap dismisses it.
+ */
+@Composable
+internal fun MbMessageBand(takesEveryTap: Boolean, modifier: Modifier = Modifier, pill: @Composable () -> Unit) {
+    Box(
+        modifier = modifier
+            .then(if (takesEveryTap) Modifier.pointerInput(Unit) { }.fillMaxWidth() else Modifier)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        pill()
+    }
+}
+
+/** The pill drawn in [MbMessagePill]'s band: as wide as its words, at most the band's width. */
+@Composable
+private fun MessagePillRow(message: MbMessage, onAction: () -> Unit, onDismiss: () -> Unit) {
     val shape = AppShapes.Button
     Row(
-        modifier = modifier
-            .padding(horizontal = 16.dp)
+        modifier = Modifier
             .defaultMinSize(minHeight = 48.dp)
             .clip(shape)
             .background(AppColors.ToastFill)
@@ -255,9 +323,7 @@ internal fun MbMessagePill(
                 if (messagePillDismissesOnTap(message.actionLabel)) {
                     Modifier.mbClickable(pressedScale = 1f, role = null, onClickLabel = "Dismiss", onClick = onDismiss)
                 } else {
-                    // Not a button, but it still takes the tap, as a snackbar's surface does, so a tap
-                    // that misses the action never lands on the screen underneath
-                    Modifier.pointerInput(Unit) { }
+                    Modifier
                 }
             )
             .semantics {

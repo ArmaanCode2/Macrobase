@@ -58,11 +58,15 @@ internal fun DailyNutritionSummary.hasEntry(entryId: Long): Boolean =
  */
 internal class HomeDeleteUndo(private val viewModel: HomeViewModel, private val messages: MbMessages) {
 
-    /** Shows "Entry deleted" with Undo for the entry [entryId] and returns the message's id. */
+    /**
+     * Shows "Entry deleted" with Undo for the entry [entryId] and returns the message's id. As an
+     * Undo it always shows, and while it is up no other message replaces it but the next delete's
+     * ([MbMessages.showUndo]): a copy's "Added to basket" does not end it.
+     */
     fun show(entryId: Long): Long =
-        messages.show(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }
+        messages.showUndo(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }
 
-    /** True once the message [messageId] is no longer the one on screen: its time is up, it was tapped away, acted on or replaced. */
+    /** True once the message [messageId] is no longer the one on screen: its time is up, it was tapped away, acted on or replaced by the next delete's. */
     fun hasLeft(messageId: Long): Boolean = messages.current?.id != messageId
 
     /**
@@ -79,7 +83,9 @@ internal class HomeDeleteUndo(private val viewModel: HomeViewModel, private val 
  * Home's "Entry deleted" message with its Undo, for the delete that is waiting in [viewModel].
  *
  * The message is the delete's time to be taken back. When it leaves without Undo (its time is up,
- * it is tapped away or another message takes its place) the entry is really deleted. Leaving Home
+ * it is tapped away or the next delete's message takes its place) the entry is really deleted. No
+ * other message takes its place ([MbMessages.showUndo]), so a copy or a meal's move confirmed
+ * while it is up leaves the delete waiting. Leaving Home
  * and the app going to the background do the same. When the delete ends any other way (Undo, a
  * second delete, a day change) its message is taken away, so no Undo is left on screen with
  * nothing to undo.

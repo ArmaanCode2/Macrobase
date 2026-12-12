@@ -72,8 +72,10 @@ internal fun rowMotionSpecs(rows: MbRowMotion): RowMotionSpecs? = when (rows) {
  * Every item of those lists carries it, the header and panels as well as the rows, on the item's
  * outermost layout. A frame in which no item on screen has the node resets the list's animator, and
  * the rows scrolled back into view after it would fade in as if new: with every item noded, a
- * plain scroll always has a noded item on screen. The node only adds parent data: it does not clip,
- * and gestures inside the item are untouched.
+ * plain scroll always has a noded item on screen. The node does more than add parent data: in
+ * foundation 1.7.8 each item that carries it gets its own graphics layer, made when the node is
+ * added and released when it is taken off, so on each change between None and Still. The layer does
+ * not clip by default, and gestures inside the item are untouched.
  */
 internal fun LazyItemScope.homeRowMotion(rows: MbRowMotion): Modifier {
     val specs = rowMotionSpecs(rows) ?: return Modifier

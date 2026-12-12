@@ -1,5 +1,8 @@
 package com.macrobase.app
 
+import org.junit.Assert.assertNotEquals
+import com.macrobase.app.core.designsystem.components.messageReplaces
+import com.macrobase.app.core.designsystem.components.MbMessage
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import com.macrobase.app.core.designsystem.components.MbMessages
@@ -115,7 +118,7 @@ class PolishSharedPiecesTests {
     fun aMessageOnItsWayOutIsOffTheScreenButStillTheCurrentOneSoItsActionStillWorksOnce() {
         val messages = MbMessages()
         var undone = 0
-        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }
+        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }!!
         assertTrue(messagePillShown(messages.current, leavingId = null))
 
         // Its time is up: it starts to leave, and is not dismissed yet
@@ -135,8 +138,9 @@ class PolishSharedPiecesTests {
     @Test
     fun aNewMessageShowsThoughTheOneBeforeItWasOnItsWayOut() {
         val messages = MbMessages()
-        val first = messages.show("Entry deleted", actionLabel = "Undo") {}
-        val second = messages.show("Logged to Lunch")
+        val first = messages.show("Entry deleted", actionLabel = "Undo") {}!!
+        // One with an action of its own, the kind that may take an action's place
+        val second = messages.show("Added to basket", actionLabel = "View") {}!!
 
         assertTrue(messagePillShown(messages.current, leavingId = first))
         // The first one's dismiss after its fade leaves the newer message alone
@@ -151,7 +155,7 @@ class PolishSharedPiecesTests {
     fun aMessageWhoseTimeIsUpFadesOutAndIsDismissedOnlyAfterTheFade() = runTest {
         val messages = MbMessages()
         val leave = MbMessageLeave(messages)
-        val id = messages.show("Logged to Breakfast")
+        val id = messages.show("Logged to Breakfast")!!
         assertTrue(leave.pillShown)
 
         val leaving = launch { leave.leave(id) }
@@ -177,7 +181,7 @@ class PolishSharedPiecesTests {
         val messages = MbMessages()
         val leave = MbMessageLeave(messages)
         var undone = 0
-        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }
+        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }!!
 
         launch { leave.leave(id) }
         runCurrent()
@@ -198,12 +202,12 @@ class PolishSharedPiecesTests {
     fun aMessageThatArrivesWhileAnotherFadesShowsAtOnceAndIsNotDismissedWithIt() = runTest {
         val messages = MbMessages()
         val leave = MbMessageLeave(messages)
-        val first = messages.show("Entry deleted", actionLabel = "Undo") {}
+        val first = messages.show("Entry deleted", actionLabel = "Undo") {}!!
 
         launch { leave.leave(first) }
         runCurrent()
         assertFalse(leave.pillShown)
-        val second = messages.show("Logged to Lunch")
+        val second = messages.show("Added to basket", actionLabel = "View") {}!!
         assertTrue(leave.pillShown)
 
         advanceUntilIdle()
@@ -215,8 +219,8 @@ class PolishSharedPiecesTests {
     fun aMessageThatIsNoLongerOnScreenCannotStartToLeave() {
         val messages = MbMessages()
         val leave = MbMessageLeave(messages)
-        val first = messages.show("Entry deleted", actionLabel = "Undo") {}
-        val second = messages.show("Logged to Lunch")
+        val first = messages.show("Entry deleted", actionLabel = "Undo") {}!!
+        val second = messages.show("Added to basket", actionLabel = "View") {}!!
 
         leave.start(first)
         assertNull(leave.leavingId)
@@ -229,7 +233,7 @@ class PolishSharedPiecesTests {
     fun aMessageTappedAwayTwiceLeavesOnce() = runTest {
         val messages = MbMessages()
         val leave = MbMessageLeave(messages)
-        val id = messages.show("Logged to Breakfast")
+        val id = messages.show("Logged to Breakfast")!!
 
         launch { leave.leave(id) }
         launch { leave.leave(id) }
@@ -279,7 +283,7 @@ class PolishSharedPiecesTests {
     fun aMessagesActionRunsOnceHoweverOftenItIsTapped() {
         val messages = MbMessages()
         var undone = 0
-        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }
+        val id = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }!!
 
         messages.act(id)
         messages.act(id)
@@ -291,16 +295,105 @@ class PolishSharedPiecesTests {
     fun aScreenCanWithdrawItsOwnMessageAndAnOldActionDoesNothing() {
         val messages = MbMessages()
         var undone = 0
-        val first = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }
-        val second = messages.show("Logged to Lunch")
+        val first = messages.show("Entry deleted", actionLabel = "Undo") { undone += 1 }!!
+        val second = messages.show("Added to basket", actionLabel = "View") {}!!
 
         // The first message was replaced: its Undo is gone with it
         messages.act(first)
         assertEquals(0, undone)
-        assertEquals("Logged to Lunch", messages.current?.text)
+        assertEquals("Added to basket", messages.current?.text)
 
         messages.dismiss(second)
         assertNull(messages.current)
+    }
+
+
+    // ----- Which message may take another's place (review: a copy's "Added to basket" ended a
+    // pending "Entry deleted / Undo", and its leaving made the delete final)
+
+    @Test
+    fun theRuleForEachPairOfMessages() {
+        val plain = MbMessage(1L, "Lunch deleted")
+        val view = MbMessage(2L, "Added to basket", "View", {})
+        val undo = MbMessage(3L, "Entry deleted", "Undo", {}, undo = true)
+
+        // Nothing on screen, or a message without an action: anything takes its place
+        assertTrue(messageReplaces(null, hasAction = false, undo = false))
+        assertTrue(messageReplaces(plain, hasAction = false, undo = false))
+        assertTrue(messageReplaces(plain, hasAction = true, undo = false))
+        assertTrue(messageReplaces(plain, hasAction = true, undo = true))
+        // Over View: a message with an action, never one without
+        assertFalse(messageReplaces(view, hasAction = false, undo = false))
+        assertTrue(messageReplaces(view, hasAction = true, undo = false))
+        assertTrue(messageReplaces(view, hasAction = true, undo = true))
+        // Over an Undo: only another Undo
+        assertFalse(messageReplaces(undo, hasAction = false, undo = false))
+        assertFalse(messageReplaces(undo, hasAction = true, undo = false))
+        assertTrue(messageReplaces(undo, hasAction = true, undo = true))
+    }
+
+    @Test
+    fun aMessageWithoutAnActionIsDroppedOverOneWithAnActionAndHasNoId() {
+        val messages = MbMessages()
+        val view = messages.show("Added to basket", actionLabel = "View") {}!!
+
+        assertNull(messages.show("Lunch deleted"))
+        assertEquals(view, messages.current?.id)
+        assertEquals("View", messages.current?.actionLabel)
+    }
+
+    @Test
+    fun aMessageWithAnActionStillTakesThePlaceOfAnotherWithAnAction() {
+        val messages = MbMessages()
+        val first = messages.show("Added to basket", actionLabel = "View") {}!!
+        val second = messages.show("Lunch copied to basket", actionLabel = "View") {}!!
+
+        assertNotEquals(first, second)
+        assertEquals(second, messages.current?.id)
+        assertEquals("Lunch copied to basket", messages.current?.text)
+    }
+
+    @Test
+    fun anyMessageTakesThePlaceOfOneWithoutAnAction() {
+        val messages = MbMessages()
+        messages.show("Logged to Breakfast")!!
+        val plain = messages.show("Lunch deleted")!!
+        assertEquals(plain, messages.current?.id)
+        val view = messages.show("Added to basket", actionLabel = "View") {}!!
+        assertEquals(view, messages.current?.id)
+    }
+
+    @Test
+    fun whileAnUndoIsUpOnlyTheNextUndoTakesItsPlace() {
+        val messages = MbMessages()
+        var undone = 0
+        val undo = messages.showUndo("Entry deleted", "Undo") { undone += 1 }
+
+        // A copy's "Added to basket" with View, and a meal's "Lunch deleted": neither is shown
+        assertNull(messages.show("Added to basket", actionLabel = "View") {})
+        assertNull(messages.show("Lunch deleted"))
+        assertEquals(undo, messages.current?.id)
+        assertTrue(messages.current!!.undo)
+        // Its Undo still works, once
+        messages.act(undo)
+        messages.act(undo)
+        assertEquals(1, undone)
+
+        // The next delete's Undo takes the place of the one before, as a second delete always has
+        val first = messages.showUndo("Entry deleted", "Undo") {}
+        val second = messages.showUndo("Entry deleted", "Undo") {}
+        assertNotEquals(first, second)
+        assertEquals(second, messages.current?.id)
+    }
+
+    @Test
+    fun anUndoTakesThePlaceOfAnyMessage() {
+        val messages = MbMessages()
+        messages.show("Added to basket", actionLabel = "View") {}!!
+        val undo = messages.showUndo("Entry deleted", "Undo") {}
+
+        assertEquals(undo, messages.current?.id)
+        assertEquals("Undo", messages.current?.actionLabel)
     }
 
     // ----- The swipe row's taps and its actions for a screen reader
