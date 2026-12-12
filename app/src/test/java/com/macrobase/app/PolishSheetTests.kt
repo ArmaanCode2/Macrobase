@@ -127,7 +127,18 @@ class PolishSheetTests {
 
         // The basket add and the diary log run first; the slide starts from their own "done"
         assertInOrder(sheet, "viewModel.addRecipeToBasket(", "slideAwayThen { onAddedToBasket(recipeName) }")
-        assertInOrder(sheet, "viewModel.logRecipeToDiary(", "onComplete = { slideAwayThen(onLogged) },", "onError = { message ->")
+        assertInOrder(
+            sheet,
+            // The meal and day of the tap are the ones logged and the ones the message names
+            "val meal = selectedMeal",
+            "val day = logDate ?: LocalDate.now()",
+            "viewModel.logRecipeToDiary(",
+            "mealType = meal,",
+            "date = day,",
+            // Food Detail's words, with today read once the log is saved
+            "onComplete = { slideAwayThen { onLogged(loggedToMessage(meal, day, LocalDate.now())) } },",
+            "onError = { message ->"
+        )
         // The slide is let through the guard that keeps a swipe from closing a sheet that is working
         assertTrue(sheet.contains("confirmValueChange = { value -> value != SheetValue.Hidden || !submittedNow || closing }"))
         assertTrue(sheet.contains("slideSheetAway(hide = { sheetState.hide() }, dismiss = onDismiss, then = then)"))
@@ -143,7 +154,8 @@ class PolishSheetTests {
 
         assertEquals(1, Regex("""recipeToLog = null""").findAll(screen).count())
         assertTrue(screen.contains("onDismiss = { recipeToLog = null },"))
-        assertTrue(screen.contains("onLogged = onLogSuccess,"))
+        // Logged: the message and the tick, then Home, as Food Detail's Log
+        assertInOrder(screen, "onLogged = { message ->", "messages.show(message)", "haptics.confirm()", "onLogSuccess()")
     }
 
     @Test
@@ -152,7 +164,13 @@ class PolishSheetTests {
 
         assertFalse(recipes.contains("Snackbar"))
         assertTrue(recipes.contains("val messages = LocalMbMessages.current"))
-        assertTrue(recipes.contains("onAddedToBasket = { recipeName -> messages.show(\"\$recipeName added to basket\") }"))
+        // With "View" and the tick, as Food Detail's "Add to basket"
+        assertInOrder(
+            recipes,
+            "onAddedToBasket = { recipeName ->",
+            "messages.show(\"\$recipeName added to basket\", \"View\", onOpenBasket)",
+            "haptics.confirm()"
+        )
     }
 
     // ----- The meal card
@@ -185,9 +203,11 @@ class PolishSheetTests {
 
         assertEquals(1, Regex("""selectedMealForInfo = null""").findAll(call).count())
         assertTrue(call.contains("onDismiss = { selectedMealForInfo = null },"))
-        assertTrue(call.contains("onCopy = { viewModel.copyMeal(meal) },"))
-        assertTrue(call.contains("onMove = { date, mealType -> viewModel.moveMeal(meal, date, mealType) },"))
-        assertTrue(call.contains("onDelete = { viewModel.deleteMeal(meal) }"))
+        // Each starts its work and says what it did once that is saved (PolishActionMessagesTests)
+        assertTrue(call.contains("onCopy = { viewModel.copyMeal(meal) { announce(HomeDone.MealCopied(meal.type)) } },"))
+        assertTrue(call.contains("onMove = { date, mealType ->"))
+        assertTrue(call.contains("viewModel.moveMeal(meal, date, mealType) { announce(HomeDone.MealMoved(meal.type, fromDay, mealType, date, viewModel.today())) }"))
+        assertTrue(call.contains("onDelete = { viewModel.deleteMeal(meal) { announce(HomeDone.MealDeleted(meal.type)) } }"))
     }
 
     // The numbers themselves: the new mode arrives in 220 ms after rising 10 dp, the old one leaves in 140 ms

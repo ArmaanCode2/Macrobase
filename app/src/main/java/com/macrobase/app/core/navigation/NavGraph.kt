@@ -603,7 +603,9 @@ private fun FoodsDestination(
                     if (!navController.popBackStack(Screen.Home.route, inclusive = false)) {
                         navController.navigate(Screen.Home.todayRoute())
                     }
-                }
+                },
+                // "View" on "<recipe> added to basket", as from Food Detail
+                onOpenBasket = { navController.openBasket() }
             )
         }
     )

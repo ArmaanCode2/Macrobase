@@ -271,7 +271,8 @@ class ProfileLayoutTests {
         assertEquals(ProfileSaveNotice.SAVED, profileSaveNotice(saveError = null, hasPendingChanges = false, showSavedMessage = true))
         // Typed while the save ran
         assertEquals(ProfileSaveNotice.UNSAVED, profileSaveNotice(saveError = null, hasPendingChanges = true, showSavedMessage = true))
-        assertEquals("Preferences and goals saved successfully!", PROFILE_SAVED_TEXT)
+        // The words Food Detail's saved edit uses
+        assertEquals("Changes saved", PROFILE_SAVED_TEXT)
     }
 
     @Test

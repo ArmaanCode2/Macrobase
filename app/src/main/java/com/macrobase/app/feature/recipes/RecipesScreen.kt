@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.feature.detail.loggedToMessage
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.Layout
@@ -441,7 +442,9 @@ fun RecipesScreen(
     modifier: Modifier = Modifier,
     /** The meal and day this screen was opened for; otherwise the meal for the time, today. */
     logMeal: MealType? = null,
-    logDate: LocalDate? = null
+    logDate: LocalDate? = null,
+    /** "View" on "<recipe> added to basket": opens the basket. */
+    onOpenBasket: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var recipeToLog by remember { mutableStateOf<Recipe?>(null) }
@@ -527,8 +530,18 @@ fun RecipesScreen(
             logDate = logDate,
             // The sheet slides away after an action and then calls this, before what follows
             onDismiss = { recipeToLog = null },
-            onLogged = onLogSuccess,
-            onAddedToBasket = { recipeName -> messages.show("$recipeName added to basket") }
+            // Logged: the message and the tick, as Food Detail's Log, then Home. The message is the
+            // scaffold's, so it stays up there
+            onLogged = { message ->
+                messages.show(message)
+                haptics.confirm()
+                onLogSuccess()
+            },
+            // In the basket: the message with "View", and the tick, as Food Detail's "Add to basket"
+            onAddedToBasket = { recipeName ->
+                messages.show("$recipeName added to basket", "View", onOpenBasket)
+                haptics.confirm()
+            }
         )
     }
 }
@@ -540,6 +553,8 @@ fun RecipesScreen(
  *
  * Once an action has worked the sheet slides away, then calls [onDismiss], then [onAddedToBasket]
  * or [onLogged]: they say what follows and must not take the sheet off the screen themselves.
+ * [onLogged] is given the confirmation, "Logged to Dinner" or "Logged to Dinner, Yesterday", in
+ * Food Detail's words ([loggedToMessage]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -549,7 +564,7 @@ private fun LogRecipeSheet(
     logMeal: MealType?,
     logDate: LocalDate?,
     onDismiss: () -> Unit,
-    onLogged: () -> Unit,
+    onLogged: (String) -> Unit,
     onAddedToBasket: (String) -> Unit
 ) {
     var selectedMeal by remember { mutableStateOf(logMeal ?: mealForTime(LocalTime.now())) }
@@ -602,13 +617,17 @@ private fun LogRecipeSheet(
                     if (submitted || qty == null) return@MbButton
                     submitted = true
                     logError = null
+                    // The meal and day as they are at the tap, which the log goes to and the message names
+                    val meal = selectedMeal
+                    val day = logDate ?: LocalDate.now()
                     viewModel.logRecipeToDiary(
                         recipe = recipe,
-                        mealType = selectedMeal,
-                        date = logDate ?: LocalDate.now(),
+                        mealType = meal,
+                        date = day,
                         servingsToLog = qty,
-                        // Called once the log is saved, so the write never waits for the slide
-                        onComplete = { slideAwayThen(onLogged) },
+                        // Called once the log is saved, so the write never waits for the slide. Today
+                        // is read then, as Food Detail reads it once its log is saved (BUG-040)
+                        onComplete = { slideAwayThen { onLogged(loggedToMessage(meal, day, LocalDate.now())) } },
                         onError = { message ->
                             submitted = false
                             logError = message

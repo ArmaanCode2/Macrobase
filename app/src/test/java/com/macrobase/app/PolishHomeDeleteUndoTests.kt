@@ -993,7 +993,8 @@ class HomeDeleteUndoTests {
         assertTrue(row.indexOf("haptics.confirm()") in 0 until row.indexOf("viewModel.deleteEntryWithUndo(entry.id, entry.date)"))
         // Never the delete with no way back
         assertFalse(row.contains("viewModel.deleteEntry("))
-        assertTrue(row.contains("onCopy = { viewModel.copyEntry(entry) }"))
+        // Copy says "Added to basket" once the food is in (PolishActionMessagesTests)
+        assertTrue(row.contains("onCopy = { viewModel.copyEntry(entry) { announce(HomeDone.EntryCopied) } },"))
         assertTrue(home.contains("HomeDeleteUndoMessage(viewModel)"))
     }
 

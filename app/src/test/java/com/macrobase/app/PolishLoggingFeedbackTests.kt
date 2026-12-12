@@ -520,9 +520,10 @@ class PolishLoggingFeedbackTests {
         assertTrue(helper.contains("val isOnBackStack = runCatching { getBackStackEntry(Screen.Basket.route) }.isSuccess"))
         assertTrue(helper.contains("when (basketOpening(isCurrent, isOnBackStack)) {"))
         assertTrue(helper.contains("BasketOpening.RETURN -> popBackStack(Screen.Basket.route, inclusive = false)"))
-        // The dock's button, Home's and Search's header buttons, and "View" from Food Detail
+        // The dock's button, Home's and Search's header buttons (Home's also for its "View"), and
+        // "View" from Food Detail and from the Recipes view
         assertTrue(scaffold.contains("val openBasket: () -> Unit = { navController.openBasket() }"))
-        assertEquals(3, Regex("""onOpenBasket = \{ navController\.openBasket\(\) \}""").findAll(graph).count())
+        assertEquals(4, Regex("""onOpenBasket = \{ navController\.openBasket\(\) \}""").findAll(graph).count())
         assertFalse(graph.contains("navigate(Screen.Basket.route)"))
         // Nothing else in the app opens it by its route
         val others = listOf("feature/detail/FoodDetailScreen.kt", "feature/search/SearchScreen.kt", "feature/basket/BasketScreen.kt", "feature/dashboard/HomeScreen.kt", "core/navigation/AddFoodSheet.kt")

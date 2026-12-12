@@ -35,7 +35,8 @@ class AddSheetTapTests {
         // Every one of them opens it through the one helper, which also reuses a Basket further down the stack
         assertFalse(source("core/navigation/NavGraph.kt").contains("navigate(Screen.Basket.route)"))
         assertEquals(1, Regex("""navigate\(Screen\.Basket\.route\)""").findAll(source("core/navigation/MacroBaseScaffold.kt")).count())
-        assertEquals(3, Regex("""onOpenBasket = \{ navController\.openBasket\(\) \}""").findAll(source("core/navigation/NavGraph.kt")).count())
+        // Home's and Search's buttons, and "View" from Food Detail and from the Recipes view
+        assertEquals(4, Regex("""onOpenBasket = \{ navController\.openBasket\(\) \}""").findAll(source("core/navigation/NavGraph.kt")).count())
     }
 
     @Test

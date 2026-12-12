@@ -86,8 +86,8 @@ internal fun profileSaveBarPinned(areaHeight: Dp, saveBarBottom: Dp, saveBarHeig
 /** The text of the "nothing saved yet" line. */
 internal const val PROFILE_UNSAVED_TEXT = "Unsaved changes"
 
-/** The text of the confirmation a save leaves (decision D7). */
-internal const val PROFILE_SAVED_TEXT = "Preferences and goals saved successfully!"
+/** The text of the confirmation a save leaves (decision D7), in the words Food Detail's saved edit uses. */
+internal const val PROFILE_SAVED_TEXT = "Changes saved"
 
 /**
  * Profile's Save button, pinned over a short fade at the bottom of the screen and outside its

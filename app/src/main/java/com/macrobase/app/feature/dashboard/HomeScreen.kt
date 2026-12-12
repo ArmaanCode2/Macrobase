@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.traversalIndex
@@ -560,18 +561,21 @@ class HomeViewModel(
         }
     }
 
-    fun copyEntry(entry: DiaryEntry) {
+    /** Puts the food of [entry] in the basket, under its own day and meal. [onCopied] runs once it is in. */
+    fun copyEntry(entry: DiaryEntry, onCopied: () -> Unit = {}) {
         _revealedEntryId.value = null
-        writes.launch(failedMessage = COPY_FAILED_MESSAGE) { addToBasket(entry) }
+        writes.launch(onSaved = onCopied, failedMessage = COPY_FAILED_MESSAGE) { addToBasket(entry) }
     }
 
     /**
      * Puts every food of [meal] in the basket, in the meal's order, under the day and meal it was
-     * logged in; the user picks where it goes and logs it from there.
+     * logged in; the user picks where it goes and logs it from there. [onCopied] runs once every
+     * food is in; an empty meal has nothing to copy.
      */
-    fun copyMeal(meal: Meal) {
+    fun copyMeal(meal: Meal, onCopied: () -> Unit = {}) {
+        if (meal.entries.isEmpty()) return
         _revealedEntryId.value = null
-        writes.launch(failedMessage = COPY_FAILED_MESSAGE) { meal.entries.forEach { addToBasket(it) } }
+        writes.launch(onSaved = onCopied, failedMessage = COPY_FAILED_MESSAGE) { meal.entries.forEach { addToBasket(it) } }
     }
 
     /** The meal to log to now, by this ViewModel's clock. */
@@ -597,21 +601,24 @@ class HomeViewModel(
         }
     }
 
-    /** Moves every food of [meal] to [mealType] on [date]; what each food logged stays as it was. */
-    fun moveMeal(meal: Meal, date: LocalDate, mealType: MealType) {
+    /**
+     * Moves every food of [meal] to [mealType] on [date]; what each food logged stays as it was.
+     * [onMoved] runs once the move is saved.
+     */
+    fun moveMeal(meal: Meal, date: LocalDate, mealType: MealType, onMoved: () -> Unit = {}) {
         val move = moveDiaryEntriesUseCase ?: return
         val entryIds = meal.entries.map { it.id }
         if (entryIds.isEmpty()) return
         _revealedEntryId.value = null
-        writes.launch { move(entryIds, date, mealType) }
+        writes.launch(onSaved = onMoved) { move(entryIds, date, mealType) }
     }
 
-    /** Deletes every food of [meal]. */
-    fun deleteMeal(meal: Meal) {
+    /** Deletes every food of [meal]. [onDeleted] runs once they are gone. */
+    fun deleteMeal(meal: Meal, onDeleted: () -> Unit = {}) {
         val entryIds = meal.entries.map { it.id }
         if (entryIds.isEmpty()) return
         _revealedEntryId.value = null
-        writes.launch { deleteDiaryEntryUseCase(entryIds) }
+        writes.launch(onSaved = onDeleted) { deleteDiaryEntryUseCase(entryIds) }
     }
 
     private suspend fun addToBasket(entry: DiaryEntry, date: LocalDate = entry.date, mealType: MealType = entry.mealType) {
@@ -699,6 +706,15 @@ fun HomeScreen(
 
     // "Entry deleted" with its Undo, and what makes a waiting delete real
     HomeDeleteUndoMessage(viewModel)
+
+    // A copy, move or delete says what it did once it is saved, with the tick, as Food Detail's
+    // buttons do; a copy into the basket offers "View". The actions call this from their own "saved"
+    val messages = LocalMbMessages.current
+    val announce: (HomeDone) -> Unit = { done ->
+        val actionLabel = homeDoneActionLabel(done)
+        messages.show(homeDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)
+        haptics.confirm()
+    }
 
     var selectedMealForInfo by remember { mutableStateOf<Meal?>(null) }
     // The day of the meal whose card is open, kept from the tap: an empty meal has no entry to
@@ -914,7 +930,7 @@ fun HomeScreen(
                                 haptics.confirm()
                                 viewModel.deleteEntryWithUndo(entry.id, entry.date)
                             },
-                            onCopy = { viewModel.copyEntry(entry) },
+                            onCopy = { viewModel.copyEntry(entry) { announce(HomeDone.EntryCopied) } },
                             modifier = homeRowMotion(rowsAnimate).padding(top = if (position == 0) 0.dp else 8.dp)
                         )
                     }
@@ -986,9 +1002,13 @@ fun HomeScreen(
             today = viewModel.today(),
             // The sheet slides away after an action and then calls this; the actions only start their work
             onDismiss = { selectedMealForInfo = null },
-            onCopy = { viewModel.copyMeal(meal) },
-            onMove = { date, mealType -> viewModel.moveMeal(meal, date, mealType) },
-            onDelete = { viewModel.deleteMeal(meal) }
+            onCopy = { viewModel.copyMeal(meal) { announce(HomeDone.MealCopied(meal.type)) } },
+            onMove = { date, mealType ->
+                // The day the meal was on, as the card names it; today is read once the move is saved
+                val fromDay = selectedMealDay ?: selectedDate
+                viewModel.moveMeal(meal, date, mealType) { announce(HomeDone.MealMoved(meal.type, fromDay, mealType, date, viewModel.today())) }
+            },
+            onDelete = { viewModel.deleteMeal(meal) { announce(HomeDone.MealDeleted(meal.type)) } }
         )
     }
 
