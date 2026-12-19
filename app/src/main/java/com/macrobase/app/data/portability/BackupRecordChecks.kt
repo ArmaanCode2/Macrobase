@@ -48,29 +48,29 @@ object BackupDays {
 
 /**
  * [data] with each record once, and how many copies were left out (audit of 13 Dec, BUG-012). A
- * record is the same as another by the key a Merge matches it on: a custom food, recipe or diary
- * entry by uuid, a weight by its day, a water log by its day and time. The copy with the newest
- * createdAt stays, the later one in the file on a tie, as Merge settles a backup's record against
- * this phone's (newer wins, a tie goes to the backup); water logs have no edit time, so the later
- * one stays. Without this, each copy counted as imported and the last one written replaced the
- * others, whatever its createdAt. Records keep their order in the file.
+ * record is the same as another by the key its table holds once: a custom food, recipe or diary
+ * entry by uuid, a weight by its day. The copy with the newest createdAt stays, the later one in
+ * the file on a tie, as Merge settles a backup's record against this phone's (newer wins, a tie
+ * goes to the backup). Without this, each copy counted as imported and the last one written
+ * replaced the others, whatever its createdAt. Records keep their order in the file.
+ *
+ * Water logs are all kept: their table has no such key, and logs read from a file without times
+ * all get the same one (the moment it is read), so matching them by day and time could drop real
+ * logs.
  */
 fun withoutRepeatedRecords(data: MacroBaseBackupData): Pair<MacroBaseBackupData, Int> {
     val customFoods = newestPerKey(data.customFoods, { it.uuid }, { it.createdAt })
     val recipes = newestPerKey(data.recipes, { it.uuid }, { it.createdAt })
     val diaryEntries = newestPerKey(data.diaryEntries, { it.uuid }, { it.createdAt })
     val weightEntries = newestPerKey(data.weightEntries, { it.dateEpochDay }, { it.createdAt })
-    val waterEntries = newestPerKey(data.waterEntries, { it.dateEpochDay to it.timestamp }, { 0L })
     val left = (data.customFoods.size - customFoods.size) + (data.recipes.size - recipes.size) +
-        (data.diaryEntries.size - diaryEntries.size) + (data.weightEntries.size - weightEntries.size) +
-        (data.waterEntries.size - waterEntries.size)
+        (data.diaryEntries.size - diaryEntries.size) + (data.weightEntries.size - weightEntries.size)
     if (left == 0) return data to 0
     return data.copy(
         customFoods = customFoods,
         recipes = recipes,
         diaryEntries = diaryEntries,
-        weightEntries = weightEntries,
-        waterEntries = waterEntries
+        weightEntries = weightEntries
     ) to left
 }
 

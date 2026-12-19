@@ -214,7 +214,7 @@ Secondary nutrients: `null` means the food did not state the value, and `0.0` me
 ## 5. Restoration Modes & Deterministic Conflict Handling
 
 ### 5.0. Records repeated in one backup (both modes)
-A backup that holds the same record twice (a custom food, recipe or diary entry with one `uuid`, two weights on one `dateEpochDay`, or two water logs with one `dateEpochDay` and `timestamp`) restores it once: the copy with the newest `createdAt`, the later one in the file on a tie (water logs, which have no `createdAt`, keep the later one). The copies left out count as skipped.
+A backup that holds the same record twice (a custom food, recipe or diary entry with one `uuid`, or two weights on one `dateEpochDay`) restores it once: the copy with the newest `createdAt`, the later one in the file on a tie. The copies left out count as skipped. Water logs are all restored, even two with one `dateEpochDay` and `timestamp`: their table holds no such key, and logs read from a file without times all get the same one.
 
 ### 5.1. MERGE Mode (Non-Destructive)
 - **Custom Foods**: Matched by `uuid`. If identical $\rightarrow$ skipped. If different $\rightarrow$ newer record (`createdAt`) wins. If absent $\rightarrow$ inserted.

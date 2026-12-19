@@ -171,9 +171,9 @@ class BackupDayValidationTests {
 
 /**
  * Audit of 13 Dec, BUG-007 at the database and BUG-012: a restore never writes a record on a day
- * the app cannot read back, and a backup holding one record twice (the same uuid, weight day, or
- * water day and time) restores it once: the one with the newest createdAt, the later in the file
- * on a tie, as Merge settles a backup record against this phone's (newer wins, a tie to the backup).
+ * the app cannot read back, and a backup holding one record twice (the same uuid or weight day)
+ * restores it once: the one with the newest createdAt, the later in the file on a tie, as Merge
+ * settles a backup record against this phone's (newer wins, a tie to the backup).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -272,9 +272,10 @@ class BackupDuplicateRecordTests {
         assertEquals(1, result.recordsImported)
     }
 
-    // Water logs have no unique key in the table, so both copies used to be stored and the day counted twice
+    // Water logs have no key their table holds once, and logs from a file without times all get the
+    // moment it was read: two logs at one day and time are both kept, never merged into one
     @Test
-    fun oneWaterLogPerDayAndTime() = runBlocking {
+    fun waterLogsAtTheSameDayAndTimeAreAllKept() = runBlocking {
         val result = portability.importUserData(
             backup(water = listOf(
                 WaterLogBackupDto(20_400L, "2025-11-08", 250.0, 77L),
@@ -284,8 +285,9 @@ class BackupDuplicateRecordTests {
             ImportMode.OVERWRITE
         )
 
-        assertEquals(listOf(300.0, 250.0), db.waterDao().getAllWaterLogsList().sortedBy { it.timestamp }.map { it.amountMl })
-        assertEquals(2, result.recordsImported)
+        assertEquals(800.0, db.waterDao().getAllWaterLogsList().sumOf { it.amountMl }, 0.0)
+        assertEquals(3, result.recordsImported)
+        assertEquals(0, result.recordsSkipped)
     }
 
     // Records built in code skip the archive's checks; the restore checks the days itself, before writing
