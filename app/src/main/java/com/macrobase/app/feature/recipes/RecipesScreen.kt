@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.recipes
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.feature.detail.loggedToMessage
@@ -242,6 +245,32 @@ class RecipesViewModel(
     /** The stored recipe the form edits; null for a new one, and until it has loaded. */
     val existingRecipe: StateFlow<Recipe?> = _existingRecipe.asStateFlow()
 
+    private val _editLoadFinished = MutableStateFlow(false)
+    /** True once [openForEdit] has its answer: the recipe, no recipe, or a failure to read it. */
+    val editLoadFinished: StateFlow<Boolean> = _editLoadFinished.asStateFlow()
+
+    private val _editLoadFailed = MutableStateFlow(false)
+    /** True when the stored recipe could not be read: its id is not known, so the form neither saves nor deletes. */
+    val editLoadFailed: StateFlow<Boolean> = _editLoadFailed.asStateFlow()
+
+    /**
+     * The stored recipe [openForEdit] was asked for; 0 for a new one. Kept in the saved state, so a
+     * ViewModel brought back after the app was closed knows it is an edit and refuses to write
+     * until the recipe has loaded again (audit of 13 Dec, BUG-005).
+     */
+    private var editRecipeId: Long
+        get() = savedState[EDIT_ID_KEY] ?: 0L
+        set(value) {
+            savedState[EDIT_ID_KEY] = value
+        }
+
+    /** True while a load runs, so a rotation does not start a second. In memory only: a ViewModel brought back loads again. */
+    private var loadRunning = false
+
+    /** Where the recipe being edited stands now ([recipeEditState]). */
+    private fun editState(): RecipeEditState =
+        recipeEditState(editRecipeId, _editLoadFinished.value, recipeFound = _existingRecipe.value != null, loadFailed = _editLoadFailed.value)
+
     fun updateForm(change: (RecipeForm) -> RecipeForm) {
         val before = _form.value
         val after = change(before)
@@ -253,13 +282,40 @@ class RecipesViewModel(
         }
     }
 
-    /** Loads the recipe to edit, once. A form brought back after the app was closed keeps what was typed. */
+    /**
+     * Loads the recipe to edit, once: not again once it is in or known to be gone, nor while a load
+     * runs. A load that failed is tried again ("Try again"). A form brought back after the app was
+     * closed keeps what was typed; the recipe fills only a form never touched.
+     */
     fun openForEdit(recipeId: Long) {
-        if (recipeId <= 0L || _existingRecipe.value != null) return
-        viewModelScope.launch {
-            val found = recipeRepository.getRecipeById(recipeId) ?: return@launch
-            _existingRecipe.value = found
-            if (!savedState.contains(FORM_NAME_KEY)) updateForm { found.toForm() }
+        if (recipeId <= 0L) return
+        editRecipeId = recipeId
+        if (_existingRecipe.value != null || loadRunning || (_editLoadFinished.value && !_editLoadFailed.value)) return
+        loadRunning = true
+        _editLoadFinished.value = false
+        _editLoadFailed.value = false
+        // A failure (the database unreadable) is shown as a write's is, and never closes the app; it
+        // used to escape this coroutine (audit of 13 Dec, BUG-005). A later load that works takes
+        // that failure's message away; any other failure's message stays
+        writes.launch(
+            failedMessage = RECIPE_LOAD_FAILED_MESSAGE,
+            onSaved = { if (writes.error.value == RECIPE_LOAD_FAILED_MESSAGE) writes.dismiss() }
+        ) {
+            var answered = false
+            try {
+                val found = recipeRepository.getRecipeById(recipeId)
+                if (found != null) {
+                    _existingRecipe.value = found
+                    if (!savedState.contains(FORM_NAME_KEY)) updateForm { found.toForm() }
+                }
+                answered = true
+            } finally {
+                // The failure is known before the load is finished, so a failed load never reads as a recipe that is gone
+                if (!answered) _editLoadFailed.value = true
+                loadRunning = false
+                // After the form is filled, so the fields are first drawn with the recipe in them
+                _editLoadFinished.value = true
+            }
         }
     }
 
@@ -289,14 +345,21 @@ class RecipesViewModel(
     private var saveInFlight = false
 
     fun saveRecipe(recipe: Recipe, onComplete: () -> Unit) {
+        // Not before the recipe being edited has loaded, nor after it could not be read: its id is
+        // not known, and the save would store a second recipe (audit of 13 Dec, BUG-005). Before
+        // the one-save guard, so a refused tap does not block the next
+        val state = editState()
+        if (!recipeWritesAllowed(state)) return
         if (saveInFlight) return
         saveInFlight = true
+        // An edit writes over the recipe it loaded, whatever id it is given; one that is gone is stored anew
+        val target = recipeSaveTarget(state, _existingRecipe.value, recipe)
         // A failed save keeps the form and allows a retry, with a message (BUG-022)
         writes.launch(onSaved = onComplete, onFailed = { saveInFlight = false }) {
-            if (recipe.id > 0) {
-                recipeRepository.updateRecipe(recipe)
+            if (target.id > 0) {
+                recipeRepository.updateRecipe(target)
             } else {
-                recipeRepository.createRecipe(recipe)
+                recipeRepository.createRecipe(target)
             }
         }
     }
@@ -310,7 +373,12 @@ class RecipesViewModel(
     }
 
     fun deleteRecipe(recipeId: Long, onComplete: () -> Unit) {
-        writes.launch(onSaved = onComplete) { recipeRepository.deleteRecipe(recipeId) }
+        // As a save: an edit form deletes nothing before its recipe has loaded, and then only the
+        // recipe it loaded (nothing when that recipe is gone). The list's ViewModel is never an edit
+        val state = editState()
+        if (!recipeWritesAllowed(state)) return
+        val target = if (state == RecipeEditState.New) recipeId else _existingRecipe.value?.id ?: return
+        writes.launch(onSaved = onComplete) { recipeRepository.deleteRecipe(target) }
     }
 
     private val _ingredientPicker = MutableStateFlow<IngredientPicker?>(null)
@@ -423,6 +491,7 @@ class RecipesViewModel(
         const val FORM_NAME_KEY = "recipe_form_name"
         const val FORM_SERVINGS_KEY = "recipe_form_servings"
         const val FORM_INGREDIENTS_KEY = "recipe_form_ingredients"
+        const val EDIT_ID_KEY = "recipe_edit_id"
     }
 }
 
@@ -742,6 +811,8 @@ fun EditRecipeScreen(
 ) {
     val form by viewModel.form.collectAsState()
     val existingRecipe by viewModel.existingRecipe.collectAsState()
+    val editLoadFinished by viewModel.editLoadFinished.collectAsState()
+    val editLoadFailed by viewModel.editLoadFailed.collectAsState()
     val name = form.name
     val servingsProduced = form.servingsProduced
     val ingredients = form.ingredients
@@ -751,11 +822,19 @@ fun EditRecipeScreen(
     LaunchedEffect(recipeId) { viewModel.openForEdit(recipeId) }
     WriteFailedDialog(viewModel.writes)
 
+    // Where the recipe stands, from the route's id: an edit says "Edit" before its recipe has loaded,
+    // waits for it, and says when it is gone or could not be read (audit of 13 Dec, BUG-005)
+    val editState = recipeEditState(recipeId, editLoadFinished, recipeFound = existingRecipe != null, loadFailed = editLoadFailed)
+    val showsFields = recipeFormShowsFields(recipeId, editLoadFinished, formHasContent = form != RecipeForm(), loadFailed = editLoadFailed)
+    val isEditing = recipeFormIsEditing(recipeId, editLoadFinished, recipeFound = existingRecipe != null)
+    val writesAllowed = recipeWritesAllowed(editState)
+
     BackHandler(enabled = viewModel.hasUnsavedChanges()) { showDiscardPrompt = true }
     if (showDiscardPrompt) {
+        val prompt = recipeLeavePrompt(showsFields)
         MbConfirmDialog(
-            title = "Discard this recipe?",
-            text = "What you entered here has not been saved.",
+            title = prompt.title,
+            text = prompt.text,
             confirmText = "Discard",
             dismissText = "Keep editing",
             onConfirm = {
@@ -767,9 +846,8 @@ fun EditRecipeScreen(
     }
 
     val servingsCount = form.servingsCount
+    // The ViewModel decides which stored recipe a save writes over, so no id or uuid is given here
     val tempRecipe = Recipe(
-        id = existingRecipe?.id ?: 0L,
-        uuid = existingRecipe?.uuid ?: UUID.randomUUID().toString(),
         name = name,
         // An invalid count shows the live totals as for 1 serving; Save stays off until it is fixed
         servingsProduced = servingsCount ?: 1,
@@ -793,120 +871,168 @@ fun EditRecipeScreen(
         Text(text = if (recipeId > 0L) "Edit recipe" else "Create recipe", style = AppTypography.Header1)
         Spacer(modifier = Modifier.height(AppSpacing.lg))
 
-        MbTextField(
-            value = name,
-            onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
-            label = "Recipe name *",
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(AppSpacing.md))
-
-        MbTextField(
-            value = servingsProduced,
-            onValueChange = { text -> viewModel.updateForm { it.copy(servingsProduced = text) } },
-            label = "Servings produced *",
-            errorText = if (servingsCount == null) SERVINGS_INPUT_ERROR else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(AppSpacing.lg))
-
-        // Running Live Nutrition Card
-        MbPanel(modifier = Modifier.fillMaxWidth()) {
-            Text(text = "Live nutrition (per serving)", style = AppTypography.Caption, color = AppColors.TextSecondary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-            ) {
-                Text(
-                    text = wholeNumber(perServingNutr.calories),
-                    style = AppTypography.BigStat,
-                    color = AppColors.TextPrimary,
-                    modifier = Modifier.alignByBaseline()
-                )
-                Text(
-                    text = "kcal",
-                    style = AppTypography.HeroUnit,
-                    modifier = Modifier
-                        .alignByBaseline()
-                        .padding(start = 8.dp)
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = "Protein: ${String.format(Locale.US, "%.1f", perServingNutr.proteinGrams)}g", style = AppTypography.Body2, color = AppColors.MacroProtein)
-                Text(text = "Carbs: ${String.format(Locale.US, "%.1f", perServingNutr.carbsGrams)}g", style = AppTypography.Body2, color = AppColors.MacroCarbs)
-                Text(text = "Fat: ${String.format(Locale.US, "%.1f", perServingNutr.fatGrams)}g", style = AppTypography.Body2, color = AppColors.MacroFat)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(AppSpacing.lg))
-
-        // Ingredients Section Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = "Ingredients (${ingredients.size})", style = AppTypography.Header2)
-            MbButton(
-                text = "Add ingredient",
-                onClick = { viewModel.openIngredientPicker() },
-                icon = Ph.Plus.regular,
-                minHeight = 40.dp
+        recipeGoneLine(editState)?.let { line ->
+            // Read out when it appears, as it changes what Save does
+            Text(
+                text = line,
+                style = AppTypography.Body2,
+                color = AppColors.TextSecondary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
         }
 
-        Spacer(modifier = Modifier.height(AppSpacing.md))
+        recipeLoadingLine(editState, showsFields)?.let { line ->
+            // Read out when it appears: Update waits for the stored recipe
+            Text(
+                text = line,
+                style = AppTypography.Body2,
+                color = AppColors.TextSecondary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+        }
 
-        if (ingredients.isEmpty()) {
-            MbPanel(modifier = Modifier.fillMaxWidth()) {
-                val emptyText = if (existingRecipe?.ingredients?.isEmpty() == true) {
-                    // Recipes saved by older versions kept only their per-serving totals
-                    "This recipe's ingredient list was not saved by an older version, so it shows its stored totals. Add all of its ingredients again; saving replaces those totals."
-                } else {
-                    "No ingredients added yet. Tap Add ingredient above."
-                }
-                Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextSecondary)
-            }
+        if (editState == RecipeEditState.Failed) {
+            // The stored recipe could not be read: no fields to type into, only what happened and a
+            // way to read it again. Save stays refused until it opens
+            Text(
+                text = RECIPE_LOAD_FAILED_LINE,
+                style = AppTypography.Body2,
+                color = AppColors.Error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            MbButton(
+                text = "Try again",
+                onClick = { viewModel.openForEdit(recipeId) },
+                icon = Ph.ArrowCounterClockwise.regular,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (!showsFields) {
+            // The stored recipe is on its way: its fields are drawn once it is here, never empty first
+            MbDelayedProgress(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+            )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
-                ingredients.forEachIndexed { index, ing ->
-                    MbRowTile(
-                        title = ing.food.name,
-                        subtitle = "${String.format(Locale.US, "%.1f", ing.quantity)} \u00D7 ${ing.serving.description}",
-                        icon = Ph.ForkKnife.light,
-                        value = "${wholeNumber(ing.nutrition.calories)} kcal",
-                        showChevron = false
-                    ) {
-                        MbIconButton(
-                            icon = Ph.X.light,
-                            contentDescription = "Remove",
-                            onClick = { viewModel.updateForm { it.copy(ingredients = it.ingredients.filterIndexed { i, _ -> i != index }) } },
-                            size = 40.dp,
-                            iconSize = 18.dp
-                        )
+            MbTextField(
+                value = name,
+                onValueChange = { text -> viewModel.updateForm { it.copy(name = text) } },
+                label = "Recipe name *",
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.md))
+
+            MbTextField(
+                value = servingsProduced,
+                onValueChange = { text -> viewModel.updateForm { it.copy(servingsProduced = text) } },
+                label = "Servings produced *",
+                errorText = if (servingsCount == null) SERVINGS_INPUT_ERROR else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+
+            // Running Live Nutrition Card
+            MbPanel(modifier = Modifier.fillMaxWidth()) {
+                Text(text = "Live nutrition (per serving)", style = AppTypography.Caption, color = AppColors.TextSecondary)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                ) {
+                    Text(
+                        text = wholeNumber(perServingNutr.calories),
+                        style = AppTypography.BigStat,
+                        color = AppColors.TextPrimary,
+                        modifier = Modifier.alignByBaseline()
+                    )
+                    Text(
+                        text = "kcal",
+                        style = AppTypography.HeroUnit,
+                        modifier = Modifier
+                            .alignByBaseline()
+                            .padding(start = 8.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(text = "Protein: ${String.format(Locale.US, "%.1f", perServingNutr.proteinGrams)}g", style = AppTypography.Body2, color = AppColors.MacroProtein)
+                    Text(text = "Carbs: ${String.format(Locale.US, "%.1f", perServingNutr.carbsGrams)}g", style = AppTypography.Body2, color = AppColors.MacroCarbs)
+                    Text(text = "Fat: ${String.format(Locale.US, "%.1f", perServingNutr.fatGrams)}g", style = AppTypography.Body2, color = AppColors.MacroFat)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+
+            // Ingredients Section Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = "Ingredients (${ingredients.size})", style = AppTypography.Header2)
+                MbButton(
+                    text = "Add ingredient",
+                    onClick = { viewModel.openIngredientPicker() },
+                    icon = Ph.Plus.regular,
+                    minHeight = 40.dp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(AppSpacing.md))
+
+            if (ingredients.isEmpty()) {
+                MbPanel(modifier = Modifier.fillMaxWidth()) {
+                    val emptyText = if (existingRecipe?.ingredients?.isEmpty() == true) {
+                        // Recipes saved by older versions kept only their per-serving totals
+                        "This recipe's ingredient list was not saved by an older version, so it shows its stored totals. Add all of its ingredients again; saving replaces those totals."
+                    } else {
+                        "No ingredients added yet. Tap Add ingredient above."
+                    }
+                    Text(text = emptyText, style = AppTypography.Body2, color = AppColors.TextSecondary)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
+                    ingredients.forEachIndexed { index, ing ->
+                        MbRowTile(
+                            title = ing.food.name,
+                            subtitle = "${String.format(Locale.US, "%.1f", ing.quantity)} \u00D7 ${ing.serving.description}",
+                            icon = Ph.ForkKnife.light,
+                            value = "${wholeNumber(ing.nutrition.calories)} kcal",
+                            showChevron = false
+                        ) {
+                            MbIconButton(
+                                icon = Ph.X.light,
+                                contentDescription = "Remove",
+                                onClick = { viewModel.updateForm { it.copy(ingredients = it.ingredients.filterIndexed { i, _ -> i != index }) } },
+                                size = 40.dp,
+                                iconSize = 18.dp
+                            )
+                        }
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(AppSpacing.xl))
+
+            // Not before an edit's recipe has loaded, nor after it could not be read (audit of 13 Dec, BUG-005)
+            PrimaryButton(
+                text = if (isEditing) "Update recipe" else "Save recipe",
+                enabled = isFormValid && writesAllowed,
+                onClick = {
+                    viewModel.saveRecipe(tempRecipe, onComplete = onSaveSuccess)
+                }
+            )
         }
-
-        Spacer(modifier = Modifier.height(AppSpacing.xl))
-
-        PrimaryButton(
-            text = if (recipeId > 0L) "Update recipe" else "Save recipe",
-            enabled = isFormValid,
-            onClick = {
-                viewModel.saveRecipe(tempRecipe, onComplete = onSaveSuccess)
-            }
-        )
         Spacer(modifier = Modifier.height(AppSpacing.xxl))
     }
 
