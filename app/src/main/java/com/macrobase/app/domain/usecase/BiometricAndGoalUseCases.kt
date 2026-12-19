@@ -1,5 +1,7 @@
 package com.macrobase.app.domain.usecase
 
+import com.macrobase.app.domain.model.WaterDayTotal
+import com.macrobase.app.domain.model.WaterHistory
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 import com.macrobase.app.domain.model.ConsistencyStatistics
@@ -120,6 +122,22 @@ class GetWaterHistoryUseCase(
     operator fun invoke(startDate: LocalDate, endDate: LocalDate): Flow<List<WaterEntry>> {
         return waterRepository.observeWaterHistory(startDate, endDate)
     }
+
+    /**
+     * Section 4 of the Averages view: every calendar day from [startDate] to [endDate] with its
+     * water added up, 0 for a day with none. Water counts every day, logged or finished or not.
+     */
+    fun observeDailyTotals(startDate: LocalDate, endDate: LocalDate): Flow<WaterHistory> =
+        invoke(startDate, endDate).map { entries -> waterHistory(entries, startDate, endDate) }
+}
+
+/** [entries] as one total per calendar day from [startDate] to [endDate], oldest first; an entry outside them is left out. */
+fun waterHistory(entries: List<WaterEntry>, startDate: LocalDate, endDate: LocalDate): WaterHistory {
+    val byDay = entries.groupBy { it.date }.mapValues { (_, day) -> day.sumOf { it.amountMl } }
+    val days = generateSequence(startDate) { it.plusDays(1) }.takeWhile { !it.isAfter(endDate) }
+        .map { WaterDayTotal(it, byDay[it] ?: 0.0) }
+        .toList()
+    return WaterHistory(days)
 }
 
 class GetGoalsUseCase(

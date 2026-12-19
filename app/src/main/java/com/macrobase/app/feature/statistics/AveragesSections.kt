@@ -12,9 +12,11 @@ import com.macrobase.app.core.util.onLane
 import com.macrobase.app.domain.model.MealCaloriesBreakdown
 import com.macrobase.app.domain.model.MostLoggedFood
 import com.macrobase.app.domain.model.SecondaryNutrientHistory
+import com.macrobase.app.domain.model.WaterHistory
 import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
 import com.macrobase.app.domain.usecase.GetMostLoggedFoodsUseCase
 import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
+import com.macrobase.app.domain.usecase.GetWaterHistoryUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,7 +33,8 @@ import java.time.LocalDate
 class AveragesSectionUseCases(
     val caloriesByMeal: GetCaloriesByMealUseCase,
     val nutrientHistory: GetNutrientHistoryUseCase,
-    val mostLoggedFoods: GetMostLoggedFoodsUseCase
+    val mostLoggedFoods: GetMostLoggedFoodsUseCase,
+    val waterHistory: GetWaterHistoryUseCase
 )
 
 /**
@@ -57,7 +60,8 @@ data class AveragesSections(
     val request: AveragesSectionsRequest,
     val meals: MealCaloriesBreakdown?,
     val nutrients: SecondaryNutrientHistory?,
-    val foods: List<MostLoggedFood>?
+    val foods: List<MostLoggedFood>?,
+    val water: WaterHistory?
 )
 
 /** What the sections show. */
@@ -68,7 +72,10 @@ data class AveragesSectionsUiState(
      * [sections] answer another range or switch than chosen, or the data as it was before a change:
      * they show dimmed until the new ones arrive, as the averages above them do.
      */
-    val isReloading: Boolean = false
+    val isReloading: Boolean = false,
+    val isImperial: Boolean = false,
+    /** The daily water goal from Profile, in mL; 0 without one. */
+    val waterGoalMl: Double = 0.0
 )
 
 /** A section's figures, or null when they cannot be read: the section is then left out, never the others. */
@@ -80,7 +87,7 @@ private fun <T> Flow<T>.orNoneOnFailure(): Flow<T?> = map<T, T?> { it }.catch { 
 
 /**
  * The sections' figures for each request: the counted days are the averages' own (every day
- * with calories, or the finished ones as [finishedDaysIn] gives them).
+ * with calories, or the finished ones as [finishedDaysIn] gives them), water every calendar day.
  * Worked out on [calculationDispatcher], off the main thread (where collected when null, in tests).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -95,8 +102,10 @@ internal fun averagesSectionsFlow(
         combine(
             useCases.caloriesByMeal(r.from, r.to, days).orNoneOnFailure(),
             useCases.nutrientHistory(r.from, r.to, days).orNoneOnFailure(),
-            useCases.mostLoggedFoods(r.from, r.to, days).orNoneOnFailure()
-        ) { meals, nutrients, foods -> AveragesSections(r, meals, nutrients, foods) }
+            useCases.mostLoggedFoods(r.from, r.to, days).orNoneOnFailure(),
+            // Water is not tied to logged or finished days
+            useCases.waterHistory.observeDailyTotals(r.from, r.to).orNoneOnFailure()
+        ) { meals, nutrients, foods, water -> AveragesSections(r, meals, nutrients, foods, water) }
     }.onLane(calculationDispatcher)
 }
 
@@ -108,17 +117,21 @@ internal fun averagesSectionsFlow(
 internal fun averagesSectionsState(
     chosen: AveragesSectionsRequest,
     sections: AveragesSections?,
-    generation: Long
+    generation: Long,
+    isImperial: Boolean,
+    waterGoalMl: Double
 ): AveragesSectionsUiState = AveragesSectionsUiState(
     sections = sections,
-    isReloading = sections != null && (sections.request.range != chosen.range || sections.request.generation != generation)
+    isReloading = sections != null && (sections.request.range != chosen.range || sections.request.generation != generation),
+    isImperial = isImperial,
+    waterGoalMl = waterGoalMl
 )
 
 /**
  * The sections under the Averages view's macro split, each its own composable: calories by meal,
- * other nutrients over time and most logged foods. They count the averages' days and are left
- * out when no day counts (the empty state above already says why). Nothing shows before the
- * averages' first figures,
+ * other nutrients over time, most logged foods and water. The food sections count the averages'
+ * days and are left out when no day counts (the empty state above already says why); water counts
+ * every calendar day, so it shows even then. Nothing shows before the averages' first figures,
  * which have their own loading look, nor before the sections' own.
  */
 @Composable
@@ -143,6 +156,17 @@ internal fun AveragesSectionsRoute(viewModel: StatisticsViewModel, uiState: Stat
         if (!foods.isNullOrEmpty()) {
             Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
             MostLoggedFoodsSection(foods = foods, onOpenFood = actions.onOpenFood)
+        }
+        val water = sections.water
+        if (water != null) {
+            Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
+            WaterHistorySection(
+                history = water,
+                request = request,
+                goalMl = state.waterGoalMl,
+                isImperial = state.isImperial,
+                today = uiState.today
+            )
         }
     }
 }

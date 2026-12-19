@@ -740,8 +740,11 @@ class StatisticsViewModel(
         val loaded: Flow<AveragesSections?> = averagesSectionsFlow(chosen, ::finishedDaysIn, averagesSectionUseCases, calculationDispatcher)
             // Kept while the view is away, as Stats' other figures are
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-        combine(chosen, loaded, dataGeneration) { request, sections, generation ->
-            averagesSectionsState(request, sections, generation)
+        val water = preferencesRepository.observePreferences()
+            .map { (it.unitSystem == UnitSystem.IMPERIAL) to it.dailyWaterGoalMl }
+            .distinctUntilChanged()
+        combine(chosen, loaded, dataGeneration, water) { request, sections, generation, (imperial, goalMl) ->
+            averagesSectionsState(request, sections, generation, imperial, goalMl)
         }
             .stateKeptWhileAway(
                 scope = viewModelScope,

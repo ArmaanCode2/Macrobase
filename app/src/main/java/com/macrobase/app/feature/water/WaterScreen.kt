@@ -634,11 +634,21 @@ internal fun waterHeroText(state: WaterUiState): WaterHeroText {
     if (!state.isLoaded) return WaterHeroText(total = "-", goal = "-", share = "-% of your daily goal")
     val imperial = state.unitSystem == UnitSystem.IMPERIAL
     return WaterHeroText(
-        total = if (imperial) wholeNumber(UnitConversions.mlToFlOz(state.totalIntakeMl)) else wholeNumber(state.totalIntakeMl),
-        goal = if (imperial) "${wholeNumber(UnitConversions.mlToFlOz(state.dailyGoalMl))} fl oz" else "${wholeNumber(state.dailyGoalMl)} mL",
+        total = waterAmountNumber(state.totalIntakeMl, imperial),
+        goal = waterAmountText(state.dailyGoalMl, imperial),
         share = "${state.progressPercentage}% of your daily goal"
     )
 }
+
+/** A water amount's number in the user's unit, whole with a thousands separator: "1,250" mL or "42" fl oz. Stats' water uses it too. */
+internal fun waterAmountNumber(ml: Double, isImperial: Boolean): String =
+    if (isImperial) wholeNumber(UnitConversions.mlToFlOz(ml)) else wholeNumber(ml)
+
+/** The water unit's short name: "fl oz" or "mL". */
+internal fun waterUnit(isImperial: Boolean): String = if (isImperial) "fl oz" else "mL"
+
+/** A water amount with its unit: "2,500 mL" or "85 fl oz". */
+internal fun waterAmountText(ml: Double, isImperial: Boolean): String = "${waterAmountNumber(ml, isImperial)} ${waterUnit(isImperial)}"
 
 /**
  * Whether [to] is still the list [from] had on screen: the same loaded day. Only then is a change

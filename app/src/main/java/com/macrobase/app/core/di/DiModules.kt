@@ -296,7 +296,7 @@ val viewModelModule = module {
         StatisticsViewModel(
             get(), get(), get(), get(),
             calculationDispatcher = CalculationLane.dispatcher,
-            averagesSectionUseCases = AveragesSectionUseCases(get(), get(), get())
+            averagesSectionUseCases = AveragesSectionUseCases(get(), get(), get(), get())
         )
     }
     viewModelOf(::CustomFoodsViewModel)

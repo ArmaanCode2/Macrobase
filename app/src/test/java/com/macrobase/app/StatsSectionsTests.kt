@@ -21,6 +21,10 @@ import com.macrobase.app.domain.model.Nutrition
 import com.macrobase.app.domain.model.SecondaryNutrient
 import com.macrobase.app.domain.model.SecondaryNutrientHistory
 import com.macrobase.app.domain.model.Serving
+import com.macrobase.app.domain.model.UnitSystem
+import com.macrobase.app.domain.model.UserPreferences
+import com.macrobase.app.domain.model.WaterEntry
+import com.macrobase.app.domain.model.WaterHistory
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.domain.model.wholePercents
 import com.macrobase.app.domain.repository.DailyFoodLogs
@@ -30,13 +34,16 @@ import com.macrobase.app.domain.repository.DiaryRepository
 import com.macrobase.app.domain.repository.FoodRepository
 import com.macrobase.app.domain.repository.GoalsRepository
 import com.macrobase.app.domain.repository.LoggedMealNutrients
+import com.macrobase.app.domain.repository.WaterRepository
 import com.macrobase.app.domain.repository.WeightRepository
 import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
 import com.macrobase.app.domain.usecase.GetMostLoggedFoodsUseCase
 import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
 import com.macrobase.app.domain.usecase.GetStatisticsUseCase
+import com.macrobase.app.domain.usecase.GetWaterHistoryUseCase
 import com.macrobase.app.domain.usecase.mealCaloriesBreakdown
 import com.macrobase.app.domain.usecase.mostLoggedFoods
+import com.macrobase.app.domain.usecase.waterHistory
 import com.macrobase.app.feature.statistics.AveragesSectionUseCases
 import com.macrobase.app.feature.statistics.AveragesSections
 import com.macrobase.app.feature.statistics.AveragesSectionsRequest
@@ -55,6 +62,9 @@ import com.macrobase.app.feature.statistics.statsBarAxis
 import com.macrobase.app.feature.statistics.statsBars
 import com.macrobase.app.feature.statistics.statsBarsChart
 import com.macrobase.app.feature.statistics.timesLoggedText
+import com.macrobase.app.feature.statistics.waterChart
+import com.macrobase.app.feature.statistics.waterGoalMetText
+import com.macrobase.app.feature.water.waterAmountText
 import com.macrobase.app.testutil.MutableTestClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -162,6 +172,21 @@ private class SectionsFoods(private val present: Set<Long>, private val failing:
     override suspend fun getCustomFoods(): List<Food> = emptyList()
     override suspend fun saveCustomFood(food: CustomFood): Long = 0L
     override suspend fun deleteCustomFood(id: Long) {}
+}
+
+/** Water logs, read by range. */
+private class SectionsWater(entries: List<WaterEntry>) : WaterRepository {
+    val entries = MutableStateFlow(entries)
+    override fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate): Flow<List<WaterEntry>> =
+        entries.map { list -> list.filter { !it.date.isBefore(startDate) && !it.date.isAfter(endDate) } }
+    override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate) = observeWaterHistory(startDate, endDate).first()
+    override suspend fun addWaterEntry(entry: WaterEntry): Long = 0L
+    override suspend fun updateWaterEntry(entry: WaterEntry) {}
+    override suspend fun deleteWaterEntry(entryId: Long) {}
+    override fun observeWaterTotalForDate(date: LocalDate): Flow<Double> = flowOf(0.0)
+    override suspend fun getWaterTotalForDate(date: LocalDate): Double = 0.0
+    override fun observeWaterEntriesForDate(date: LocalDate): Flow<List<WaterEntry>> = flowOf(emptyList())
+    override suspend fun getWaterEntriesForDate(date: LocalDate): List<WaterEntry> = emptyList()
 }
 
 private fun meals(vararg logged: Logged) = logged.map { LoggedMealNutrients(it.date, it.meal, it.kcal, 0.0) }
@@ -489,21 +514,71 @@ class MostLoggedFoodsTests {
     }
 }
 
+/** Section 4: water. */
+class WaterHistorySectionTests {
+
+    @Test
+    fun everyCalendarDayCountsAndADayWithNoneIsZero() {
+        val history = waterHistory(
+            listOf(
+                WaterEntry(date = DAY1, amountMl = 1000.0), WaterEntry(date = DAY1, amountMl = 1500.0),
+                WaterEntry(date = DAY3, amountMl = 2000.0), WaterEntry(date = DAY3.plusDays(1), amountMl = 9000.0)
+            ),
+            DAY1, DAY3
+        )
+
+        assertEquals(listOf(2500.0, 0.0, 2000.0), history.days.map { it.totalMl })
+        assertEquals(1500.0, history.averageMl, 1e-9)
+        assertEquals(1, history.daysGoalMet(2500.0))
+        assertEquals(2, history.daysGoalMet(2000.0))
+        assertEquals(0, history.daysGoalMet(0.0))
+        assertEquals("Goal met on 1 of 3 days", waterGoalMetText(history, 2500.0))
+        assertNull(waterGoalMetText(history, 0.0))
+        assertEquals(0.0, WaterHistory().averageMl, 0.0)
+    }
+
+    @Test
+    fun theUseCaseListsTheWholeRangeWhateverTheFinishedDays() = runBlocking {
+        val water = SectionsWater(listOf(WaterEntry(date = DAY2, amountMl = 700.0)))
+
+        val history = GetWaterHistoryUseCase(water).observeDailyTotals(DAY1, DAY1.plusDays(6)).first()
+
+        assertEquals(7, history.days.size)
+        assertEquals(100.0, history.averageMl, 1e-9)
+    }
+
+    @Test
+    fun theChartAndTheAmountsUseTheWaterScreensUnit() {
+        val history = waterHistory(listOf(WaterEntry(date = DAY1, amountMl = 2957.35)), DAY1, DAY1.plusDays(6))
+        val request = AveragesSectionsRequest(MacroInterval.DAYS_7, DAY1, DAY1.plusDays(6), finishedOnly = false, generation = 0L)
+
+        val imperial = waterChart(history, request, goalMl = 2957.35, isImperial = true)
+        assertEquals(100.0, imperial.target!!, 0.01)
+        assertEquals(100.0, imperial.bars.single { it.start == DAY1 }.value, 0.01)
+        // A day with no water is a 0 bar, not a missing one
+        assertEquals(7, imperial.bars.size)
+        assertNull(waterChart(history, request, goalMl = 0.0, isImperial = false).target)
+
+        assertEquals("2,500 mL", waterAmountText(2500.0, isImperial = false))
+        assertEquals("85 fl oz", waterAmountText(2500.0, isImperial = true))
+    }
+}
+
 /** The sections dim while another range's or switch's figures load, as the averages do. */
 class AveragesSectionsStateTests {
 
     private val request = AveragesSectionsRequest(MacroInterval.DAYS_30, DAY1, DAY1.plusDays(29), finishedOnly = false, generation = 3L)
-    private val sections = AveragesSections(request, null, null, null)
+    private val sections = AveragesSections(request, null, null, null, null)
 
     @Test
     fun figuresOfAnotherRangeSwitchOrCountShowAsReloading() {
-        assertFalse(averagesSectionsState(request, sections, 3L).isReloading)
-        assertTrue(averagesSectionsState(request.copy(interval = MacroInterval.DAYS_7, from = DAY1.plusDays(23)), sections, 3L).isReloading)
-        assertTrue(averagesSectionsState(request.copy(finishedOnly = true), sections, 3L).isReloading)
+        assertFalse(averagesSectionsState(request, sections, 3L, false, 2500.0).isReloading)
+        assertTrue(averagesSectionsState(request.copy(interval = MacroInterval.DAYS_7, from = DAY1.plusDays(23)), sections, 3L, false, 2500.0).isReloading)
+        assertTrue(averagesSectionsState(request.copy(finishedOnly = true), sections, 3L, false, 2500.0).isReloading)
         // Data changed since: the figures stay, dimmed
-        assertTrue(averagesSectionsState(request.copy(generation = 4L), sections, 4L).isReloading)
+        assertTrue(averagesSectionsState(request.copy(generation = 4L), sections, 4L, false, 2500.0).isReloading)
         // Nothing loaded yet: the first-load look, not dimmed figures
-        assertFalse(averagesSectionsState(request, null, 3L).isReloading)
+        assertFalse(averagesSectionsState(request, null, 3L, false, 2500.0).isReloading)
     }
 }
 
@@ -543,19 +618,20 @@ class AveragesSectionsViewModelTests {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(diary: SectionsDiary, prefs: FinishedDaysPrefs) = StatisticsViewModel(
+    private fun viewModel(diary: SectionsDiary, water: SectionsWater, prefs: FinishedDaysPrefs) = StatisticsViewModel(
         GetStatisticsUseCase(StatisticsRepositoryImpl(diary, SectionsGoals(), SectionsNoWeights)),
         prefs,
         MutableTestClock(SECTIONS_TODAY),
         averagesSectionUseCases = AveragesSectionUseCases(
             GetCaloriesByMealUseCase(diary),
             GetNutrientHistoryUseCase(diary),
-            GetMostLoggedFoodsUseCase(diary, SectionsFoods(present = setOf(1L)))
+            GetMostLoggedFoodsUseCase(diary, SectionsFoods(present = setOf(1L))),
+            GetWaterHistoryUseCase(water)
         )
     )
 
     @Test
-    fun theSectionsCountTheAveragesDays() = runTest {
+    fun theSectionsCountTheAveragesDaysAndWaterCountsEveryDay() = runTest {
         val yesterday = SECTIONS_TODAY.minusDays(1)
         val diary = SectionsDiary(
             listOf(
@@ -566,8 +642,10 @@ class AveragesSectionsViewModelTests {
                 Logged(SECTIONS_TODAY, MealType.LUNCH, 5000.0)
             )
         )
+        val water = SectionsWater(listOf(WaterEntry(date = yesterday, amountMl = 3000.0), WaterEntry(date = SECTIONS_TODAY, amountMl = 9000.0)))
         val prefs = FinishedDaysPrefs(days = setOf(yesterday), finishedOnly = false)
-        val vm = viewModel(diary, prefs)
+        prefs.profile.value = UserPreferences(unitSystem = UnitSystem.IMPERIAL, dailyWaterGoalMl = 2000.0)
+        val vm = viewModel(diary, water, prefs)
 
         val logged = withTimeout(5_000) { vm.averagesSections.first { it.sections != null && !it.isReloading } }
         val sections = logged.sections!!
@@ -578,19 +656,25 @@ class AveragesSectionsViewModelTests {
         assertEquals(listOf("Oats", "Rice"), sections.foods!!.map { it.foodName })
         assertTrue(sections.foods!![0].canOpen)
         assertFalse(sections.foods!![1].canOpen)
+        assertEquals(30, sections.water!!.days.size)
+        assertEquals(100.0, sections.water!!.averageMl, 1e-9)
+        assertTrue(logged.isImperial)
+        assertEquals(2000.0, logged.waterGoalMl, 0.0)
 
-        // Finished days only: the sections count the one finished day
+        // Finished days only: the food sections count the one finished day; water still every day
         prefs.finishedOnly.value = true
         val finished = withTimeout(5_000) { vm.averagesSections.first { it.sections?.request?.finishedOnly == true && !it.isReloading } }
         assertEquals(1, finished.sections!!.meals!!.countedDays)
         assertEquals(400.0, finished.sections!!.meals!!.averageTotal, 1e-9)
         assertEquals(1, finished.sections!!.nutrients!!.days.size)
         assertEquals(8.0, finished.sections!!.nutrients!!.average(SecondaryNutrient.FIBER).average!!, 1e-9)
+        assertEquals(30, finished.sections!!.water!!.days.size)
 
         // Another range, still counting the finished day only
         vm.onSelectMacroInterval(MacroInterval.DAYS_7)
         val week = withTimeout(5_000) { vm.averagesSections.first { it.sections?.request?.interval == MacroInterval.DAYS_7 && !it.isReloading } }
         assertEquals(1, week.sections!!.meals!!.countedDays)
+        assertEquals(7, week.sections!!.water!!.days.size)
         assertEquals(yesterday.minusDays(6), week.sections!!.request.from)
     }
 
@@ -717,7 +801,8 @@ class AveragesSectionsSourceTests {
         listOf(
             "MealCaloriesSection.kt" to "internal fun MealCaloriesSection(",
             "NutrientHistorySection.kt" to "internal fun NutrientHistorySection(",
-            "MostLoggedFoodsSection.kt" to "internal fun MostLoggedFoodsSection("
+            "MostLoggedFoodsSection.kt" to "internal fun MostLoggedFoodsSection(",
+            "WaterHistorySection.kt" to "internal fun WaterHistorySection("
         ).forEach { (file, function) -> assertTrue(file, source("feature/statistics/$file").contains(function)) }
         assertTrue(source("core/di/DiModules.kt").contains("averagesSectionUseCases = AveragesSectionUseCases("))
     }

@@ -97,3 +97,15 @@ data class MostLoggedFood(
     /** The food detail page can open it: the food still exists and is one the page shows (not a recipe). */
     val canOpen: Boolean
 )
+
+/** One calendar day's water, every log of it added up (0 for a day with none). */
+data class WaterDayTotal(val date: LocalDate, val totalMl: Double)
+
+/** Every calendar day of a range with its water, oldest first: water does not depend on logged or finished days. */
+data class WaterHistory(val days: List<WaterDayTotal> = emptyList()) {
+    /** The average water per calendar day of the range, days with none included; 0 for no days. */
+    val averageMl: Double get() = if (days.isEmpty()) 0.0 else days.sumOf { it.totalMl } / days.size
+
+    /** The days whose water reached [goalMl]; none without a goal. */
+    fun daysGoalMet(goalMl: Double): Int = if (goalMl <= 0.0) 0 else days.count { it.totalMl >= goalMl }
+}
