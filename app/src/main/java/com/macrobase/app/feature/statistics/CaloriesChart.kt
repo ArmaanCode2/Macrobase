@@ -286,15 +286,14 @@ internal fun nearestRankPercentile(values: List<Double>, percentile: Double): Do
  * The most kcal the axis is sized for, so one mis-logged day does not flatten every other bar,
  * however many bars there are: the usual bars reach the [CALORIE_AXIS_PERCENTILE] of
  * [barCalories], but never more than [CALORIE_AXIS_MEDIAN_REACH] times the larger of [goal] and
- * the median bar; the larger of that and [goal], with [CALORIE_AXIS_HEADROOM] above it (so never
- * under 1.25 x [goal]). Bars above the axis are drawn clipped ([calorieBarIsClipped]). Null
- * without bars.
+ * the lower median bar; the larger of that and [goal], with [CALORIE_AXIS_HEADROOM] above it (so
+ * never under 1.25 x [goal]). Bars above the axis are drawn clipped ([calorieBarIsClipped]). Null
+ * without bars. The lower median, so of two bars the smaller one counts: the middle of 2,000 and
+ * 12,000 would be 7,000, and the cap would do nothing.
  */
 internal fun calorieAxisCap(barCalories: List<Double>, goal: Double?): Double? {
     val percentile = nearestRankPercentile(barCalories, CALORIE_AXIS_PERCENTILE) ?: return null
-    val median = barCalories.sorted().let { sorted ->
-        if (sorted.size % 2 == 1) sorted[sorted.size / 2] else (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
-    }
+    val median = barCalories.sorted().let { sorted -> sorted[(sorted.size - 1) / 2] }
     val usual = minOf(percentile, CALORIE_AXIS_MEDIAN_REACH * maxOf(goal ?: 0.0, median))
     return maxOf(usual, goal ?: 0.0) * CALORIE_AXIS_HEADROOM
 }
@@ -382,7 +381,9 @@ internal fun caloriesChart(cells: List<HeatmapCellData>, weekly: Boolean, today:
     val highestGoal = steps.maxOfOrNull { it.goal } ?: target
     val tallest = bars.maxOfOrNull { it.calories } ?: 0.0
     val cap = calorieAxisCap(bars.map { it.calories }, highestGoal)
-    val highest = maxOf(cap?.let { min(tallest, it) } ?: tallest, highestGoal ?: 0.0, average ?: 0.0)
+    // The average is capped too: one 120,000 kcal day lifts it far over the usual bars, and its line
+    // is then drawn at the top, its label pinned there (calorieBarHeight stops at the axis' top)
+    val highest = maxOf(cap?.let { min(tallest, it) } ?: tallest, highestGoal ?: 0.0, cap?.let { min(average ?: 0.0, it) } ?: (average ?: 0.0))
     return CaloriesChart(
         weekly = weekly,
         slots = slots,
@@ -412,7 +413,8 @@ internal fun calorieTargetLabel(target: Double): String = "Target ${statsWholeNu
 /**
  * The target line's label on [chart]: the current goal ([CaloriesChart.target]), the number a
  * screen reader hears too ([caloriesChartDescription]); never a week's average of two goals, which
- * was never anyone's goal. Null without a target.
+ * was never anyone's goal. Null without a target. It is drawn at the height of that number, so in
+ * weekly mode, where the last step can be a week's average, the label still sits at what it says.
  */
 internal fun caloriesChartTargetLabel(chart: CaloriesChart): String? = chart.target?.let(::calorieTargetLabel)
 
@@ -661,9 +663,10 @@ internal fun CaloriesPerDayChart(
             drawLineLabel(label, rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = yOf(average))
         }
         val targetLabel = caloriesChartTargetLabel(chart)
-        if (lastStep != null && targetLabel != null) {
+        val target = chart.target
+        if (lastStep != null && targetLabel != null && target != null) {
             val label = textMeasurer.measure(targetLabel, ChartLabelStyle.copy(color = AppColors.TextSecondary))
-            drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(lastStep.goal))
+            drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(target))
         }
 
         // 4. The range's first and last days under its ends, with the year where it is needed

@@ -262,7 +262,7 @@ class StatisticsRepositoryImpl(
             val goalByDate = days.zip(dayGoals).toMap()
             val aggMap = aggregations.associateBy { it.date }
             val today = LocalDate.now(clock)
-            // A day with 0 kcal only (black coffee) does not start the count, as in the query
+            // A day whose entries have no calories does not start the count, as in the query
             val firstLog = consistencyFirstLogDay(firstEntry, aggregations.filter { it.calories > 0.0 }.map { it.date })
             val allCells = mutableListOf<com.macrobase.app.domain.model.HeatmapCellData>()
 
@@ -272,7 +272,7 @@ class StatisticsRepositoryImpl(
                 val cals = agg?.calories ?: 0.0
                 val goalCals = goalByDate.getValue(curr).dailyCalorieGoal
                 // Today counts once something is logged; until then it is not a missed day (BUG-032).
-                // Nor is a day before the first entry ever: there was nothing to miss yet
+                // Nor is a day before the first day with calories: there was nothing to miss yet
                 val isEligible = isConsistencyEligible(curr, today, cals, firstLog)
                 val isFuture = curr.isAfter(today)
                 val category = if (isFuture) {
@@ -509,8 +509,8 @@ internal fun consistencyFirstLogDay(firstEntry: LocalDate?, daysWithEntries: Lis
 
 /**
  * Whether [day] counts in the consistency score (logged or missed): a day before [today], or
- * today once [calories] are logged (BUG-032), and never a day before [firstLog], the first diary
- * entry ever; with no entry at all ([firstLog] null) no day counts.
+ * today once [calories] are logged (BUG-032), and never a day before [firstLog], the first day
+ * with calories; with no such day at all ([firstLog] null) no day counts.
  */
 internal fun isConsistencyEligible(day: LocalDate, today: LocalDate, calories: Double, firstLog: LocalDate?): Boolean {
     if (firstLog == null || day.isBefore(firstLog)) return false

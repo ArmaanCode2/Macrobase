@@ -333,6 +333,33 @@ class CaloriesChartTests {
         assertEquals(5000.0, calorieAxisCap(List(10) { 2000.0 } + 12000.0, goal = null)!!, 0.0)
     }
 
+    // Of two bars the middle of 2,000 and 12,000 was 7,000, so the cap did nothing: the lower one
+    // counts now (review of 8d2c60b, item 11)
+    @Test
+    fun ofTwoBarsTheSmallerSetsTheCap() {
+        assertEquals(5000.0, calorieAxisCap(listOf(2000.0, 12000.0), goal = 2000.0)!!, 0.0)
+        assertEquals(5000.0, calorieAxisCap(listOf(12000.0, 2000.0), goal = null)!!, 0.0)
+        val chart = caloriesChart(days(today.minusDays(2), 2000.0, 12000.0), weekly = false, today = today)
+        assertTrue(chart.axis.max <= 6000.0)
+        assertTrue(calorieBarIsClipped(12000.0, chart.axis.max))
+    }
+
+    // One 120,000 kcal day lifted the average line over every usual bar, and the axis with it: the
+    // average is capped as the bars are, its line drawn at the top (review of 8d2c60b, item 9)
+    @Test
+    fun aHugeMisLogDoesNotLiftTheAxisThroughTheAverage() {
+        val kcal = DoubleArray(7) { 2000.0 } + 120000.0
+        val chart = caloriesChart(days(today.minusDays(8), *kcal), weekly = false, today = today)
+
+        assertEquals(16_750.0, chart.average!!, 1e-9)
+        assertTrue("axis ${chart.axis}", chart.axis.max <= 6000.0)
+        // The line stops at the top of the plot; its label still names the real average
+        assertEquals(1f, calorieBarHeight(chart.average!!, chart.axis.max, 1f), 0f)
+        assertEquals("Avg 16,750", calorieAverageLabel(chart.average!!))
+        // A 2,000 kcal day keeps a third or more of the plot
+        assertTrue(calorieBarHeight(2000.0, chart.axis.max, 1f) >= 1f / 3f)
+    }
+
     // A week whose goal changed drew "Target 1,900", a number that was never a goal, while the screen
     // reader said "of 1,800"
     @Test
@@ -358,7 +385,9 @@ class CaloriesChartTests {
         val average = chart.indexOf("drawLine(AppColors.ChartLine, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth)")
         val target = chart.indexOf("drawPath(path, AppColors.TextSecondary, style = Stroke(width = lineWidth, pathEffect = dashes))")
         val averageLabel = chart.indexOf("drawLineLabel(label, rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = yOf(average))")
-        val targetLabel = chart.indexOf("drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(lastStep.goal))")
+        // At the height of the number it names, the current goal (review of 8d2c60b, item 10)
+        val targetLabel = chart.indexOf("drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(target))")
+        assertFalse(chart.contains("lineY = yOf(lastStep.goal)"))
 
         assertTrue(average in 0 until target)
         assertTrue(target < averageLabel)

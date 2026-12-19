@@ -87,12 +87,15 @@ class LighterScreensTests {
             isEligible = eligible,
             isFuture = future
         )
-        val logged = heatmapCellLabel(day(1899.6))
+        // Dated by the ViewModel's day, never the phone's clock: the label that read LocalDate.now() is gone
+        val today = LocalDate.of(2026, 10, 12)
+        val firstLog = LocalDate.of(2026, 1, 1)
+        val logged = heatmapCellLabel(day(1899.6), today, firstLog)
         assertTrue(logged, logged.contains("12"))
         assertTrue(logged, logged.endsWith(": 1,900 kcal, 95% of target"))
-        assertTrue(heatmapCellLabel(day(0.0)).endsWith(": no food logged"))
-        assertTrue(heatmapCellLabel(day(0.0, eligible = false)).endsWith(": nothing logged yet"))
-        assertTrue(heatmapCellLabel(day(0.0, eligible = false, future = true)).endsWith(": still to come"))
+        assertTrue(heatmapCellLabel(day(0.0), today, firstLog).endsWith(": no food logged"))
+        assertTrue(heatmapCellLabel(day(0.0, eligible = false), today, firstLog).endsWith(": nothing logged yet"))
+        assertTrue(heatmapCellLabel(day(0.0, eligible = false, future = true), today, firstLog).endsWith(": still to come"))
     }
 
     @Test

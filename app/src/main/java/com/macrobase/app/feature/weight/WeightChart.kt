@@ -105,12 +105,13 @@ internal class WeightPointXsMemo(private val paddingLeft: Float, private val pad
 
 /**
  * Whether the weight chart's dates name their year: on "1 year", "All time" and a custom range,
- * when the weigh-ins drawn reach into another year than the last one's ([trend], oldest first).
- * A month either side of New Year on the shorter ranges reads clearly without it.
+ * when any weigh-in drawn ([trend]) is in another year than [today]'s, a range whose weigh-ins are
+ * all in a past year included. A month either side of New Year on the shorter ranges reads clearly
+ * without it.
  */
-internal fun weightChartNamesYears(interval: WeightTimeInterval, trend: List<WeightTrendPoint>): Boolean =
+internal fun weightChartNamesYears(interval: WeightTimeInterval, trend: List<WeightTrendPoint>, today: LocalDate): Boolean =
     (interval == WeightTimeInterval.ONE_YEAR || interval == WeightTimeInterval.ALL_TIME || interval == WeightTimeInterval.CUSTOM) &&
-        trend.isNotEmpty() && trend.first().date.year != trend.last().date.year
+        trend.any { it.date.year != today.year }
 
 /**
  * A date under the weight chart or in its tooltip: "13 Dec", or with [namesYears] "13 Dec 2025"
@@ -157,12 +158,24 @@ internal fun weightChangePercentText(percent: Double?): String =
 
 /**
  * The Pace tile's note: "a week" under a pace in kg or lb; "yet" under "Not clear" ([unclear]), so
- * the tile reads "Not clear yet"; nothing under "Steady" or no pace.
+ * the tile reads "Not clear yet"; nothing under "Steady" or no pace. A pace worked out over more
+ * than 28 days ([windowDays], as the last 28 held too few weigh-ins) says so: "a week over the
+ * last 6 weeks".
  */
-internal fun weightPaceNote(paceKgPerWeek: Double?, steady: Boolean = false, unclear: Boolean = false): String = when {
-    paceKgPerWeek == null || steady || abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG -> ""
-    unclear -> "yet"
-    else -> "a week"
+internal fun weightPaceNote(
+    paceKgPerWeek: Double?,
+    steady: Boolean = false,
+    unclear: Boolean = false,
+    windowDays: Long = WEIGHT_PACE_WINDOW_DAYS
+): String {
+    if (paceKgPerWeek == null) return ""
+    val words = when {
+        steady || abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG -> ""
+        unclear -> "yet"
+        else -> "a week"
+    }
+    val widened = if (windowDays > WEIGHT_PACE_WINDOW_DAYS) "over the last ${windowDays / 7L} weeks" else ""
+    return listOf(words, widened).filter { it.isNotEmpty() }.joinToString(" ")
 }
 
 /**
@@ -218,14 +231,15 @@ internal fun weightChartDescription(summary: WeightSummary, isImperial: Boolean)
 /**
  * The weight tiles, the same on Stats and on the Weight screen: the trend weight at the range's end
  * with the last weigh-in under it, the trend's change over the range (green toward the goal weight,
- * red away from it) and the weekly pace of the last 28 days; then the goal weight and the projected
- * day, when there are.
+ * red away from it) and the weekly pace of the last 28 days (or up to 12 weeks for a weigher with
+ * too few weigh-ins in 28 days, which its note names); then the goal weight and the projected day,
+ * when there are.
  */
 @Composable
 internal fun WeightSummaryTiles(summary: WeightSummary, isImperial: Boolean, modifier: Modifier = Modifier) {
     val change = summary.changeKg
     val changeColor = if (change != null) {
-        weightChangeColor(weightChangeTone(summary.startKg, summary.currentKg, summary.goalKg))
+        weightChangeColor(weightChangeTone(summary.startKg, summary.currentKg, summary.goalKg, isImperial))
     } else {
         AppColors.TextSecondary
     }
@@ -253,7 +267,7 @@ internal fun WeightSummaryTiles(summary: WeightSummary, isImperial: Boolean, mod
             WeightSummaryTile(
                 label = "Pace",
                 value = pace?.let { weightPaceValue(it.kgPerWeek, isImperial, it.isSteady, it.isUnclear) } ?: "--",
-                note = weightPaceNote(pace?.kgPerWeek, pace?.isSteady == true, pace?.isUnclear == true),
+                note = weightPaceNote(pace?.kgPerWeek, pace?.isSteady == true, pace?.isUnclear == true, pace?.windowDays ?: WEIGHT_PACE_WINDOW_DAYS),
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }
@@ -286,7 +300,8 @@ private fun WeightSummaryTile(
         Text(text = label, style = AppTypography.Caption, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(text = value, style = AppTypography.ValueMd, color = valueColor, maxLines = 1)
         if (note.isNotEmpty()) {
-            Text(text = note, style = AppTypography.Caption, color = AppColors.TextMuted, maxLines = 1)
+            // Two lines at most: "a week over the last 12 weeks" does not fit a third of the row
+            Text(text = note, style = AppTypography.Caption, color = AppColors.TextMuted, maxLines = 2)
         }
     }
 }

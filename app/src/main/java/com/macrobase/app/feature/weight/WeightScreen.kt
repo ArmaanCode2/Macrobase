@@ -627,7 +627,7 @@ fun WeightScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(WeightGraphHeight),
-                        namesYears = weightChartNamesYears(page.selectedInterval, page.summary.trend)
+                        namesYears = weightChartNamesYears(page.selectedInterval, page.summary.trend, page.summary.today)
                     )
                     WeightGraphPanel.NEEDS_MORE -> Text(
                         text = WEIGHT_GRAPH_EMPTY_TEXT,
@@ -1054,9 +1054,6 @@ internal fun formatWeightValue(kg: Double?, isImperial: Boolean): String {
     return "${String.format(Locale.US, "%.1f", v)} $unit"
 }
 
-/** A change in weight under this many kilograms reads as no change against the goal ([weightChangeTone]). */
-internal const val WEIGHT_CHANGE_NONE_KG = 0.05
-
 /** How a change too small to show prints, in either unit: without an arrow. */
 private const val WEIGHT_CHANGE_NONE_TEXT = "0.0"
 
@@ -1068,11 +1065,13 @@ internal enum class WeightChangeTone { TOWARD_GOAL, AWAY_FROM_GOAL, NEUTRAL }
  * someone bulking and a loss for someone cutting, so with no goal weight, or no change in the
  * distance to it, the change is neutral and the app does not guess. Only the distance counts: a
  * change that passes the goal and ends further from it on the other side reads as away from it.
+ * A change that prints as "0.0" in the unit shown ([isImperial]) is no change, and one that prints
+ * as "0.1 lb" is one, as [formatWeightDelta]'s arrow says.
  */
-internal fun weightChangeTone(startKg: Double?, currentKg: Double?, targetKg: Double?): WeightChangeTone {
+internal fun weightChangeTone(startKg: Double?, currentKg: Double?, targetKg: Double?, isImperial: Boolean = false): WeightChangeTone {
     if (startKg == null || currentKg == null || targetKg == null || targetKg <= 0.0) return WeightChangeTone.NEUTRAL
-    // A change that prints as 0.0 kg is no change
-    if (abs(currentKg - startKg) < WEIGHT_CHANGE_NONE_KG) return WeightChangeTone.NEUTRAL
+    // Judged on the number printed, as the arrow is
+    if (weightChangePrintsAsNone(currentKg - startKg, isImperial)) return WeightChangeTone.NEUTRAL
     val before = abs(startKg - targetKg)
     val after = abs(currentKg - targetKg)
     return when {
@@ -1098,10 +1097,18 @@ internal fun formatWeightDelta(deltaKg: Double?, isImperial: Boolean): String {
     if (deltaKg == null) return "--"
     val v = if (isImperial) UnitConversions.kgToLbs(deltaKg) else deltaKg
     val unit = if (isImperial) "lb" else "kg"
-    val number = String.format(Locale.US, "%.1f", abs(v))
+    val number = weightChangeNumber(deltaKg, isImperial)
     val arrow = if (number == WEIGHT_CHANGE_NONE_TEXT) "" else if (v < 0) "\u2193 " else "\u2191 "
     return "$arrow$number $unit"
 }
+
+/** A change's size as printed in the unit shown, one decimal, no sign: "0.1". */
+private fun weightChangeNumber(deltaKg: Double, isImperial: Boolean): String =
+    String.format(Locale.US, "%.1f", abs(if (isImperial) UnitConversions.kgToLbs(deltaKg) else deltaKg))
+
+/** Whether a change prints as "0.0" in the unit shown: no change, with no arrow and no colour. */
+internal fun weightChangePrintsAsNone(deltaKg: Double, isImperial: Boolean): Boolean =
+    weightChangeNumber(deltaKg, isImperial) == WEIGHT_CHANGE_NONE_TEXT
 
 /** A weight for an editable field: always with "." (BUG-027), so [parseWeightInput] reads it back. */
 internal fun weightPrefillText(kg: Double, isImperial: Boolean): String =

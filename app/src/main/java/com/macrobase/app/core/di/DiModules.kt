@@ -1,5 +1,7 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_END
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
@@ -163,6 +165,8 @@ val repositoryModule = module {
             )
             val goals = get<GoalsRepository>()
             cacheScope.launch { goals.observeGoals().drop(1).collect { cache.onGoalsChanged() } }
+            // The weight copies saved under the old key per range end go once, off the main thread
+            cacheScope.launch { cache.dropOldWeightFigures(FiguresCache.weightKey(WEIGHT_HISTORY_START, WEIGHT_HISTORY_END)) }
         }
     }
 

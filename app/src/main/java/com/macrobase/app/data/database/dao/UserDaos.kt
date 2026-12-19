@@ -87,8 +87,8 @@ interface DiaryDao {
     fun observeMealNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<MealNutrientRow>>
 
     // The day of the first entry with calories, or null with none: Consistency and the Calendar do not
-    // count days before it as missed. A 0 kcal entry (black coffee, water) does not start it, as the
-    // rank and the patterns start at the first day with calories
+    // count days before it as missed. Entries with no calories do not start it, as the rank and the
+    // patterns start at the first day with calories
     @Query("SELECT MIN(dateEpochDay) FROM diary_entries WHERE loggedCalories > 0")
     fun observeFirstEntryEpochDay(): Flow<Long?>
 }

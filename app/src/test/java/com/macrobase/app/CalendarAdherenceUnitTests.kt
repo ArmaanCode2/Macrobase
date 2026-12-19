@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import com.macrobase.app.core.config.CalendarPerformanceConfig
 import com.macrobase.app.domain.model.CalendarDaySummary
 import com.macrobase.app.domain.model.DailyNutritionSummary
@@ -36,9 +38,16 @@ class CalendarAdherenceUnitTests {
 
     @Before
     fun setUp() {
+        // The Calendar's ViewModel runs on Main; set before runTest, so runTest shares its clock
+        kotlinx.coroutines.Dispatchers.setMain(kotlinx.coroutines.test.UnconfinedTestDispatcher())
         fakeDiaryRepository = FakeCalendarDiaryRepository()
         fakeGoalsRepository = FakeCalendarGoalsRepository()
         getCalendarAdherenceUseCase = GetCalendarAdherenceUseCase(fakeDiaryRepository)
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        kotlinx.coroutines.Dispatchers.resetMain()
     }
 
     @Test
@@ -138,39 +147,63 @@ class CalendarAdherenceUnitTests {
         assertEquals(CalendarPerformanceConfig.PerformanceCategory.HIGH_OVER_TARGET, CalendarPerformanceConfig.evaluatePerformance(6000.0, g))
     }
 
+    // The test rebuilt the month's figures by hand under the rule from before the first log counted,
+    // and truncated the percentage: it now runs the Calendar's own month calculation (review of
+    // 8d2c60b, item 15)
     @Test
-    fun daysMissedAndGreenPercentage_calculatedAccurately() {
-        // Assume July 2026: 10 logged days out of 15 eligible days
-        // 8 of those 10 are OPTIMAL_TARGET -> 8/10 = 80% Green
-        // 5 missed days -> 5 Days Missed
-        val eligibleDays = listOf(
-            CalendarDayCellModel(LocalDate.of(2026, 7, 1), 1, true, false, false, 0.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 2), 2, true, false, false, 0.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 3), 3, true, false, false, 0.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 4), 4, true, false, false, 0.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 5), 5, true, false, false, 0.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 6), 6, true, false, false, 1900.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 7), 7, true, false, false, 1950.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 8), 8, true, false, false, 2000.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 9), 9, true, false, false, 2050.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 10), 10, true, false, false, 1920.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 11), 11, true, false, false, 1980.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 12), 12, true, false, false, 2010.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 13), 13, true, false, false, 1990.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 14), 14, true, false, false, 1400.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.UNDER_BUDGET),
-            CalendarDayCellModel(LocalDate.of(2026, 7, 15), 15, true, false, false, 2500.0, 2000.0, CalendarPerformanceConfig.PerformanceCategory.HIGH_OVER_TARGET)
-        )
+    fun daysMissedAndGreenPercentage_comeFromTheMonthCalculation() = kotlinx.coroutines.test.runTest {
+        run {
+            // July 2026, seen on 1 August: nothing on the 1st to 5th, 10 logged days (6th to 15th,
+            // 8 on target), then nothing to the 31st
+            val july = YearMonth.of(2026, 7)
+            val calories = mapOf(6 to 1900.0, 7 to 1950.0, 8 to 2000.0, 9 to 2050.0, 10 to 1920.0, 11 to 1980.0, 12 to 2010.0, 13 to 1990.0, 14 to 1400.0, 15 to 2500.0)
+            val summaries = (1..31).map { d -> CalendarDaySummary(july.atDay(d), calories[d] ?: 0.0, 2000.0) }
+            val clock = com.macrobase.app.testutil.MutableTestClock(LocalDate.of(2026, 8, 1), java.time.LocalTime.of(9, 0))
 
-        val daysMissed = eligibleDays.count { it.loggedCalories <= 0.0 }
-        assertEquals(5, daysMissed)
+            suspend fun month(firstLog: LocalDate?): com.macrobase.app.feature.calendar.CalendarUiState {
+                val vm = CalendarViewModel(GetCalendarAdherenceUseCase(MonthDiary(july, summaries, firstLog)), clock)
+                vm.onSelectMonth(july)
+                return kotlinx.coroutines.withTimeout(5_000) { vm.uiState.first { it.isLoaded && it.displayedYearMonth == july } }
+            }
 
-        val loggedDays = eligibleDays.filter { it.loggedCalories > 0.0 }
-        val optimalDays = loggedDays.filter { it.performanceCategory == CalendarPerformanceConfig.PerformanceCategory.OPTIMAL_TARGET }
-        val greenPercentage = ((optimalDays.size.toDouble() / loggedDays.size.toDouble()) * 100.0).toInt()
+            // Logging began on the 6th: the five days before it are not missed days
+            val fromTheSixth = month(firstLog = LocalDate.of(2026, 7, 6))
+            assertEquals(16, fromTheSixth.daysMissed)
+            assertEquals(80, fromTheSixth.greenPercentage)
+            assertEquals((1..5).map { july.atDay(it) }, fromTheSixth.dayCells.filter { it.isBeforeFirstLog }.map { it.date })
 
-        assertEquals(10, loggedDays.size)
-        assertEquals(8, optimalDays.size)
-        assertEquals(80, greenPercentage)
+            // Logging began in June: the 1st to 5th are missed too
+            val fromJune = month(firstLog = LocalDate.of(2026, 6, 20))
+            assertEquals(21, fromJune.daysMissed)
+            assertEquals(80, fromJune.greenPercentage)
+            assertTrue(fromJune.dayCells.none { it.isBeforeFirstLog })
+
+            // Rounded, never truncated: 2 of 3 logged days on target is 67%, not 66%
+            val twoOfThree = (1..31).map { d ->
+                CalendarDaySummary(july.atDay(d), when (d) { 1 -> 2000.0; 2 -> 1950.0; 3 -> 1000.0; else -> 0.0 }, 2000.0)
+            }
+            val vm = CalendarViewModel(GetCalendarAdherenceUseCase(MonthDiary(july, twoOfThree, LocalDate.of(2026, 7, 1))), clock)
+            vm.onSelectMonth(july)
+            val rounded = kotlinx.coroutines.withTimeout(5_000) { vm.uiState.first { it.isLoaded && it.displayedYearMonth == july } }
+            assertEquals(67, rounded.greenPercentage)
+        }
+    }
+
+    /** One month's days and the first day with calories, as the repository gives them. */
+    private class MonthDiary(private val month: YearMonth, private val days: List<CalendarDaySummary>, private val firstLog: LocalDate?) : DiaryRepository {
+        override fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(firstLog)
+        override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
+        override fun observeDiaryForDate(date: LocalDate): Flow<DailyNutritionSummary> = flowOf(DailyNutritionSummary(date = date))
+        override suspend fun getEntryById(entryId: Long): DiaryEntry? = null
+        override suspend fun addEntry(entry: DiaryEntry): Long = 1L
+        override suspend fun addEntries(entries: List<DiaryEntry>) {}
+        override suspend fun updateEntry(entry: DiaryEntry) {}
+        override suspend fun deleteEntry(entryId: Long) {}
+        override fun observeNutritionAggregations(startDate: LocalDate, endDate: LocalDate): Flow<List<com.macrobase.app.domain.repository.DailyMacroAggregation>> = flowOf(emptyList())
+        override suspend fun getNutritionAggregations(startDate: LocalDate, endDate: LocalDate): List<com.macrobase.app.domain.repository.DailyMacroAggregation> = emptyList()
+        override suspend fun getMonthlyAdherence(year: Int, month: Int): List<CalendarDaySummary> = observeMonthlyAdherence(year, month).first()
+        override fun observeMonthlyAdherence(year: Int, month: Int): Flow<List<CalendarDaySummary>> =
+            flowOf(if (YearMonth.of(year, month) == this.month) days else emptyList())
     }
 
     @Test

@@ -234,7 +234,12 @@ data class StatisticsUiState(
      * The day of the first diary entry with calories, or null before any: the heatmap draws the days
      * before it as such. Read with the figures, not part of the saved ones.
      */
-    val firstLogDate: LocalDate? = null
+    val firstLogDate: LocalDate? = null,
+    /**
+     * True once [firstLogDate] has been read: until then null means "not known yet", not "nothing
+     * logged", and no day is drawn as before the first log.
+     */
+    val firstLogKnown: Boolean = false
 )
 
 /** The date a [StatisticsUiState] made without the ViewModel carries: a placeholder, not the phone's day. */
@@ -445,6 +450,9 @@ class StatisticsViewModel(
     /** The first diary entry with calories: the days before it are drawn as such, not as missed. */
     private val firstLogDate: Flow<LocalDate?> = getStatisticsUseCase.observeFirstLogDate().distinctUntilChanged()
 
+    /** [firstLogDate] once read, null before: the heatmap draws no day as before the first log until it knows. */
+    private val knownFirstLog: Flow<FirstLog?> = firstLogDate.map<LocalDate?, FirstLog?> { FirstLog(it) }.onStart { emit(null) }
+
     /**
      * The figures with the chosen view and chips: a view change shows at once, over the figures
      * already loaded, and a range chip lights on the tap while the figures of the old range stay
@@ -458,11 +466,15 @@ class StatisticsViewModel(
         // Joined here, not into the figures: marking a day done neither reloads them nor changes
         // what is saved; nor does the first log's day, which is not part of the saved figures. The
         // data's count as it is now, so figures of an older count dim at once
-        combine(markedFinishedDays, firstLogDate.onStart { emit(null) }, dataGeneration) { days, first, generation ->
+        combine(markedFinishedDays, knownFirstLog, dataGeneration) { days, first, generation ->
             JoinedState(days, first, generation)
         }
     ) { p, figures, weight, tab, joined ->
-        shownStats(p, figures, weight, tab, joined.generation).copy(finishedDays = joined.finishedDays, firstLogDate = joined.firstLog)
+        shownStats(p, figures, weight, tab, joined.generation).copy(
+            finishedDays = joined.finishedDays,
+            firstLogDate = joined.firstLog?.date,
+            firstLogKnown = joined.firstLog != null
+        )
     }
         // Kept while away, as stateIn would; a data change meanwhile dims the kept figures from the first frame back
         .stateKeptWhileAway(
@@ -473,8 +485,11 @@ class StatisticsViewModel(
             markStale = { it.withKeptFiguresReloading() }
         )
 
-    /** What [uiState] joins to the figures without reloading them. */
-    private class JoinedState(val finishedDays: Set<LocalDate>, val firstLog: LocalDate?, val generation: Long)
+    /** What [uiState] joins to the figures without reloading them; [firstLog] null until it is read. */
+    private class JoinedState(val finishedDays: Set<LocalDate>, val firstLog: FirstLog?, val generation: Long)
+
+    /** The first diary entry with calories as read: [date] null when nothing with calories was ever logged. */
+    private class FirstLog(val date: LocalDate?)
 
     /** The state before any figure has arrived, dated by the clock this ViewModel was given. */
     private fun firstState(): StatisticsUiState {
@@ -976,7 +991,7 @@ private fun WeightStatsTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp),
-                    namesYears = weightChartNamesYears(uiState.weightInterval, summary.trend)
+                    namesYears = weightChartNamesYears(uiState.weightInterval, summary.trend, summary.today)
                 )
             } else {
                 // No weigh-in in the range: the way to add one
@@ -1130,6 +1145,7 @@ private fun NutritionConsistencyTab(
                 stats = stats,
                 today = uiState.today,
                 firstLog = uiState.firstLogDate,
+                firstLogKnown = uiState.firstLogKnown,
                 finishedDays = uiState.finishedDays,
                 cellSize = heatmapCellSize(uiState.consistencyInterval),
                 onCellClick = { selectedCellForDialog = it }
@@ -1161,6 +1177,7 @@ private fun NutritionConsistencyTab(
             cell = cell,
             today = uiState.today,
             firstLog = uiState.firstLogDate,
+            firstLogKnown = uiState.firstLogKnown,
             onOpenDay = { onDateClick(cell.date) },
             onDismiss = { selectedCellForDialog = null }
         )
@@ -1212,11 +1229,13 @@ internal enum class HeatmapCellLook {
  * (null before any): a day still to come, a counted one, a past day before [firstLog], or today
  * with nothing logged yet. The saved figures keep no flag of their own for a day before the first
  * log, so it is told from [firstLog], loaded with them, not guessed from a day being uncounted.
+ * Until [firstLog] has been read ([firstLogKnown] false) no day has that look: null then means
+ * "not known yet", and an uncounted past day is drawn as a plain outline.
  */
-internal fun heatmapCellLook(cell: HeatmapCellData, today: LocalDate, firstLog: LocalDate?): HeatmapCellLook = when {
+internal fun heatmapCellLook(cell: HeatmapCellData, today: LocalDate, firstLog: LocalDate?, firstLogKnown: Boolean = true): HeatmapCellLook = when {
     cell.isFuture -> HeatmapCellLook.TO_COME
     cell.isEligible -> HeatmapCellLook.FILLED
-    cell.date.isBefore(today) && (firstLog == null || cell.date.isBefore(firstLog)) -> HeatmapCellLook.BEFORE_FIRST_LOG
+    firstLogKnown && cell.date.isBefore(today) && (firstLog == null || cell.date.isBefore(firstLog)) -> HeatmapCellLook.BEFORE_FIRST_LOG
     else -> HeatmapCellLook.TO_COME
 }
 
@@ -1240,7 +1259,7 @@ internal fun heatmapPercentOfTarget(calories: Double, goal: Double): Int {
     }
 }
 
-/** The day sheet's line for a day before the first entry ever. */
+/** The day sheet's line for a day before the first day with calories. */
 internal const val BEFORE_FIRST_LOG_TEXT = "Before your first logged day, so not counted."
 
 /**
@@ -1257,18 +1276,21 @@ internal fun heatmapDoneMarkRadius(cellPx: Float, minRadius: Float): Float = max
  * What a screen reader says for a heatmap day on [today]: as [heatmapCellLabel], or that the day is
  * before the first entry and not counted; then whether it was marked done.
  */
-internal fun heatmapCellLabel(cell: HeatmapCellData, today: LocalDate, firstLog: LocalDate?, finished: Boolean = false): String {
+internal fun heatmapCellLabel(
+    cell: HeatmapCellData,
+    today: LocalDate,
+    firstLog: LocalDate?,
+    finished: Boolean = false,
+    firstLogKnown: Boolean = true
+): String {
     // Its date by the ViewModel's day, not the phone's clock: a day in another year names its year
-    val label = if (heatmapCellLook(cell, today, firstLog) == HeatmapCellLook.BEFORE_FIRST_LOG) {
+    val label = if (heatmapCellLook(cell, today, firstLog, firstLogKnown) == HeatmapCellLook.BEFORE_FIRST_LOG) {
         "${AppDates.fullWeekdayAndDay(cell.date, today)}: before your first logged day, not counted"
     } else {
         heatmapCellStatusLabel(cell, today)
     }
     return if (finished) "$label, marked done" else label
 }
-
-/** What a screen reader says for a heatmap day: its date, then what was logged. */
-internal fun heatmapCellLabel(cell: HeatmapCellData): String = heatmapCellStatusLabel(cell, LocalDate.now())
 
 /** A heatmap day's date, named as on [today], then what was logged. */
 private fun heatmapCellStatusLabel(cell: HeatmapCellData, today: LocalDate): String {
@@ -1296,7 +1318,9 @@ private fun ConsistencyHeatmap(
     firstLog: LocalDate?,
     finishedDays: Set<LocalDate>,
     cellSize: Dp,
-    onCellClick: (HeatmapCellData) -> Unit
+    onCellClick: (HeatmapCellData) -> Unit,
+    /** False until the first log's day has been read: no day is drawn as before it meanwhile. */
+    firstLogKnown: Boolean = true
 ) {
     val daysOfWeekLabels = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
     val gap = heatmapGap(cellSize)
@@ -1396,7 +1420,7 @@ private fun ConsistencyHeatmap(
                         val topLeft = Offset(week * pitch, day * pitch)
                         // An unlogged today is not a missed day yet, so it looks like one to come; a
                         // day before the first log has a faint dashed outline of its own (heatmapCellLook)
-                        val look = heatmapCellLook(data, today, firstLog)
+                        val look = heatmapCellLook(data, today, firstLog, firstLogKnown)
                         val drawCell: DrawScope.() -> Unit = {
                             if (look == HeatmapCellLook.TO_COME) {
                                 // An outline inside the cell, as a 1 dp border is
@@ -1457,7 +1481,7 @@ private fun ConsistencyHeatmap(
                                                 Modifier
                                             } else {
                                                 Modifier.semantics {
-                                                    contentDescription = heatmapCellLabel(cell, today, firstLog, finished = cell.date in finishedDays)
+                                                    contentDescription = heatmapCellLabel(cell, today, firstLog, finished = cell.date in finishedDays, firstLogKnown = firstLogKnown)
                                                     role = Role.Button
                                                     onClick { openCell(cell); true }
                                                 }
@@ -1479,7 +1503,14 @@ private fun ConsistencyHeatmap(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConsistencyDaySheet(cell: HeatmapCellData, today: LocalDate, firstLog: LocalDate?, onOpenDay: () -> Unit, onDismiss: () -> Unit) {
+private fun ConsistencyDaySheet(
+    cell: HeatmapCellData,
+    today: LocalDate,
+    firstLog: LocalDate?,
+    onOpenDay: () -> Unit,
+    onDismiss: () -> Unit,
+    firstLogKnown: Boolean = true
+) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     // Only the first tap opens the day: the button stays tappable while the sheet slides away
@@ -1529,7 +1560,7 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, today: LocalDate, firstLo
         ) {
             if (cell.isFuture) {
                 Text("Future date (not yet logged)", style = AppTypography.Body2, color = AppColors.TextSecondary)
-            } else if (heatmapCellLook(cell, today, firstLog) == HeatmapCellLook.BEFORE_FIRST_LOG) {
+            } else if (heatmapCellLook(cell, today, firstLog, firstLogKnown) == HeatmapCellLook.BEFORE_FIRST_LOG) {
                 Text(BEFORE_FIRST_LOG_TEXT, style = AppTypography.Body2, color = AppColors.TextSecondary)
             } else if (cell.caloriesLogged <= 0.0 && !cell.isEligible) {
                 // Today, nothing logged yet: not counted as a missed day (BUG-032)

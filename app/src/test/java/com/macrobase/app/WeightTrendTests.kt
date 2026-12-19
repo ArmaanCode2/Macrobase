@@ -1,5 +1,9 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.weight.WEIGHT_PACE_MAX_WINDOW_DAYS
+import com.macrobase.app.feature.weight.WEIGHT_PACE_WINDOW_DAYS
+import com.macrobase.app.feature.weight.weightPaceNote
+import com.macrobase.app.feature.weight.weightPaceWindowDays
 import java.time.LocalTime
 import org.junit.Before
 import org.junit.After
@@ -147,8 +151,13 @@ class WeightTrendTests {
     fun noPaceUnderSevenDaysFromTheFirstWeighInToTheLastInTheWindow() {
         assertNull(weeklyPaceKg(weightTrend(listOf(entry(6, 80.0), entry(0, 79.0))), today))
         assertEquals(-1.0, weeklyPaceKg(weightTrend(listOf(entry(7, 80.0), entry(0, 79.0))), today)!!.kgPerWeek, 1e-9)
-        // A weigh-in 28 days back is outside the window: only the last one is left
-        assertNull(weeklyPaceKg(weightTrend(listOf(entry(28, 80.0), entry(0, 79.0))), today))
+        // A weigh-in 28 days back was outside the window; with only one weigh-in in the 28 days the
+        // window now reaches back to it (5 weeks), and two weigh-ins are "Not clear yet" (review of 8d2c60b, items 7, 8)
+        val monthly = weeklyPaceKg(weightTrend(listOf(entry(28, 80.0), entry(0, 79.0))), today)!!
+        assertEquals(35L, monthly.windowDays)
+        assertTrue(monthly.isUnclear)
+        // No weigh-in at all in the 28 days: no pace, however many there were before
+        assertNull(weeklyPaceKg(weightTrend(listOf(entry(60, 80.0), entry(45, 79.5), entry(30, 79.0))), today))
     }
 
     @Test
@@ -212,26 +221,79 @@ class WeightTrendTests {
         assertEquals("Steady", weightPaceText(pace.kgPerWeek, false, pace.isSteady, pace.isUnclear))
     }
 
+    // Two weigh-ins read a confident pace while three read "Not clear yet": a fortnightly weigher
+    // always had two in the window and saw the scale's swing as a trend (review of 8d2c60b, item 7)
     @Test
-    fun withTwoWeighInsOnlyTheSizeOfThePaceDecidesSteady() {
+    fun withTwoWeighInsAPaceIsNotClearUnlessItIsSteady() {
         val pace = weeklyPaceKg(weightTrend(listOf(entry(7, 80.0), entry(0, 79.0))), today)!!
 
         assertEquals(-1.0, pace.kgPerWeek, 1e-9)
         assertFalse(pace.isSteady)
-        assertFalse(pace.isUnclear)
+        assertTrue(pace.isUnclear)
+        // Too small to count is still "Steady", not "Not clear"
+        val flat = weeklyPaceKg(weightTrend(listOf(entry(7, 80.0), entry(0, 79.98))), today)!!
+        assertTrue(flat.isSteady)
+        assertFalse(flat.isUnclear)
     }
 
-    // Two weigh-ins always lie on a line: their slope shows, but no day is projected from it
+    // Two weigh-ins always lie on a line: their slope is not clear, and no day is projected from it
     @Test
-    fun twoWeighInsGiveAPaceButNoProjection() {
+    fun twoWeighInsGiveAnUnclearPaceAndNoProjection() {
         val two = listOf(entry(14, 80.0), entry(0, 79.0))
         val summary = weightSummary(two, goalKg = 75.0, today = today)
 
         assertEquals(-0.5, summary.paceKgPerWeek!!, 1e-9)
-        assertTrue(summary.pace!!.isClear)
+        assertTrue(summary.pace!!.isUnclear)
         assertNull(summary.projection)
-        // A third on the same line projects
+        // A third on the same line is clear and projects
         assertNotNull(weightSummary(two + entry(7, 79.5), goalKg = 75.0, today = today).projection)
+    }
+
+    // ----- The pace's window reaches back for weekly weighers (review of 8d2c60b, item 8)
+
+    // A weekly weigher has 4 or 5 weigh-ins in 28 days; a real 0.5 kg a week loss read "Not clear"
+    // most of the time. Fewer than 6 in 28 days: the window reaches back whole weeks until it has 6
+    @Test
+    fun aWeeklyWeighersWindowReachesBackToSixWeighIns() {
+        val weekly = line(fromDaysAgo = 77, toDaysAgo = 0, every = 7, startKg = 90.0, kgPerWeek = -0.5)
+        val points = weightTrend(weekly)
+
+        // The 6th weigh-in back is 35 days ago: 36 days, so 6 whole weeks
+        assertEquals(42L, weightPaceWindowDays(points, today))
+        val pace = weeklyPaceKg(points, today)!!
+        assertEquals(42L, pace.windowDays)
+        assertTrue(pace.isWidened)
+        assertEquals(-0.5, pace.kgPerWeek, 1e-9)
+        assertEquals("a week over the last 6 weeks", weightPaceNote(pace.kgPerWeek, pace.isSteady, pace.isUnclear, pace.windowDays))
+    }
+
+    @Test
+    fun aWindowWithSixWeighInsStaysAtTwentyEightDaysAndSaysNothingMore() {
+        val everyFourDays = line(fromDaysAgo = 80, toDaysAgo = 0, every = 4, startKg = 90.0, kgPerWeek = -0.5)
+        val pace = weeklyPaceKg(weightTrend(everyFourDays), today)!!
+
+        assertEquals(WEIGHT_PACE_WINDOW_DAYS, pace.windowDays)
+        assertFalse(pace.isWidened)
+        assertEquals("a week", weightPaceNote(pace.kgPerWeek, pace.isSteady, pace.isUnclear, pace.windowDays))
+    }
+
+    @Test
+    fun theWindowNeverReachesPastTwelveWeeks() {
+        // Every 20 days: 5 weigh-ins in 12 weeks, the oldest 80 days back: all 12 weeks, and no further
+        val everyTwentyDays = line(fromDaysAgo = 300, toDaysAgo = 0, every = 20, startKg = 90.0, kgPerWeek = -0.5)
+        assertEquals(WEIGHT_PACE_MAX_WINDOW_DAYS, weightPaceWindowDays(weightTrend(everyTwentyDays), today))
+        // Monthly: back to the oldest weigh-in within 12 weeks, 60 days back, so 9 weeks
+        val monthly = line(fromDaysAgo = 300, toDaysAgo = 0, every = 30, startKg = 90.0, kgPerWeek = -0.5)
+        assertEquals(63L, weightPaceWindowDays(weightTrend(monthly), today))
+        // Fortnightly: 6 weigh-ins span 70 days, so 11 weeks
+        val fortnightly = line(fromDaysAgo = 140, toDaysAgo = 0, every = 14, startKg = 90.0, kgPerWeek = -0.5)
+        assertEquals(77L, weightPaceWindowDays(weightTrend(fortnightly), today))
+        // Fewer than 6 weigh-ins in all: back to the oldest
+        val three = listOf(entry(40, 80.0), entry(20, 79.5), entry(0, 79.0))
+        assertEquals(42L, weightPaceWindowDays(weightTrend(three), today))
+        // "Not clear yet" over a widened window says which weeks it judged
+        assertEquals("yet over the last 12 weeks", weightPaceNote(-0.4, steady = false, unclear = true, windowDays = 84L))
+        assertEquals("", weightPaceNote(null, windowDays = 84L))
     }
 
     // ----- The projected day, on real trend output

@@ -157,6 +157,15 @@ class FiguresCache(
     /** The goals changed: everything scored against them is dropped, as for a diary change. */
     fun onGoalsChanged() = onDiaryChanged()
 
+    /**
+     * Drops the saved weight figures under any key but [current]. Stats once kept a copy of the
+     * whole weigh-in history for each range end ("weight_2000-01-01_<day>"), and those stayed on
+     * disk until the next weigh-in change; one key holds it now. Run once when the app starts.
+     */
+    fun dropOldWeightFigures(current: String) {
+        store?.delete { key -> key.startsWith(WEIGHT_KIND) && key != current }
+    }
+
     /** The weight log changed: the saved weight figures are dropped. */
     fun onWeightChanged() {
         store?.delete { key -> key.startsWith(WEIGHT_KIND) }

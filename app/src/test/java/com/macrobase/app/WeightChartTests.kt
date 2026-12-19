@@ -195,11 +195,16 @@ class WeightChartTests {
     fun aLongRangeAcrossNewYearNamesTheYearOfItsDates() {
         val trend = listOf(WeightTrendPoint(LocalDate.of(2025, 12, 20), 80.0, 80.0), WeightTrendPoint(LocalDate.of(2026, 3, 1), 79.0, 79.5))
 
-        assertTrue(weightChartNamesYears(WeightTimeInterval.ONE_YEAR, trend))
-        assertTrue(weightChartNamesYears(WeightTimeInterval.ALL_TIME, trend))
-        assertFalse(weightChartNamesYears(WeightTimeInterval.LAST_30_DAYS, trend))
-        // Within one year, no year
-        assertFalse(weightChartNamesYears(WeightTimeInterval.ONE_YEAR, trend.drop(1)))
+        assertTrue(weightChartNamesYears(WeightTimeInterval.ONE_YEAR, trend, today))
+        assertTrue(weightChartNamesYears(WeightTimeInterval.ALL_TIME, trend, today))
+        assertFalse(weightChartNamesYears(WeightTimeInterval.LAST_30_DAYS, trend, today))
+        // Within this year, no year
+        assertFalse(weightChartNamesYears(WeightTimeInterval.ONE_YEAR, trend.drop(1), today))
+        // Every weigh-in in a past year read "20 Dec" and "1 Mar" with no year at all (review of 8d2c60b, item 12)
+        val lastYear = listOf(WeightTrendPoint(LocalDate.of(2025, 3, 1), 80.0, 80.0), WeightTrendPoint(LocalDate.of(2025, 9, 1), 79.0, 79.5))
+        assertTrue(weightChartNamesYears(WeightTimeInterval.ALL_TIME, lastYear, today))
+        assertTrue(weightChartNamesYears(WeightTimeInterval.CUSTOM, lastYear, today))
+        assertEquals("1 Mar 2025", weightChartDate(LocalDate.of(2025, 3, 1), namesYears = true, today = today))
         assertEquals("20 Dec 2025", weightChartDate(LocalDate.of(2025, 12, 20), namesYears = true, today = today))
         assertEquals("1 Mar", weightChartDate(LocalDate.of(2026, 3, 1), namesYears = true, today = today))
         assertEquals("20 Dec", weightChartDate(LocalDate.of(2025, 12, 20), namesYears = false, today = today))

@@ -191,8 +191,8 @@ internal fun calendarFirstLogDay(firstEntry: LocalDate?, month: List<CalendarDay
 
 /**
  * Whether [day] counts in the month's summary, as a missed or a logged day: a day before [today],
- * or today once [calories] are logged (BUG-032), and never a day before [firstLog], the first
- * diary entry ever; with nothing ever logged ([firstLog] null) no day counts. The Consistency view
+ * or today once [calories] are logged (BUG-032), and never a day before [firstLog], the first day
+ * with calories; with nothing with calories ever logged ([firstLog] null) no day counts. The Consistency view
  * counts the same days.
  */
 internal fun calendarDayCounts(day: LocalDate, today: LocalDate, calories: Double, firstLog: LocalDate?): Boolean {
@@ -365,7 +365,7 @@ class CalendarViewModel(
                     loggedCalories = loggedCal,
                     calorieGoal = dayGoal,
                     performanceCategory = category,
-                    // Before the first entry ever: not a missed day, so not drawn as one
+                    // Before the first day with calories: not a missed day, so not drawn as one
                     isBeforeFirstLog = date.isBefore(today) && (firstLog == null || date.isBefore(firstLog))
                 )
             }
@@ -374,7 +374,7 @@ class CalendarViewModel(
         // Metrics Calculation:
         // Eligible days: past days of the displayed month, and today once something is logged.
         // Until then today is not a missed day, as in the rank and the heatmap (BUG-032, D7). Nor is
-        // a day before the first entry ever, as in the Consistency view
+        // a day before the first day with calories, as in the Consistency view
         val currentMonthCells = cellModels.filter { it.isCurrentMonth }
         val eligiblePastOrTodayDays = currentMonthCells.filter { calendarDayCounts(it.date, today, it.loggedCalories, firstLog) }
 
@@ -627,7 +627,7 @@ fun CalendarWeekHeader(modifier: Modifier = Modifier) {
  * previous month are padding and show their number faintly with no fill; an upcoming day with
  * nothing logged has no fill yet; every other day takes its performance colour. A day whose month
  * has not loaded has no fill either: the "Missed" fill would say something not known yet; nor
- * does a day before the first entry ever, which was not missed.
+ * does a day before the first day with calories, which was not missed.
  */
 internal fun calendarCellColors(cell: CalendarDayCellModel): Pair<Color, Color> = when {
     !cell.isCurrentMonth -> Color.Transparent to AppColors.TextMuted.copy(alpha = 0.35f)

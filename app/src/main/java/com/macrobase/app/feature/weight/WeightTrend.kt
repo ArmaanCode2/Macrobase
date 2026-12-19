@@ -28,6 +28,16 @@ internal const val WEIGHT_PACE_UNCLEAR_TEXT = "Not clear yet"
 /** The days, ending at the range's end, whose weigh-ins the weekly pace is worked out over. */
 internal const val WEIGHT_PACE_WINDOW_DAYS = 28L
 
+/**
+ * The fewest weigh-in days the pace's window should hold: a window of [WEIGHT_PACE_WINDOW_DAYS]
+ * with fewer reaches further back, a week at a time, until it holds this many. A weekly weigher has
+ * only 4 or 5 in 28 days, too few to tell a real 0.5 kg a week from the scale's swing.
+ */
+internal const val WEIGHT_PACE_MIN_WEIGH_INS = 6
+
+/** The furthest back the pace's window reaches, in days: 12 weeks. */
+internal const val WEIGHT_PACE_MAX_WINDOW_DAYS = 84L
+
 /** The fewest days from the first weigh-in to the last in that window that a weekly pace is worked out over. */
 internal const val WEIGHT_PACE_MIN_SPAN_DAYS = 7L
 
@@ -103,10 +113,27 @@ internal fun weightTrend(entries: List<WeightEntry>): List<WeightTrendPoint> {
 internal fun weightTrendSpanDays(trend: List<WeightTrendPoint>): Long =
     if (trend.isEmpty()) 0L else trend.last().date.toEpochDay() - trend.first().date.toEpochDay()
 
-/** The weigh-in days of [points] in the [WEIGHT_PACE_WINDOW_DAYS] days ending [end], [end] included. */
-internal fun weightPaceWindow(points: List<WeightTrendPoint>, end: LocalDate): List<WeightTrendPoint> {
-    val start = windowStart(end, WEIGHT_PACE_WINDOW_DAYS)
+/** The weigh-in days of [points] in the [days] days ending [end], [end] included. */
+internal fun weightPaceWindow(points: List<WeightTrendPoint>, end: LocalDate, days: Long = WEIGHT_PACE_WINDOW_DAYS): List<WeightTrendPoint> {
+    val start = windowStart(end, days)
     return points.filter { !it.date.isBefore(start) && !it.date.isAfter(end) }
+}
+
+/**
+ * How many days, ending [end], the pace is worked out over: [WEIGHT_PACE_WINDOW_DAYS], or when
+ * those hold fewer than [WEIGHT_PACE_MIN_WEIGH_INS] weigh-in days, whole weeks further back until
+ * they do, and never more than [WEIGHT_PACE_MAX_WINDOW_DAYS]. With fewer weigh-ins than that in
+ * the furthest reach, the window goes back to the oldest of them. With no weigh-in at all in the
+ * 28 days it stays at 28, and there is no pace: weigh-ins from two months ago say nothing of now.
+ */
+internal fun weightPaceWindowDays(points: List<WeightTrendPoint>, end: LocalDate): Long {
+    val recent = weightPaceWindow(points, end)
+    if (recent.isEmpty() || recent.size >= WEIGHT_PACE_MIN_WEIGH_INS) return WEIGHT_PACE_WINDOW_DAYS
+    val reach = weightPaceWindow(points, end, WEIGHT_PACE_MAX_WINDOW_DAYS)
+    val oldestNeeded = reach.getOrNull(reach.size - WEIGHT_PACE_MIN_WEIGH_INS) ?: reach.firstOrNull() ?: return WEIGHT_PACE_WINDOW_DAYS
+    val days = end.toEpochDay() - oldestNeeded.date.toEpochDay() + 1
+    val weeks = ceil(days / 7.0).toLong()
+    return (weeks * 7L).coerceIn(WEIGHT_PACE_WINDOW_DAYS, WEIGHT_PACE_MAX_WINDOW_DAYS)
 }
 
 /**
@@ -134,25 +161,38 @@ internal fun studentT95(degreesOfFreedom: Int): Double = when {
  * A weekly pace: [kgPerWeek], kilograms per 7 days. It reads "Steady" when [isSteady], too small to
  * count (under [WEIGHT_PACE_STEADY_KG] a week); "Not clear yet" when [isUnclear], larger than that
  * but no larger than the weigh-ins' own day-to-day swing; otherwise its number ([isClear]).
+ * [windowDays] is how many days it was worked out over ([weightPaceWindowDays]).
  */
-data class WeightPace(val kgPerWeek: Double, val isSteady: Boolean, val isUnclear: Boolean = false) {
+data class WeightPace(
+    val kgPerWeek: Double,
+    val isSteady: Boolean,
+    val isUnclear: Boolean = false,
+    val windowDays: Long = WEIGHT_PACE_WINDOW_DAYS
+) {
+    /** Worked out over more than [WEIGHT_PACE_WINDOW_DAYS], as the last 28 days held too few weigh-ins. */
+    val isWidened: Boolean get() = windowDays > WEIGHT_PACE_WINDOW_DAYS
+
     /** A pace that is neither steady nor lost in the swing: the only kind a goal date is worked out from. */
     val isClear: Boolean get() = !isSteady && !isUnclear
 }
 
 /**
  * How fast the weight moves, from the weigh-ins themselves (each day's average), not the trend: the
- * least-squares slope over the [WEIGHT_PACE_WINDOW_DAYS] days ending [end], in kilograms per 7 days.
- * Only those days count, so a long range that turned from loss to regain reads as the regain.
+ * least-squares slope over the [WEIGHT_PACE_WINDOW_DAYS] days ending [end] (further back, up to 12
+ * weeks, when those hold fewer than [WEIGHT_PACE_MIN_WEIGH_INS] weigh-ins: [weightPaceWindowDays]),
+ * in kilograms per 7 days. Only those days count, so a long range that turned from loss to regain
+ * reads as the regain.
  *
  * Null with fewer than two weigh-ins there or under [WEIGHT_PACE_MIN_SPAN_DAYS] from the first to
  * the last. It is steady under [WEIGHT_PACE_STEADY_KG] a week. Larger than that, it is unclear when
  * the slope is no more than its standard error times the 95% Student t value for the weigh-ins'
- * count less two ([studentT95]): that much is the weigh-ins' swing and not a pace. With two
- * weigh-ins there is no error to judge, so their slope shows, and no date is projected from it.
+ * count less two ([studentT95]): that much is the weigh-ins' swing and not a pace. Two weigh-ins
+ * always lie on a line, with no error to judge, so their slope is unclear too: a fortnightly
+ * weigher would otherwise see the scale's swing as a confident pace.
  */
 internal fun weeklyPaceKg(points: List<WeightTrendPoint>, end: LocalDate): WeightPace? {
-    val window = weightPaceWindow(points, end)
+    val windowDays = weightPaceWindowDays(points, end)
+    val window = weightPaceWindow(points, end, windowDays)
     if (window.size < 2 || weightTrendSpanDays(window) < WEIGHT_PACE_MIN_SPAN_DAYS) return null
     val firstDay = window.first().date.toEpochDay()
     val days = window.map { (it.date.toEpochDay() - firstDay).toDouble() }
@@ -179,7 +219,7 @@ internal fun weeklyPaceKg(points: List<WeightTrendPoint>, end: LocalDate): Weigh
         val standardError = sqrt(squaredResiduals / (window.size - 2) / variance)
         abs(slopePerDay) <= studentT95(window.size - 2) * standardError
     }
-    return WeightPace(kgPerWeek, isSteady = tooSmall, isUnclear = !tooSmall && withinSwing)
+    return WeightPace(kgPerWeek, isSteady = tooSmall, isUnclear = !tooSmall && (window.size < 3 || withinSwing), windowDays = windowDays)
 }
 
 /**
@@ -265,7 +305,7 @@ data class WeightSummary(
     val trend: List<WeightTrendPoint> = emptyList(),
     /** The goal weight, or null when none is set. */
     val goalKg: Double? = null,
-    /** The pace over the 28 days ending at the range's end, or null when there is none. */
+    /** The pace over the 28 days ending at the range's end (or up to 12 weeks: [WeightPace.windowDays]), or null when there is none. */
     val pace: WeightPace? = null,
     /** The estimated day the goal is reached, or null when there is no fair estimate. */
     val projection: LocalDate? = null,
