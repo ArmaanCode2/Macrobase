@@ -4,6 +4,8 @@ import com.macrobase.app.data.repository.StatisticsRepositoryImpl
 import com.macrobase.app.domain.model.Goal
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.domain.repository.GoalsRepository
+import com.macrobase.app.domain.repository.StatisticsRepository
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
 import com.macrobase.app.domain.repository.WeightRepository
 import com.macrobase.app.domain.usecase.AddWeightEntryUseCase
 import com.macrobase.app.domain.usecase.DeleteWeightEntryUseCase
@@ -95,6 +97,27 @@ class StatsChartDayTests {
         assertEquals(today.plusDays(1), after.consistencyStats!!.endDate)
         // The averages end on the last day that has ended: the old today
         assertEquals(today, after.macroStats!!.endDate)
+    }
+
+    // The range's own weight figures were read and cached on every range change, and never shown
+    @Test
+    fun statsReadsTheWeighInsOnceUpToTheRangesEnd() = runTest {
+        val repository = WeightReads(StatisticsRepositoryImpl(P2PhaseFourRankReplayTests.Diary(emptyList()), Goals, P2PhaseFourRankReplayTests.Weights(weighIns), clock))
+        val vm = StatisticsViewModel(GetStatisticsUseCase(repository), P2PhaseFourRankReplayTests.Prefs(), clock)
+
+        withTimeout(5_000) { vm.uiState.first { !it.isLoading } }
+        vm.onSelectWeightInterval(WeightTimeInterval.LAST_3_MONTHS)
+        withTimeout(5_000) { vm.uiState.first { it.weightInterval == WeightTimeInterval.LAST_3_MONTHS } }
+
+        assertEquals(listOf(WEIGHT_HISTORY_START to today, WEIGHT_HISTORY_START to today), repository.reads)
+    }
+
+    /** Records each weight range asked for. */
+    private class WeightReads(private val inner: StatisticsRepository) : StatisticsRepository by inner {
+        val reads = mutableListOf<Pair<LocalDate, LocalDate>>()
+
+        override fun observeWeightStatistics(startDate: LocalDate, endDate: LocalDate) =
+            inner.observeWeightStatistics(startDate, endDate).also { reads += startDate to endDate }
     }
 
     @Test

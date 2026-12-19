@@ -115,7 +115,6 @@ import com.macrobase.app.domain.model.ConsistencyStatistics
 import com.macrobase.app.domain.model.HeatmapCellData
 import com.macrobase.app.domain.model.MacroAveragesStatistics
 import com.macrobase.app.domain.model.UnitSystem
-import com.macrobase.app.domain.model.WeightStatistics
 import com.macrobase.app.domain.model.rank.RankProfile
 import com.macrobase.app.domain.model.windowStart
 import com.macrobase.app.domain.repository.PreferencesRepository
@@ -179,7 +178,6 @@ data class StatisticsUiState(
     val weightInterval: WeightTimeInterval = WeightTimeInterval.LAST_30_DAYS,
     val weightFromDate: LocalDate = windowStart(LocalDate.now(), 30),
     val weightToDate: LocalDate = LocalDate.now(),
-    val weightStats: WeightStatistics? = null,
     val unitSystem: UnitSystem = UnitSystem.METRIC,
     /** The goal weight from the profile, or null when none is set. */
     val targetWeightKg: Double? = null,
@@ -265,18 +263,16 @@ class StatisticsViewModel(
         StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly, today)
     }.flatMapLatest { p ->
         combine(
-            getStatisticsUseCase.observeWeightStatistics(p.weightFrom, p.weightTo),
             // Every weigh-in up to the range's end, for the trend, as the Weight screen reads them
             getStatisticsUseCase.observeWeightStatistics(WEIGHT_HISTORY_START, p.weightTo),
             getStatisticsUseCase.observeNutritionConsistency(p.cFrom, p.cTo),
             macroAverages(p),
             preferencesRepository.observePreferences()
-        ) { weightStats, weightHistory, consistencyStats, macroStats, prefs ->
+        ) { weightHistory, consistencyStats, macroStats, prefs ->
             StatisticsUiState(
                 weightInterval = p.wInt,
                 weightFromDate = p.weightFrom,
                 weightToDate = p.weightTo,
-                weightStats = weightStats,
                 unitSystem = prefs.unitSystem,
                 targetWeightKg = prefs.targetWeightKg,
                 weightSummary = weightSummary(weightHistory.entries, prefs.targetWeightKg, p.today, p.weightFrom, p.weightTo),
@@ -751,8 +747,15 @@ private fun NutritionConsistencyTab(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // The five colours by name, as the Calendar view names them
+            // The five colours by name, as the Calendar view names them: the days' colours. The bars
+            // take the same hues, brighter, so they need no legend of their own
             CalendarLegend()
+            Text(
+                text = CONSISTENCY_BARS_NOTE,
+                style = AppTypography.Caption,
+                color = AppColors.TextSecondary,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
     }
 

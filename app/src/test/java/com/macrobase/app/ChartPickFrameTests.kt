@@ -312,7 +312,7 @@ class ChartPickFrameTests {
 
     private fun tooltipOf(slot: Int): String {
         val chart = caloriesChart(cells, weekly = false, today = today)
-        return calorieTooltipLines(chart.bars[slot], weekly = false).joinToString(", ")
+        return calorieTooltipLines(chart.bars[slot], weekly = false, today = today).joinToString(", ")
     }
 
     @Test

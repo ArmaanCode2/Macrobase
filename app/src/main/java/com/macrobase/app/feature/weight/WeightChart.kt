@@ -48,6 +48,8 @@ import com.macrobase.app.domain.model.UnitConversions
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.feature.statistics.ChartLabelStyle
 import com.macrobase.app.feature.statistics.ChartTooltipStyle
+import com.macrobase.app.feature.statistics.chartBottomPadding
+import com.macrobase.app.feature.statistics.chartTopPadding
 import com.macrobase.app.feature.statistics.drawChartEndDot
 import com.macrobase.app.feature.statistics.drawChartGuide
 import com.macrobase.app.feature.statistics.drawChartHollowDot
@@ -333,15 +335,17 @@ internal fun WeightTrendChart(
         val width = size.width
         val height = size.height
         val paddingLeft = WeightChartPaddingLeft.toPx()
-        val paddingBottom = 24.dp.toPx()
-        // Room above the top gridline for the unit
-        val paddingTop = 22.dp.toPx()
+        val unitLabel = textMeasurer.measure(if (isImperial) "lb" else "kg", ChartLabelStyle)
+        // Room above the top gridline for the unit and under the plot for the dates, from the
+        // labels' own height (a date is as tall as the unit), so a larger font never runs them
+        // into the plot or into the top gridline's weight, as on the calories chart
+        val paddingTop = chartTopPadding(unitLabel.size.height.toFloat(), gap = 2.dp.toPx())
+        val paddingBottom = chartBottomPadding(unitLabel.size.height.toFloat(), gap = 12.dp.toPx())
         val paddingRight = WeightChartPaddingRight.toPx()
         val plotHeight = height - paddingTop - paddingBottom
         val plotBottom = paddingTop + plotHeight
 
         // 1. The unit, then the gridlines with their weights, right-aligned left of the plot
-        val unitLabel = textMeasurer.measure(if (isImperial) "lb" else "kg", ChartLabelStyle)
         drawText(textLayoutResult = unitLabel, topLeft = Offset(paddingLeft - 8.dp.toPx() - unitLabel.size.width, 0f))
         val ySteps = axis.lines - 1
         for (i in 0..ySteps) {

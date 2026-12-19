@@ -19,6 +19,9 @@ import com.macrobase.app.feature.statistics.calorieInProgressBar
 import com.macrobase.app.feature.statistics.calorieTargetSteps
 import com.macrobase.app.feature.statistics.calorieTooltipLines
 import com.macrobase.app.feature.statistics.caloriesChartTopPadding
+import com.macrobase.app.feature.statistics.CalorieBar
+import com.macrobase.app.feature.statistics.chartBottomPadding
+import com.macrobase.app.feature.statistics.chartTopPadding
 import com.macrobase.app.feature.statistics.nearestRankPercentile
 import com.macrobase.app.feature.statistics.CaloriesAxis
 import com.macrobase.app.feature.statistics.ConsistencyInterval
@@ -151,7 +154,7 @@ class CaloriesChartTests {
         assertEquals(600.0, bar.calories, 1e-9)
         assertEquals(0, bar.loggedDays)
         assertTrue(bar.inProgress)
-        assertEquals(listOf("Week of 6 Dec", "600 kcal so far", "of 2,000"), calorieTooltipLines(bar, weekly = true))
+        assertEquals(listOf("Week of 6 Dec", "600 kcal so far", "of 2,000"), calorieTooltipLines(bar, weekly = true, today = today))
         assertNull(calorieAverage(week, today))
         assertEquals(
             "Calories per day by week, 1 year, only today so far of 2,000",
@@ -337,6 +340,49 @@ class CaloriesChartTests {
         assertEquals(20f, caloriesChartTopPadding(12f, gap = 2f), 0.001f)
     }
 
+    // At 1.3x font the dates under a fixed 18 dp could reach into the plot
+    @Test
+    fun theRoomUnderThePlotGrowsWithTheDatesSoTheyNeverMeetIt() {
+        for (labelHeight in listOf(12f, 15.6f, 24f)) {
+            val bottom = chartBottomPadding(labelHeight, gap = 6f)
+            // The dates sit on the chart's bottom edge: their top stays the gap under the plot
+            assertEquals("$labelHeight", 6f, bottom - labelHeight, 0.001f)
+        }
+        // At the usual size, the 18 dp it had
+        assertEquals(18f, chartBottomPadding(12f, gap = 6f), 0.001f)
+    }
+
+    // The weight chart's fixed 22 dp could run its unit into the top weight at 1.3x font, as here
+    @Test
+    fun theWeightChartTakesTheSameRoomAboveItsPlotFromItsLabel() {
+        for (labelHeight in listOf(12f, 15.6f, 24f)) {
+            assertEquals(caloriesChartTopPadding(labelHeight, gap = 2f), chartTopPadding(labelHeight, gap = 2f), 0f)
+        }
+        val chart = listOf(File("src/main/java/com/macrobase/app/feature/weight/WeightChart.kt"), File("app/src/main/java/com/macrobase/app/feature/weight/WeightChart.kt"))
+            .first { it.isFile }.readText()
+        assertTrue(chart.contains("val paddingTop = chartTopPadding(unitLabel.size.height.toFloat(), gap = 2.dp.toPx())"))
+        assertFalse(chart.contains("val paddingTop = 22.dp.toPx()"))
+    }
+
+    // On a year's range a week in the year before read "Week of 14 Dec", the same as this year's
+    @Test
+    fun aTooltipOfAnotherYearNamesItsYear() {
+        val lastYear = CalorieBar(
+            slot = 0,
+            start = LocalDate.of(2025, 12, 14),
+            end = LocalDate.of(2025, 12, 20),
+            calories = 1850.0,
+            goal = 2000.0,
+            category = PerformanceCategory.OPTIMAL_TARGET,
+            inProgress = false,
+            loggedDays = 5
+        )
+
+        assertEquals(listOf("Week of 14 Dec 2025", "1,850 kcal a day", "of 2,000"), calorieTooltipLines(lastYear, weekly = true, today = today))
+        assertEquals("14 Dec 2025", calorieTooltipLines(lastYear, weekly = false, today = today).first())
+        assertEquals("Week of 14 Dec", calorieTooltipLines(lastYear, weekly = true, today = LocalDate.of(2025, 12, 31)).first())
+    }
+
     @Test
     fun overSixMonthsAndAYearTheEndsNameTheirYearWhenTheRangeCrossesOne() {
         val yearAgo = LocalDate.of(2025, 12, 14)
@@ -460,5 +506,17 @@ class CaloriesChartTests {
         assertTrue(score in 0 until chart)
         assertTrue(chart < heatmap)
         assertFalse(tab.contains("observeNutritionConsistency"))
+    }
+
+    // The one legend names the heatmap's colours; the line under it says the bars share their hues
+    @Test
+    fun theLegendSaysTheBarsUseItsColoursInBrighterShades() {
+        val source = listOf(File("src/main/java/com/macrobase/app/feature/statistics/StatisticsScreen.kt"), File("app/src/main/java/com/macrobase/app/feature/statistics/StatisticsScreen.kt"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+        val tab = source.substring(source.indexOf("private fun NutritionConsistencyTab("), source.indexOf("/** The heatmap's weekday rows. */"))
+
+        assertEquals(1, Regex("CalendarLegend\\(").findAll(tab).count())
+        assertTrue(tab.indexOf("CalendarLegend(") < tab.indexOf("text = CONSISTENCY_BARS_NOTE,"))
+        assertEquals("The calorie bars use the same colours, in brighter shades.", com.macrobase.app.feature.statistics.CONSISTENCY_BARS_NOTE)
     }
 }

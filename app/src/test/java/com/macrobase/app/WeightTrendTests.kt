@@ -166,13 +166,38 @@ class WeightTrendTests {
     // ----- The projected day, on real trend output
 
     @Test
-    fun aWeeklyLoserGetsADayFromTheLastWeighInAtTheRealPace() {
+    fun aWeeklyLoserGetsADayCountedFromTodayAtTheRealPace() {
         val summary = weightSummary(weeklyLoser, goalKg = 80.0, today = today, from = today.minusDays(29), to = today)
 
-        // 8.43 kg from the trend at 0.5 kg a week: 118 days after the last weigh-in, yesterday
+        // 8.43 kg from the trend, carried from yesterday's weigh-in, at 0.5 kg a week: 118 days from today
         assertEquals(88.434409, summary.currentKg!!, 1e-6)
-        assertEquals(today.minusDays(1).plusDays(118), summary.projection)
-        assertEquals(LocalDate.of(2027, 4, 8), summary.projection)
+        assertEquals(today.plusDays(118), summary.projection)
+        assertEquals(LocalDate.of(2027, 4, 9), summary.projection)
+    }
+
+    // The reviewer's case: 0.3 kg to go at 0.5 kg a week, last weighed 6 days ago, said "around 10 Dec" on 12 Dec
+    @Test
+    fun aDayIsCountedFromTodaySoItIsNeverOneThatHasPassed() {
+        val points = listOf(
+            WeightTrendPoint(today.minusDays(20), 81.0, 80.6),
+            WeightTrendPoint(today.minusDays(6), 80.3, 80.3)
+        )
+
+        val day = weightProjectionDate(points, WeightPace(-0.5, isSteady = false), goalKg = 80.0, end = today, today = today)
+
+        // 0.3 / 0.5 weeks is 4.2 days from today, not from the weigh-in 6 days ago
+        assertEquals(LocalDate.of(2026, 12, 16), day)
+    }
+
+    @Test
+    fun aDayThatRoundsToTodayIsNotShown() {
+        val points = listOf(
+            WeightTrendPoint(today.minusDays(20), 81.0, 80.5),
+            WeightTrendPoint(today, 80.06, 80.06)
+        )
+
+        // 0.06 kg at 2 kg a week is a fifth of a day: today, which is no estimate of a day to come
+        assertNull(weightProjectionDate(points, WeightPace(-2.0, isSteady = false), goalKg = 80.0, end = today, today = today))
     }
 
     @Test

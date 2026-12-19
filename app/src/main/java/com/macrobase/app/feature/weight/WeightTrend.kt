@@ -142,8 +142,10 @@ internal fun weeklyPaceKg(points: List<WeightTrendPoint>, end: LocalDate): Weigh
  * - the weigh-ins of the pace's window span at least [WEIGHT_PROJECTION_MIN_SPAN_DAYS];
  * - the last weigh-in is at most [WEIGHT_PROJECTION_MAX_AGE_DAYS] old;
  * - the goal is not reached by the trend yet, and the pace moves the trend toward it;
- * - the day is at most [WEIGHT_PROJECTION_MAX_YEARS] from [today].
- * It is counted from the last weigh-in, where the trend is: that day plus distance / pace weeks.
+ * - the day is after [today] and at most [WEIGHT_PROJECTION_MAX_YEARS] from it.
+ * It is counted from [today], with the trend carried to it from the last weigh-in (a day without a
+ * weigh-in keeps the trend where it was): today plus distance / pace weeks. Counted from the last
+ * weigh-in instead, a trend a few days from the goal named a day that had already passed.
  */
 internal fun weightProjectionDate(
     points: List<WeightTrendPoint>,
@@ -158,6 +160,7 @@ internal fun weightProjectionDate(
     val last = upToEnd.lastOrNull() ?: return null
     if (weightTrendSpanDays(weightPaceWindow(upToEnd, end)) < WEIGHT_PROJECTION_MIN_SPAN_DAYS) return null
     if (today.toEpochDay() - last.date.toEpochDay() > WEIGHT_PROJECTION_MAX_AGE_DAYS) return null
+    // The trend today: the last weigh-in's, carried
     val distanceKg = goalKg - last.trendKg
     if (abs(distanceKg) < GOAL_REACHED_KG) return null
     // Moving away from the goal: no day would ever come
@@ -165,8 +168,8 @@ internal fun weightProjectionDate(
     val days = distanceKg / pace.kgPerWeek * 7.0
     // Compared before rounding, so a pace that would take centuries never overflows
     val latest = today.plusYears(WEIGHT_PROJECTION_MAX_YEARS)
-    if (days > (latest.toEpochDay() - last.date.toEpochDay()).toDouble()) return null
-    return last.date.plusDays(days.roundToLong())
+    if (days > (latest.toEpochDay() - today.toEpochDay()).toDouble()) return null
+    return today.plusDays(days.roundToLong()).takeIf { it.isAfter(today) }
 }
 
 /** "At this pace: around 14 Mar", an estimate and never a promise; a day in another year names its year. */

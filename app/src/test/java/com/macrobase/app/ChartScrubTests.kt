@@ -65,6 +65,9 @@ class ChartScrubTests {
 
     // ----- The tooltip
 
+    /** The day the bars below are read on: the same year as theirs. */
+    private val barToday = LocalDate.of(2026, 12, 12)
+
     private fun bar(kcal: Double, goal: Double = 2000.0, inProgress: Boolean = false) = CalorieBar(
         slot = 0,
         start = LocalDate.of(2026, 12, 6),
@@ -78,16 +81,16 @@ class ChartScrubTests {
 
     @Test
     fun aDaysTooltipGivesTheDayItsKcalAndItsGoal() {
-        assertEquals(listOf("6 Dec", "1,850 kcal", "of 2,000"), calorieTooltipLines(bar(1849.6), weekly = false))
+        assertEquals(listOf("6 Dec", "1,850 kcal", "of 2,000"), calorieTooltipLines(bar(1849.6), weekly = false, today = barToday))
         // Today is still being logged
-        assertEquals("500 kcal so far", calorieTooltipLines(bar(500.0, inProgress = true), weekly = false)[1])
+        assertEquals("500 kcal so far", calorieTooltipLines(bar(500.0, inProgress = true), weekly = false, today = barToday)[1])
         // No goal: no "of" line
-        assertEquals(listOf("6 Dec", "1,850 kcal"), calorieTooltipLines(bar(1850.0, goal = 0.0), weekly = false))
+        assertEquals(listOf("6 Dec", "1,850 kcal"), calorieTooltipLines(bar(1850.0, goal = 0.0), weekly = false, today = barToday))
     }
 
     @Test
     fun aWeeksTooltipGivesTheWeekAndItsDailyAverage() {
-        assertEquals(listOf("Week of 6 Dec", "1,850 kcal a day", "of 2,000"), calorieTooltipLines(bar(1850.0, inProgress = true), weekly = true))
+        assertEquals(listOf("Week of 6 Dec", "1,850 kcal a day", "of 2,000"), calorieTooltipLines(bar(1850.0, inProgress = true), weekly = true, today = barToday))
     }
 
     // ----- The ticks of a drag

@@ -336,10 +336,20 @@ internal fun calorieBarColor(category: PerformanceCategory): Color = when (categ
 internal val CalorieInProgressOutline: Color = AppColors.TextSecondary
 
 /**
- * The room above the plot: the unit sits at the top, and the top gridline's label is centred on the
- * plot's top edge, so one and a half labels and a [gap] keep the two apart at any font size.
+ * The room above a chart's plot, from its labels' measured [labelHeight]: the unit sits at the top,
+ * and the top gridline's label is centred on the plot's top edge, so one and a half labels and a
+ * [gap] keep the two apart at any font size. The calories and weight charts both use it.
  */
-internal fun caloriesChartTopPadding(labelHeight: Float, gap: Float): Float = labelHeight * 1.5f + gap
+internal fun chartTopPadding(labelHeight: Float, gap: Float): Float = labelHeight * 1.5f + gap
+
+/** The room above the calories chart's plot: [chartTopPadding]. */
+internal fun caloriesChartTopPadding(labelHeight: Float, gap: Float): Float = chartTopPadding(labelHeight, gap)
+
+/**
+ * The room under a chart's plot for the dates, which sit on the chart's bottom edge: a date's
+ * measured [labelHeight] and a [gap] over it, so a larger font never runs the dates into the plot.
+ */
+internal fun chartBottomPadding(labelHeight: Float, gap: Float): Float = labelHeight + gap
 
 /**
  * A day under the chart's ends: "13 Dec"; over 6 months and 1 year, a day in another year than
@@ -372,6 +382,12 @@ internal fun caloriesChart(cells: List<HeatmapCellData>, weekly: Boolean, today:
     )
 }
 
+/**
+ * The line under the Consistency legend: the legend names the heatmap's colours, and the bars use
+ * the same hues, a shade brighter so a thin bar stands out from the panel ([calorieBarColor]).
+ */
+internal const val CONSISTENCY_BARS_NOTE = "The calorie bars use the same colours, in brighter shades."
+
 /** The small title over the chart. */
 internal fun caloriesChartTitle(weekly: Boolean): String =
     if (weekly) "Calories per day, a bar a week" else "Calories per day"
@@ -385,10 +401,11 @@ internal fun calorieAverageLabel(average: Double): String = "Avg ${statsWholeNum
 /**
  * A picked bar's tooltip, a line each: the day ("8 Dec") or the week ("Week of 6 Dec"), its kcal
  * ("1,850 kcal", "500 kcal so far" for today, "1,850 kcal a day" for a week's average, "so far" for
- * a week with only today logged) and its goal ("of 2,000"), left out without one.
+ * a week with only today logged) and its goal ("of 2,000"), left out without one. A day or week in
+ * another year than [today]'s names its year, "Week of 14 Dec 2025", as a year's range can reach back.
  */
-internal fun calorieTooltipLines(bar: CalorieBar, weekly: Boolean): List<String> {
-    val day = if (weekly) "Week of ${AppDates.dayOnly(bar.start)}" else AppDates.dayOnly(bar.start)
+internal fun calorieTooltipLines(bar: CalorieBar, weekly: Boolean, today: LocalDate): List<String> {
+    val day = if (weekly) "Week of ${AppDates.day(bar.start, today)}" else AppDates.day(bar.start, today)
     val kcal = "${statsWholeNumber(bar.calories)} kcal" + when {
         weekly && bar.loggedDays > 0 -> " a day"
         bar.inProgress -> " so far"
@@ -494,7 +511,7 @@ internal fun CaloriesPerDayChart(
     val pickedNow by rememberUpdatedState(pickedStart)
     val haptics = rememberMbHaptics()
     val picked = chart.bars.indexOfFirst { it.start == pickedStart }.takeIf { it >= 0 }
-    val tooltip = picked?.let { calorieTooltipLines(chart.bars[it], chart.weekly) }
+    val tooltip = picked?.let { calorieTooltipLines(chart.bars[it], chart.weekly, today) }
     val density = LocalDensity.current
     val minReach = with(density) { 16.dp.toPx() }
     val paddingLeftPx = with(density) { CaloriesChartPaddingLeft.toPx() }
@@ -530,12 +547,14 @@ internal fun CaloriesPerDayChart(
             }
     ) {
         val unit = textMeasurer.measure("kcal", ChartLabelStyle)
+        val first = textMeasurer.measure(calorieAxisDateLabel(chart.from, chart.weekly, today), ChartLabelStyle)
+        val last = textMeasurer.measure(calorieAxisDateLabel(chart.to, chart.weekly, today), ChartLabelStyle)
         val paddingLeft = CaloriesChartPaddingLeft.toPx()
         val paddingRight = CaloriesChartPaddingRight.toPx()
-        // Room above the top gridline for the unit, from the label's own height so a larger font
-        // never runs the two together, and under the bars for the dates
+        // Room above the top gridline for the unit and under the bars for the dates, from the
+        // labels' own height, so a larger font never runs them into the plot or each other
         val paddingTop = caloriesChartTopPadding(unit.size.height.toFloat(), gap = 2.dp.toPx())
-        val paddingBottom = 18.dp.toPx()
+        val paddingBottom = chartBottomPadding(maxOf(first.size.height, last.size.height).toFloat(), gap = 6.dp.toPx())
         val plotWidth = size.width - paddingLeft - paddingRight
         val plotHeight = size.height - paddingTop - paddingBottom
         val plotBottom = paddingTop + plotHeight
@@ -619,9 +638,7 @@ internal fun CaloriesPerDayChart(
         }
 
         // 4. The range's first and last days under its ends, with the year where it is needed
-        val first = textMeasurer.measure(calorieAxisDateLabel(chart.from, chart.weekly, today), ChartLabelStyle)
         drawText(first, topLeft = Offset(paddingLeft, size.height - first.size.height))
-        val last = textMeasurer.measure(calorieAxisDateLabel(chart.to, chart.weekly, today), ChartLabelStyle)
         drawText(last, topLeft = Offset(plotRight - last.size.width, size.height - last.size.height))
 
         // 5. The picked bar's tooltip, over its top
