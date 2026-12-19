@@ -213,6 +213,9 @@ Secondary nutrients: `null` means the food did not state the value, and `0.0` me
 
 ## 5. Restoration Modes & Deterministic Conflict Handling
 
+### 5.0. Records repeated in one backup (both modes)
+A backup that holds the same record twice (a custom food, recipe or diary entry with one `uuid`, two weights on one `dateEpochDay`, or two water logs with one `dateEpochDay` and `timestamp`) restores it once: the copy with the newest `createdAt`, the later one in the file on a tie (water logs, which have no `createdAt`, keep the later one). The copies left out count as skipped.
+
 ### 5.1. MERGE Mode (Non-Destructive)
 - **Custom Foods**: Matched by `uuid`. If identical $\rightarrow$ skipped. If different $\rightarrow$ newer record (`createdAt`) wins. If absent $\rightarrow$ inserted.
 - **Recipes**: Matched by `uuid`. If identical $\rightarrow$ skipped. If different $\rightarrow$ newer record (`createdAt`) wins. If absent $\rightarrow$ inserted.
@@ -250,6 +253,7 @@ Secondary nutrients: `null` means the food did not state the value, and `0.0` me
   - A backup past a limit gets "This backup is larger than MacroBase can restore."
   - Running out of memory gets "This backup is too large to open on this device." instead of a crash.
 - **Before anything is written**, validation checks the manifest, every file's checksum, that all five data files are present, and that each file holds the record count the manifest lists.
+- **Record days**: every diary, weight and water record must be on a day from 1900-01-01 to 2100-12-31 (the years the app's date picker offers, so every day the app can log). A record without `dateEpochDay` takes the day its `dateString` names. A record on no such day (none readable, or a value such as milliseconds) makes the backup damaged, and nothing is restored from it: "This backup is damaged: diary.json record 3 has no valid date." The restore checks the same before it writes anything.
 - **Restoration** runs the database step inside one Room transaction (`withTransaction`). Any error there rolls it back, so the diary is never left half restored.
 - **Goals and preferences** are written after that transaction commits. If writing them fails, the result says the records were restored but the settings were not saved.
 - **Leaving the screen does not stop a restore.** Room commits a running transaction even when its caller is cancelled, so `importUserData` runs under `NonCancellable`: the database, goals, preferences and widget refresh all finish together. While it runs, a dialog blocks Back and the header arrow, so the result is always shown.

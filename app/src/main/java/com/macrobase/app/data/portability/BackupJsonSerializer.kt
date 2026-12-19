@@ -139,7 +139,9 @@ object BackupJsonSerializer {
         return SimpleJsonParser.parseRecords(reader, limits) { obj ->
             DiaryEntryBackupDto(
                 uuid = obj.getString("uuid") ?: java.util.UUID.randomUUID().toString(),
-                dateEpochDay = obj.getLong("dateEpochDay") ?: 0L,
+                // Never 1970-01-01 for a missing day: the dateString's day, or one the archive check
+                // refuses (audit of 13 Dec, BUG-007)
+                dateEpochDay = BackupDays.of(obj.getLong("dateEpochDay"), obj.getString("dateString")),
                 dateString = obj.getString("dateString") ?: "",
                 mealType = obj.getString("mealType") ?: "BREAKFAST",
                 foodId = obj.getLong("foodId") ?: 0L,
@@ -314,7 +316,7 @@ object BackupJsonSerializer {
     fun parseWeightEntries(reader: Reader, limits: RecordLimits): List<WeightEntryBackupDto> {
         return SimpleJsonParser.parseRecords(reader, limits) { obj ->
             WeightEntryBackupDto(
-                dateEpochDay = obj.getLong("dateEpochDay") ?: 0L,
+                dateEpochDay = BackupDays.of(obj.getLong("dateEpochDay"), obj.getString("dateString")),
                 dateString = obj.getString("dateString") ?: "",
                 weightKg = obj.getDouble("weightKg") ?: 0.0,
                 note = obj.getString("note"),
@@ -344,7 +346,7 @@ object BackupJsonSerializer {
     fun parseWaterLogs(reader: Reader, limits: RecordLimits): List<WaterLogBackupDto> {
         return SimpleJsonParser.parseRecords(reader, limits) { obj ->
             WaterLogBackupDto(
-                dateEpochDay = obj.getLong("dateEpochDay") ?: 0L,
+                dateEpochDay = BackupDays.of(obj.getLong("dateEpochDay"), obj.getString("dateString")),
                 dateString = obj.getString("dateString") ?: "",
                 amountMl = obj.getDouble("amountMl") ?: 0.0,
                 timestamp = obj.getLong("timestamp") ?: System.currentTimeMillis()

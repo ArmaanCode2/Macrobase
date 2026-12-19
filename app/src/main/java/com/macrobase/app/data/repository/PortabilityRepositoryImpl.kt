@@ -9,6 +9,8 @@ import com.macrobase.app.data.database.entity.RecipeEntity
 import com.macrobase.app.data.database.entity.WaterLogEntity
 import com.macrobase.app.data.database.entity.WeightEntryEntity
 import com.macrobase.app.data.portability.BackupArchiveManager
+import com.macrobase.app.data.portability.BackupDays
+import com.macrobase.app.data.portability.withoutRepeatedRecords
 import com.macrobase.app.core.util.briefErrorText
 import com.macrobase.app.domain.model.BackupCompatibilityDto
 import com.macrobase.app.domain.model.BackupManifestDto
@@ -215,9 +217,17 @@ class PortabilityRepositoryImpl(
     // Not tied to the screen: Room commits a running transaction even when its caller is cancelled,
     // so leaving mid-restore would otherwise keep the records and skip the goals and profile (BUG-010)
     override suspend fun importUserData(backupData: MacroBaseBackupData, mode: ImportMode): ImportResult = withContext(Dispatchers.IO + NonCancellable) {
+        // A record on a day this app cannot read back would break every later export: refused
+        // before anything is written, whatever built the records (audit of 13 Dec, BUG-007)
+        BackupDays.problemWith(backupData)?.let { problem ->
+            return@withContext ImportResult(isSuccess = false, mode = mode, errorMessage = problem)
+        }
+        // One of each record: a copy in the same file counted twice and replaced the other,
+        // whatever its createdAt. Copies left out count as skipped (audit of 13 Dec, BUG-012)
+        val (records, repeated) = withoutRepeatedRecords(backupData)
         val result = try {
             var imported = 0
-            var skipped = 0
+            var skipped = repeated
             var updated = 0
             var conflicts = 0
 
@@ -231,28 +241,28 @@ class PortabilityRepositoryImpl(
                     userDatabase.waterDao().clearAllWaterLogs()
 
                     // Insert Custom Foods
-                    val customEntities = backupData.customFoods.map { it.toEntity() }
+                    val customEntities = records.customFoods.map { it.toEntity() }
                     userDatabase.customFoodDao().insertCustomFoods(customEntities)
                     imported += customEntities.size
 
                     // Insert Recipes
-                    val recipeEntities = backupData.recipes.map { it.toEntity() }
+                    val recipeEntities = records.recipes.map { it.toEntity() }
                     userDatabase.recipeDao().insertRecipes(recipeEntities)
                     imported += recipeEntities.size
 
                     // Insert Diary Entries, pointing custom-food and recipe entries at the restored rows
                     val resolveFoodId = foodIdResolver()
-                    val diaryEntities = backupData.diaryEntries.map { it.toEntity(resolveFoodId(it)) }
+                    val diaryEntities = records.diaryEntries.map { it.toEntity(resolveFoodId(it)) }
                     userDatabase.diaryDao().insertEntries(diaryEntities)
                     imported += diaryEntities.size
 
                     // Insert Weight Entries
-                    val weightEntities = backupData.weightEntries.map { it.toEntity() }
+                    val weightEntities = records.weightEntries.map { it.toEntity() }
                     userDatabase.weightDao().insertWeightEntries(weightEntities)
                     imported += weightEntities.size
 
                     // Insert Water Logs
-                    val waterEntities = backupData.waterEntries.map { it.toEntity() }
+                    val waterEntities = records.waterEntries.map { it.toEntity() }
                     userDatabase.waterDao().insertWaterLogs(waterEntities)
                     imported += waterEntities.size
                 }
@@ -266,11 +276,11 @@ class PortabilityRepositoryImpl(
                 // Restore Goals & Preferences as they were in the backup; a restore is not a
                 // strategy change, so nothing is scheduled for tomorrow (BUG-016)
                 val settingsNote = restoringSettings {
-                    backupData.goals?.let { g ->
+                    records.goals?.let { g ->
                         goalsRepository.restoreGoalBackup(g)
                         imported++
                     }
-                    backupData.preferences?.let { p ->
+                    records.preferences?.let { p ->
                         // The backup's profile over an empty one, not over this phone's: a height or
                         // weight the backup does not have is none, not this phone's (audit of 13 Dec,
                         // BUG-004). Every backup format writes all three, null when not set
@@ -282,14 +292,14 @@ class PortabilityRepositoryImpl(
                     }
                     // The backup's finished days in place of this phone's; a backup from before
                     // format 1.5.0 has none
-                    preferencesRepository.restoreFinishedDays(finishedDaysOf(backupData), replace = true)
+                    preferencesRepository.restoreFinishedDays(finishedDaysOf(records), replace = true)
                 }
 
                 ImportResult(
                     isSuccess = true,
                     mode = ImportMode.OVERWRITE,
                     recordsImported = imported,
-                    recordsSkipped = 0,
+                    recordsSkipped = skipped,
                     recordsUpdated = 0,
                     conflictsResolved = 0,
                     message = "Successfully restored $imported records in Overwrite mode.$settingsNote"
@@ -300,7 +310,7 @@ class PortabilityRepositoryImpl(
                     // 1. Merge Custom Foods
                     val existingCustomFoods = userDatabase.customFoodDao().getAllCustomFoods().associateBy { it.uuid }
                     val toInsertFoods = mutableListOf<CustomFoodEntity>()
-                    for (dto in backupData.customFoods) {
+                    for (dto in records.customFoods) {
                         val existing = existingCustomFoods[dto.uuid]
                         if (existing == null) {
                             toInsertFoods.add(dto.toEntity())
@@ -325,7 +335,7 @@ class PortabilityRepositoryImpl(
                     // 2. Merge Recipes
                     val existingRecipes = userDatabase.recipeDao().getAllRecipes().associateBy { it.uuid }
                     val toInsertRecipes = mutableListOf<RecipeEntity>()
-                    for (dto in backupData.recipes) {
+                    for (dto in records.recipes) {
                         val existing = existingRecipes[dto.uuid]
                         if (existing == null) {
                             toInsertRecipes.add(dto.toEntity())
@@ -351,7 +361,7 @@ class PortabilityRepositoryImpl(
                     val existingDiaryEntries = userDatabase.diaryDao().getAllEntries().associateBy { it.uuid }
                     val toInsertDiary = mutableListOf<DiaryEntryEntity>()
                     val resolveFoodId = foodIdResolver()
-                    for (dto in backupData.diaryEntries) {
+                    for (dto in records.diaryEntries) {
                         if (!existingDiaryEntries.containsKey(dto.uuid)) {
                             toInsertDiary.add(dto.toEntity(resolveFoodId(dto)))
                             imported++
@@ -366,7 +376,7 @@ class PortabilityRepositoryImpl(
                     // 4. Merge Weight Entries (1 entry per date)
                     val existingWeights = userDatabase.weightDao().getAllWeightEntriesList().associateBy { it.dateEpochDay }
                     val toInsertWeights = mutableListOf<WeightEntryEntity>()
-                    for (dto in backupData.weightEntries) {
+                    for (dto in records.weightEntries) {
                         val existing = existingWeights[dto.dateEpochDay]
                         if (existing == null) {
                             toInsertWeights.add(dto.toEntity())
@@ -393,7 +403,7 @@ class PortabilityRepositoryImpl(
                     val existingWater = userDatabase.waterDao().getAllWaterLogsList()
                         .associate { (it.dateEpochDay to it.timestamp) to it.amountMl }
                     val toInsertWater = mutableListOf<WaterLogEntity>()
-                    for (dto in backupData.waterEntries) {
+                    for (dto in records.waterEntries) {
                         val phoneAmount = existingWater[dto.dateEpochDay to dto.timestamp]
                         if (phoneAmount == null) {
                             toInsertWater.add(dto.toEntity())
@@ -415,7 +425,7 @@ class PortabilityRepositoryImpl(
                 var keptGoals = false
                 var keptProfile = false
                 val settingsNote = restoringSettings {
-                    backupData.goals?.let { g ->
+                    records.goals?.let { g ->
                         if (goalsRepository.hasSavedGoals()) {
                             keptGoals = true
                             skipped++
@@ -425,7 +435,7 @@ class PortabilityRepositoryImpl(
                             imported++
                         }
                     }
-                    backupData.preferences?.let { p ->
+                    records.preferences?.let { p ->
                         if (preferencesRepository.hasSavedPreferences()) {
                             keptProfile = true
                             skipped++
@@ -438,7 +448,7 @@ class PortabilityRepositoryImpl(
                     }
                     // Finished days are days, not profile: the backup's join this phone's even
                     // when the profile is kept
-                    val finishedDays = finishedDaysOf(backupData)
+                    val finishedDays = finishedDaysOf(records)
                     if (finishedDays.isNotEmpty()) preferencesRepository.restoreFinishedDays(finishedDays, replace = false)
                 }
 
