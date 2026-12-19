@@ -274,7 +274,9 @@ class StatisticsViewModel(
     /** Null leaves the Rank History tab empty. */
     getRankProfileUseCase: GetRankProfileUseCase? = null,
     /** Where the weight summary is worked out, off the main thread; null works it out where collected (tests). */
-    private val calculationDispatcher: CoroutineDispatcher? = null
+    private val calculationDispatcher: CoroutineDispatcher? = null,
+    /** The sections under the Averages view's macro split; null leaves them out. */
+    averagesSectionUseCases: AveragesSectionUseCases? = null
 ) : ViewModel() {
 
     private val _selectedTab = MutableStateFlow(0)
@@ -723,6 +725,32 @@ class StatisticsViewModel(
 
     /** A Patterns report with the data's count it was asked for at. */
     private class KeptPatterns(val generation: Long, val state: PatternsUiState)
+
+    /**
+     * The sections under the Averages view's macro split (AveragesSections.kt), over the Averages
+     * view's own range and switch. Read only while
+     * the Averages view collects this; the figures of another range or switch, or of the data
+     * before a change, stay dimmed until the new ones arrive, as the averages above them do.
+     */
+    val averagesSections: StateFlow<AveragesSectionsUiState> = run {
+        if (averagesSectionUseCases == null) return@run MutableStateFlow(AveragesSectionsUiState()).asStateFlow()
+        val chosen: Flow<AveragesSectionsRequest> = requested
+            .map { p -> AveragesSectionsRequest(p.mInt, p.mFrom, p.mTo, p.finishedOnly, p.generation) }
+            .distinctUntilChanged()
+        val loaded: Flow<AveragesSections?> = averagesSectionsFlow(chosen, ::finishedDaysIn, averagesSectionUseCases, calculationDispatcher)
+            // Kept while the view is away, as Stats' other figures are
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        combine(chosen, loaded, dataGeneration) { request, sections, generation ->
+            averagesSectionsState(request, sections, generation)
+        }
+            .stateKeptWhileAway(
+                scope = viewModelScope,
+                stopTimeoutMs = 5000,
+                initialValue = AveragesSectionsUiState(),
+                generation = dataGeneration,
+                markStale = { if (it.sections == null) it else it.copy(isReloading = true) }
+            )
+    }
 
     /** Saves the Logged days / Finished days switch of Averages and Patterns: true counts finished days only. */
     fun onSetFinishedDaysOnly(finishedOnly: Boolean) {
@@ -1763,6 +1791,9 @@ private fun MacroAveragesTab(
                 }
             }
         }
+
+        // 3. The sections below the macro split (AveragesSections.kt)
+        AveragesSectionsRoute(viewModel = viewModel, uiState = uiState)
     }
 }
 

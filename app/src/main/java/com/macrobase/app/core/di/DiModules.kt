@@ -1,5 +1,7 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.feature.statistics.AveragesSectionUseCases
+import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_END
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -250,6 +252,7 @@ val useCaseModule = module {
     singleOf(::UpdateGoalsUseCase)
     singleOf(::CancelScheduledGoalUseCase)
     singleOf(::GetStatisticsUseCase)
+    singleOf(::GetCaloriesByMealUseCase)
     singleOf(::ExportUserDataUseCase)
     singleOf(::ValidateBackupUseCase)
     singleOf(::ImportUserDataUseCase)
@@ -285,7 +288,13 @@ val viewModelModule = module {
     viewModel { CalendarViewModel(get(), get(), get()) }
     viewModel { WeightViewModel(get(), get(), get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher) }
     viewModelOf(::WaterViewModel)
-    viewModel { StatisticsViewModel(get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher) }
+    viewModel {
+        StatisticsViewModel(
+            get(), get(), get(), get(),
+            calculationDispatcher = CalculationLane.dispatcher,
+            averagesSectionUseCases = AveragesSectionUseCases(get())
+        )
+    }
     viewModelOf(::CustomFoodsViewModel)
     viewModelOf(::RecipesViewModel)
     viewModelOf(::PreferencesViewModel)

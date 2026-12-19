@@ -1,0 +1,124 @@
+package com.macrobase.app.feature.statistics
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.macrobase.app.core.designsystem.AppSpacing
+import com.macrobase.app.core.util.onLane
+import com.macrobase.app.domain.model.MealCaloriesBreakdown
+import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+
+/** The use cases of the sections under the Averages view's macro split, as the Stats ViewModel takes them. */
+class AveragesSectionUseCases(
+    val caloriesByMeal: GetCaloriesByMealUseCase
+)
+
+/**
+ * What the sections are asked for: the Averages view's own range (ending yesterday, as its
+ * averages do) and its Logged days / Finished days switch, and the data's count at the time.
+ */
+data class AveragesSectionsRequest(
+    val interval: MacroInterval,
+    val from: LocalDate,
+    val to: LocalDate,
+    val finishedOnly: Boolean,
+    val generation: Long
+) {
+    /** The range and switch, without the data's count. */
+    val range: List<Any> get() = listOf(interval, from, to, finishedOnly)
+}
+
+/**
+ * The sections' figures for [request]. A section whose read failed is null and is left out;
+ * the others still show.
+ */
+data class AveragesSections(
+    val request: AveragesSectionsRequest,
+    val meals: MealCaloriesBreakdown?
+)
+
+/** What the sections show. */
+data class AveragesSectionsUiState(
+    /** The figures last loaded; null until the first arrive. */
+    val sections: AveragesSections? = null,
+    /**
+     * [sections] answer another range or switch than chosen, or the data as it was before a change:
+     * they show dimmed until the new ones arrive, as the averages above them do.
+     */
+    val isReloading: Boolean = false
+)
+
+/** A section's figures, or null when they cannot be read: the section is then left out, never the others. */
+private fun <T> Flow<T>.orNoneOnFailure(): Flow<T?> = map<T, T?> { it }.catch { e ->
+    if (e is CancellationException) throw e
+    android.util.Log.w("AveragesSections", "A Stats section could not be read: ${e.message}")
+    emit(null)
+}
+
+/**
+ * The sections' figures for each request: the counted days are the averages' own (every day
+ * with calories, or the finished ones as [finishedDaysIn] gives them).
+ * Worked out on [calculationDispatcher], off the main thread (where collected when null, in tests).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun averagesSectionsFlow(
+    requests: Flow<AveragesSectionsRequest>,
+    finishedDaysIn: (LocalDate, LocalDate) -> Flow<Set<LocalDate>>,
+    useCases: AveragesSectionUseCases,
+    calculationDispatcher: CoroutineDispatcher?
+): Flow<AveragesSections> = requests.distinctUntilChanged().flatMapLatest { r ->
+    val counted: Flow<Set<LocalDate>?> = if (r.finishedOnly) finishedDaysIn(r.from, r.to) else flowOf(null)
+    counted.flatMapLatest { days ->
+        useCases.caloriesByMeal(r.from, r.to, days).orNoneOnFailure().map { meals -> AveragesSections(r, meals) }
+    }.onLane(calculationDispatcher)
+}
+
+/**
+ * What the sections show for [sections], the figures last loaded, while [chosen] is the request
+ * as it is now and [generation] the data's count now: dimmed when the figures answer another
+ * range or switch, or a count from before a change.
+ */
+internal fun averagesSectionsState(
+    chosen: AveragesSectionsRequest,
+    sections: AveragesSections?,
+    generation: Long
+): AveragesSectionsUiState = AveragesSectionsUiState(
+    sections = sections,
+    isReloading = sections != null && (sections.request.range != chosen.range || sections.request.generation != generation)
+)
+
+/**
+ * The sections under the Averages view's macro split, each its own composable: calories by meal.
+ * It counts the averages' days and is left
+ * out when no day counts (the empty state above already says why). Nothing shows before the
+ * averages' first figures,
+ * which have their own loading look, nor before the sections' own.
+ */
+@Composable
+internal fun AveragesSectionsRoute(viewModel: StatisticsViewModel, uiState: StatisticsUiState) {
+    val state by viewModel.averagesSections.collectAsStateWithLifecycle()
+    if (uiState.isLoading) return
+    val sections = state.sections ?: return
+    val request = sections.request
+    Column(modifier = Modifier.statsReloading(state.isReloading)) {
+        val meals = sections.meals
+        if (meals != null && meals.countedDays > 0) {
+            Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
+            MealCaloriesSection(breakdown = meals, finishedDaysOnly = request.finishedOnly)
+        }
+    }
+}
