@@ -273,7 +273,7 @@ val viewModelModule = module {
     viewModelOf(::HomeViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::FoodDetailViewModel)
-    viewModelOf(::CalendarViewModel)
+    viewModel { CalendarViewModel(get(), get(), get()) }
     viewModelOf(::WeightViewModel)
     viewModelOf(::WaterViewModel)
     viewModel { StatisticsViewModel(get(), get(), get(), get()) }

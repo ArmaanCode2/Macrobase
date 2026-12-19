@@ -207,6 +207,8 @@ class P2PhaseFourRankReplayTests {
             flowOf(aggregations.filter { !it.date.isBefore(startDate) && !it.date.isAfter(endDate) })
         override suspend fun getNutritionAggregations(startDate: LocalDate, endDate: LocalDate) =
             observeNutritionAggregations(startDate, endDate).first()
+        // The first day with an entry, as the DAO's MIN(dateEpochDay) gives it
+        override fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(aggregations.minOfOrNull { it.date })
     }
 }
 

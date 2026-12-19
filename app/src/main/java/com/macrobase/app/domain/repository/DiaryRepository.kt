@@ -92,6 +92,12 @@ interface DiaryRepository {
      */
     fun observeMealNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedMealNutrients>> = flowOf(emptyList())
 
+    /**
+     * The day of the first diary entry ever, or null when there is none. A repository that cannot
+     * tell gives null; Consistency then starts at the first day with an entry in the range it reads.
+     */
+    fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(null)
+
     fun observeLoggedFoodNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedFoodNutrients>> =
         observeNutritionAggregations(startDate, endDate).map { days ->
             days.map { LoggedFoodNutrients(it.date, 0L, "", it.calories, it.proteinGrams, it.carbsGrams, it.fatGrams) }

@@ -229,9 +229,12 @@ private fun DataInputStream.readCell() = HeatmapCellData(
     isFuture = readBoolean()
 )
 
-/** Stats' Consistency view for one range. */
+/**
+ * Stats' Consistency view for one range. Version 2: days before the first diary entry are neither
+ * eligible nor missed, so figures saved by version 1 (which counted them as missed) are worked out again.
+ */
 object ConsistencyCodec : SnapshotCodec<ConsistencyStatistics> {
-    override val version = 1
+    override val version = 2
 
     override fun write(out: DataOutputStream, value: ConsistencyStatistics) = with(out) {
         writeDate(value.startDate)

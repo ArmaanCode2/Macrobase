@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.macrobase.app.core.util.settledOnLane
 import kotlinx.coroutines.CoroutineDispatcher
 import com.macrobase.app.core.util.onLane
@@ -233,6 +234,11 @@ class DiaryRepositoryImpl(
             }
         }
     }
+
+    override fun observeFirstLogDate(): Flow<LocalDate?> =
+        userDatabase.diaryDao().observeFirstEntryEpochDay()
+            .map { epochDay -> epochDay?.let(LocalDate::ofEpochDay) }
+            .distinctUntilChanged()
 
     override fun observeMealNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedMealNutrients>> {
         return userDatabase.diaryDao().observeMealNutrients(startDate.toEpochDay(), endDate.toEpochDay()).map { rows ->

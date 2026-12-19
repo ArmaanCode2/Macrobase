@@ -69,9 +69,9 @@ class StatisticsUnitTests {
         val today = LocalDate.of(2026, 8, 19)
         val startDate = today.minusDays(29) // 30 days total
 
-        // 1. 0 logged / 30 eligible -> 0%
+        // 1. Nothing ever logged: no day counts, logged or missed -> 0%
         val stats0 = getStatisticsUseCase.getNutritionConsistency(startDate, today)
-        assertEquals(30, stats0.totalEligibleDays)
+        assertEquals(0, stats0.totalEligibleDays)
         assertEquals(0, stats0.loggedDaysCount)
         assertEquals(0, stats0.consistencyScorePercentage)
 
@@ -101,6 +101,8 @@ class StatisticsUnitTests {
         val today = LocalDate.now()
         val fromDate = today.minusDays(10)
         val toDate = today.plusDays(10) // 10 days into the future
+        // The first log on the first day, so the days from it count
+        fakeDiaryRepository.addMacroLog(fromDate, calories = 2000.0, protein = 120.0, carbs = 220.0, fat = 60.0)
 
         val stats = getStatisticsUseCase.getNutritionConsistency(fromDate, toDate)
 

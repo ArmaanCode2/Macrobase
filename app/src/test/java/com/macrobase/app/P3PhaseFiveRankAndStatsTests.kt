@@ -101,11 +101,27 @@ class P3PhaseFiveRankAndStatsTests {
         // 365 days, today included, with one day missed
         val allButOne = statistics((0L..364L).filter { it != 100L }.map { perfectDay(today.minusDays(it)) })
             .getNutritionConsistency(year, today)
-        val justOne = statistics(listOf(perfectDay(today.minusDays(1)))).getNutritionConsistency(year, today)
+        // The range's first day logged, then 363 days missed (the empty today does not count)
+        val justOne = statistics(listOf(perfectDay(year))).getNutritionConsistency(year, today)
 
         assertEquals(364, allButOne.loggedDaysCount)
         assertEquals(99, allButOne.consistencyScorePercentage)
+        assertEquals(364, justOne.totalEligibleDays)
         assertEquals(1, justOne.consistencyScorePercentage)
+    }
+
+    // The days before the first entry ever are neither logged nor missed: a first log yesterday is 1 of 1
+    @Test
+    fun daysBeforeTheFirstEverLogAreNotMissed() = runBlocking {
+        val year = windowStart(today, 365)
+        val onlyYesterday = statistics(listOf(perfectDay(today.minusDays(1)))).getNutritionConsistency(year, today)
+
+        assertEquals(1, onlyYesterday.totalEligibleDays)
+        assertEquals(1, onlyYesterday.loggedDaysCount)
+        assertEquals(100, onlyYesterday.consistencyScorePercentage)
+        val before = onlyYesterday.allCells.filter { it.date.isBefore(today.minusDays(1)) }
+        assertEquals(363, before.size)
+        assertTrue(before.none { it.isEligible || it.isFuture })
     }
 
     @Test
@@ -141,12 +157,14 @@ class P3PhaseFiveRankAndStatsTests {
         assertFalse(todayCell.isFuture)
     }
 
+    // A first log today: today counts, and the six days before it, before any log, do not
     @Test
     fun aLoggedTodayCounts() = runBlocking {
         val stats = statistics(listOf(perfectDay(today))).getNutritionConsistency(windowStart(today, 7), today)
 
-        assertEquals(7, stats.totalEligibleDays)
+        assertEquals(1, stats.totalEligibleDays)
         assertEquals(1, stats.loggedDaysCount)
+        assertEquals(100, stats.consistencyScorePercentage)
     }
 
     // An eighth day just outside the window would pull the average up if it were counted

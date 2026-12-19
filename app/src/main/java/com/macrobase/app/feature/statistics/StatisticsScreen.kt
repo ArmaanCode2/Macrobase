@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.feature.calendar.onTargetRuleText
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.CancellationException
@@ -215,7 +216,9 @@ data class StatisticsUiState(
     // A view's figures are of another range or switch than chosen: they show dimmed until the new ones arrive
     val weightReloading: Boolean = false,
     val consistencyReloading: Boolean = false,
-    val macroReloading: Boolean = false
+    val macroReloading: Boolean = false,
+    /** The days marked "Done logging" on Home: the heatmap marks them. Not part of the saved figures. */
+    val finishedDays: Set<LocalDate> = emptySet()
 )
 
 /** The Averages view's text when no day counts. */
@@ -374,8 +377,14 @@ class StatisticsViewModel(
      * already loaded, and a range chip lights on the tap while the figures of the old range stay
      * until the new ones arrive ([shownStats]).
      */
-    val uiState: StateFlow<StatisticsUiState> = combine(requested, loaded.onStart { emit(null) }, _selectedTab) { p, figures, tab ->
-        shownStats(p, figures, tab)
+    val uiState: StateFlow<StatisticsUiState> = combine(
+        requested,
+        loaded.onStart { emit(null) },
+        _selectedTab,
+        // Joined here, not into the figures: marking a day done neither reloads them nor changes what is saved
+        preferencesRepository.observeFinishedDays().distinctUntilChanged()
+    ) { p, figures, tab, finishedDays ->
+        shownStats(p, figures, tab).copy(finishedDays = finishedDays)
     }
         .stateIn(
             scope = viewModelScope,
@@ -955,6 +964,8 @@ private fun NutritionConsistencyTab(
 
             ConsistencyHeatmap(
                 stats = stats,
+                today = uiState.today,
+                finishedDays = uiState.finishedDays,
                 cellSize = heatmapCellSize(uiState.consistencyInterval),
                 onCellClick = { selectedCellForDialog = it }
             )
@@ -964,6 +975,13 @@ private fun NutritionConsistencyTab(
             // The five colours by name, as the Calendar view names them: the days' colours. The bars
             // take the same hues, brighter, so they need no legend of their own
             CalendarLegend()
+            // What "on target" means, by the rule the colours follow
+            Text(
+                text = onTargetRuleText(),
+                style = AppTypography.Caption,
+                color = AppColors.TextSecondary,
+                modifier = Modifier.padding(top = 10.dp)
+            )
             Text(
                 text = CONSISTENCY_BARS_NOTE,
                 style = AppTypography.Caption,
@@ -976,6 +994,7 @@ private fun NutritionConsistencyTab(
     selectedCellForDialog?.let { cell ->
         ConsistencyDaySheet(
             cell = cell,
+            today = uiState.today,
             onOpenDay = { onDateClick(cell.date) },
             onDismiss = { selectedCellForDialog = null }
         )
@@ -1007,6 +1026,55 @@ internal fun heatmapSlotAt(x: Float, y: Float, cellPx: Float, gapPx: Float, week
     return if (week < weekCount && day < HEATMAP_DAYS) week to day else null
 }
 
+/** How a heatmap day is drawn. */
+internal enum class HeatmapCellLook {
+    /** Counted: its category's colour, the "Missed" fill for a day with nothing logged. */
+    FILLED,
+
+    /** Still to come, or today with nothing logged yet: an outline. */
+    TO_COME,
+
+    /** Before the first diary entry ever: not counted, so not drawn as missed or to come; left empty. */
+    BEFORE_FIRST_LOG
+}
+
+/**
+ * How [cell] is drawn on [today]. A day that is neither counted nor to come, before today, is one
+ * before the first entry ever: the figures keep no flag of their own for it, and need none.
+ */
+internal fun heatmapCellLook(cell: HeatmapCellData, today: LocalDate): HeatmapCellLook = when {
+    cell.isFuture -> HeatmapCellLook.TO_COME
+    cell.isEligible -> HeatmapCellLook.FILLED
+    cell.date.isBefore(today) -> HeatmapCellLook.BEFORE_FIRST_LOG
+    else -> HeatmapCellLook.TO_COME
+}
+
+/** The day sheet's line for a day before the first entry ever. */
+internal const val BEFORE_FIRST_LOG_TEXT = "Before your first logged day, so not counted."
+
+/**
+ * The "Done logging" mark's colour on a heatmap day: the ink of the day's number on its fill, so it
+ * shows on the bright "on target" green as on the dark fills; on an unfilled day, the secondary text.
+ */
+internal fun heatmapDoneMarkColor(cell: HeatmapCellData, look: HeatmapCellLook): Color =
+    if (look == HeatmapCellLook.FILLED) CalendarPerformanceConfig.getTextColorForCategory(cell.category) else AppColors.TextSecondary
+
+/** The mark's radius on a cell [cellPx] across: a tenth of it, and never under [minRadius]. */
+internal fun heatmapDoneMarkRadius(cellPx: Float, minRadius: Float): Float = maxOf(cellPx * 0.1f, minRadius)
+
+/**
+ * What a screen reader says for a heatmap day on [today]: as [heatmapCellLabel], or that the day is
+ * before the first entry and not counted; then whether it was marked done.
+ */
+internal fun heatmapCellLabel(cell: HeatmapCellData, today: LocalDate, finished: Boolean = false): String {
+    val label = if (heatmapCellLook(cell, today) == HeatmapCellLook.BEFORE_FIRST_LOG) {
+        "${AppDates.fullWeekdayAndDay(cell.date)}: before your first logged day, not counted"
+    } else {
+        heatmapCellLabel(cell)
+    }
+    return if (finished) "$label, marked done" else label
+}
+
 /** What a screen reader says for a heatmap day: its date, then what was logged. */
 internal fun heatmapCellLabel(cell: HeatmapCellData): String {
     val status = when {
@@ -1029,6 +1097,8 @@ internal fun heatmapCellLabel(cell: HeatmapCellData): String {
 @Composable
 private fun ConsistencyHeatmap(
     stats: ConsistencyStatistics?,
+    today: LocalDate,
+    finishedDays: Set<LocalDate>,
     cellSize: Dp,
     onCellClick: (HeatmapCellData) -> Unit
 ) {
@@ -1120,16 +1190,18 @@ private fun ConsistencyHeatmap(
                 val radius = CornerRadius(corner.toPx())
                 // A border's width is rounded up to whole pixels
                 val strokePx = ceil(1.dp.toPx())
+                val markRadius = heatmapDoneMarkRadius(cell, minRadius = 1.5.dp.toPx())
                 val pressed = pressedSlot
                 val factor = pressScale.value
                 weeks.forEachIndexed { week, column ->
                     column.cells.forEachIndexed { day, data ->
                         if (data == null) return@forEachIndexed
                         val topLeft = Offset(week * pitch, day * pitch)
-                        // An unlogged today is not a missed day yet, so it looks like one to come
-                        val toCome = data.isFuture || !data.isEligible
+                        // An unlogged today is not a missed day yet, so it looks like one to come; a
+                        // day before the first entry ever is not drawn at all (heatmapCellLook)
+                        val look = heatmapCellLook(data, today)
                         val drawCell: DrawScope.() -> Unit = {
-                            if (toCome) {
+                            if (look == HeatmapCellLook.TO_COME) {
                                 // An outline inside the cell, as a 1 dp border is
                                 drawRoundRect(
                                     color = AppColors.Divider,
@@ -1138,12 +1210,21 @@ private fun ConsistencyHeatmap(
                                     cornerRadius = CornerRadius(radius.x - strokePx / 2f),
                                     style = Stroke(width = strokePx)
                                 )
-                            } else {
+                            } else if (look == HeatmapCellLook.FILLED) {
                                 drawRoundRect(
                                     color = CalendarPerformanceConfig.getColorForCategory(data.category),
                                     topLeft = topLeft,
                                     size = Size(cell, cell),
                                     cornerRadius = radius
+                                )
+                            }
+                            // A day marked "Done logging": a dot in its top right corner, over the colour
+                            if (data.date in finishedDays) {
+                                val inset = markRadius + cell * 0.12f
+                                drawCircle(
+                                    color = heatmapDoneMarkColor(data, look),
+                                    radius = markRadius,
+                                    center = topLeft + Offset(cell - inset, inset)
                                 )
                             }
                         }
@@ -1170,7 +1251,7 @@ private fun ConsistencyHeatmap(
                                                 Modifier
                                             } else {
                                                 Modifier.semantics {
-                                                    contentDescription = heatmapCellLabel(cell)
+                                                    contentDescription = heatmapCellLabel(cell, today, finished = cell.date in finishedDays)
                                                     role = Role.Button
                                                     onClick { openCell(cell); true }
                                                 }
@@ -1192,7 +1273,7 @@ private fun ConsistencyHeatmap(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, onDismiss: () -> Unit) {
+private fun ConsistencyDaySheet(cell: HeatmapCellData, today: LocalDate, onOpenDay: () -> Unit, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     // Only the first tap opens the day: the button stays tappable while the sheet slides away
@@ -1242,6 +1323,8 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, onOpenDay: () -> Unit, on
         ) {
             if (cell.isFuture) {
                 Text("Future date (not yet logged)", style = AppTypography.Body2, color = AppColors.TextSecondary)
+            } else if (heatmapCellLook(cell, today) == HeatmapCellLook.BEFORE_FIRST_LOG) {
+                Text(BEFORE_FIRST_LOG_TEXT, style = AppTypography.Body2, color = AppColors.TextSecondary)
             } else if (cell.caloriesLogged <= 0.0 && !cell.isEligible) {
                 // Today, nothing logged yet: not counted as a missed day (BUG-032)
                 Text("Nothing logged yet today.", style = AppTypography.Body2, color = AppColors.TextSecondary)

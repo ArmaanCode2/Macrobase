@@ -85,6 +85,10 @@ interface DiaryDao {
     // Per entry with its meal, for the Stats patterns; unstated sugar and sodium stay null
     @Query("SELECT dateEpochDay, mealType, loggedCalories, loggedProtein, loggedSugar, loggedSodium FROM diary_entries WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay")
     fun observeMealNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<MealNutrientRow>>
+
+    // The day of the first entry ever, or null with none: Consistency does not count days before it as missed
+    @Query("SELECT MIN(dateEpochDay) FROM diary_entries")
+    fun observeFirstEntryEpochDay(): Flow<Long?>
 }
 
 data class EntryNutrientRow(

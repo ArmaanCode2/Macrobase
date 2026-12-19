@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.calendar
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import com.macrobase.app.domain.repository.PreferencesRepository
+import androidx.compose.foundation.shape.CircleShape
 import com.macrobase.app.feature.statistics.statsReloading
 import com.macrobase.app.core.util.AppDates
 import kotlinx.coroutines.flow.combine
@@ -84,7 +88,9 @@ data class CalendarDayCellModel(
     val calorieGoal: Double,
     val performanceCategory: CalendarPerformanceConfig.PerformanceCategory,
     /** A day drawn before its month has loaded: its number and place are known, how it went is not. */
-    val isPlaceholder: Boolean = false
+    val isPlaceholder: Boolean = false,
+    /** Marked "Done logging" on Home: a small mark in its corner. Joined in the ViewModel, not saved with the month. */
+    val isFinished: Boolean = false
 )
 
 data class CalendarUiState(
@@ -142,13 +148,30 @@ internal fun calendarCellsToShow(state: CalendarUiState): List<CalendarDayCellMo
 internal fun calendarMissedText(daysMissed: Int, loaded: Boolean): String =
     if (loaded) "$daysMissed ${if (daysMissed == 1) "day" else "days"}" else "-"
 
+/**
+ * The line under the legend: what "on target" means, by the rule the colours follow
+ * ([CalendarPerformanceConfig.evaluatePerformance]): "On target means over 85% and up to 105% of
+ * the day's calorie target."
+ */
+fun onTargetRuleText(): String {
+    val low = (CalendarPerformanceConfig.OPTIMAL_MIN_RATIO * 100.0).roundToInt()
+    val high = (CalendarPerformanceConfig.OPTIMAL_MAX_RATIO * 100.0).roundToInt()
+    return "On target means over $low% and up to $high% of the day's calorie target."
+}
+
+/** The cells with each day marked "Done logging" on Home flagged, as [finishedDays] holds them. */
+internal fun withFinishedDays(cells: List<CalendarDayCellModel>, finishedDays: Set<LocalDate>): List<CalendarDayCellModel> =
+    if (finishedDays.isEmpty() && cells.none { it.isFinished }) cells else cells.map { it.copy(isFinished = it.date in finishedDays) }
+
 /** The "Days on target" tile's value; a dash until the month has loaded, never "0%". */
 internal fun calendarOnTargetText(greenPercentage: Int, loaded: Boolean): String = if (loaded) "$greenPercentage%" else "-"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CalendarViewModel(
     private val getCalendarAdherenceUseCase: GetCalendarAdherenceUseCase,
-    private val clock: Clock = DeviceClock
+    private val clock: Clock = DeviceClock,
+    /** Where the days marked "Done logging" come from; null marks none. */
+    preferencesRepository: PreferencesRepository? = null
 ) : ViewModel() {
 
     private val _displayedYearMonth = MutableStateFlow(YearMonth.now(clock))
@@ -158,9 +181,13 @@ class CalendarViewModel(
     private val today = MutableStateFlow(LocalDate.now(clock))
 
     // Each summary carries the goal in force on its day, so a goal change never recolours history (BUG-049)
-    val uiState: StateFlow<CalendarUiState> = combine(_displayedYearMonth, today) { ym, day -> ym to day }.flatMapLatest { (ym, day) ->
-        getCalendarAdherenceUseCase.observe(ym.year, ym.monthValue).map { summaries -> calculateMonthState(ym, summaries, day) }
-    }.stateIn(
+    val uiState: StateFlow<CalendarUiState> = combine(
+        combine(_displayedYearMonth, today) { ym, day -> ym to day }.flatMapLatest { (ym, day) ->
+            getCalendarAdherenceUseCase.observe(ym.year, ym.monthValue).map { summaries -> calculateMonthState(ym, summaries, day) }
+        },
+        // The finished days join the month here, so marking one neither reloads it nor changes what is saved
+        (preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet())).distinctUntilChanged()
+    ) { month, finishedDays -> month.copy(dayCells = withFinishedDays(month.dayCells, finishedDays)) }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         // The month and today are known before any day is: the grid is drawn for them at once
@@ -407,8 +434,14 @@ fun FoodLoggingCalendar(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 3. What each colour means (not part of the swipe area)
+        // 3. What each colour means (not part of the swipe area), and what "on target" means
         CalendarLegend()
+        Text(
+            text = onTargetRuleText(),
+            style = AppTypography.Caption,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(top = 10.dp)
+        )
 
         Spacer(modifier = Modifier.height(14.dp))
 
@@ -533,11 +566,23 @@ fun CalendarDayCell(
             style = AppTypography.Body1.copy(fontSize = 14.sp, lineHeight = 18.sp),
             color = ink
         )
+        // Marked "Done logging": a dot in the top right corner, in the number's ink so it shows on every fill
+        if (cell.isFinished && cell.isCurrentMonth) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp)
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(ink)
+            )
+        }
     }
 }
 
 /**
- * What each of the five cell colours means, from a missed day to a day well over the goal.
+ * What each of the five cell colours means, from a missed day to a day well over the goal, and the
+ * mark on a day marked "Done logging".
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -568,6 +613,28 @@ fun CalendarLegend(modifier: Modifier = Modifier) {
                 )
                 Text(text = label, style = AppTypography.Caption, color = AppColors.TextSecondary)
             }
+        }
+        // The mark a finished day carries in its corner
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(AppColors.CalendarEmpty),
+                contentAlignment = Alignment.TopEnd
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(1.dp)
+                        .size(3.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.TextPrimary)
+                )
+            }
+            Text(text = "Marked done", style = AppTypography.Caption, color = AppColors.TextSecondary)
         }
     }
 }
