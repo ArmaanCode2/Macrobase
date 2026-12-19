@@ -171,11 +171,18 @@ class NutritionValidator {
             if (nameLower.contains("saturated") && value > 100.0) {
                 return "Saturated fat exceeds 100g per 100g ($value g)"
             }
+            // Before "fat", which "trans fat" also holds (audit of 13 Dec, BUG-013)
+            if (nameLower.contains("trans") && value > 100.0) {
+                return "Trans fat exceeds 100g per 100g ($value g)"
+            }
             if (nameLower.contains("fat") && !nameLower.contains("calories") && value > 100.0) {
                 return "Fat exceeds 100g per 100g ($value g)"
             }
             if (nameLower.contains("sugar") && value > 100.0) {
                 return "Sugars exceed 100g per 100g ($value g)"
+            }
+            if ((nameLower.contains("fiber") || nameLower.contains("fibre")) && value > 100.0) {
+                return "Fiber exceeds 100g per 100g ($value g)"
             }
         }
 
@@ -185,12 +192,35 @@ class NutritionValidator {
             }
         }
 
-        if (nameLower.contains("sodium") && unit.equals("mg", ignoreCase = true)) {
-            if (isPer100g && value > 40000.0) {
-                return "Sodium unusually high ($value mg per 100g)"
+        // Sodium and cholesterol are judged in mg whatever unit they were read in: sodium read in
+        // grams used to skip the check (audit of 13 Dec, BUG-013)
+        val mg = milligrams(value, unit)
+        if (nameLower.contains("sodium") && mg != null) {
+            // Pure salt is about 39,300 mg of sodium per 100 g
+            if (isPer100g && mg > MAX_SODIUM_MG_PER_100G) {
+                return "Sodium unusually high ($mg mg per 100g)"
+            }
+        }
+        if (nameLower.contains("cholesterol") && mg != null) {
+            if (isPer100g && mg > MAX_CHOLESTEROL_MG_PER_100G) {
+                return "Cholesterol unusually high ($mg mg per 100g)"
             }
         }
 
         return null
+    }
+
+    /** [value] in mg when [unit] is mg, g or mcg; null for any other unit. */
+    private fun milligrams(value: Double, unit: String): Double? = when (unit.lowercase()) {
+        "mg" -> value
+        "g" -> value * 1000.0
+        "mcg", "ug" -> value / 1000.0
+        else -> null
+    }
+
+    private companion object {
+        const val MAX_SODIUM_MG_PER_100G = 40000.0
+        /** About 1.6 times brain, the food with the most (about 3,100 mg per 100 g); egg yolk has about 1,100. */
+        const val MAX_CHOLESTEROL_MG_PER_100G = 5000.0
     }
 }

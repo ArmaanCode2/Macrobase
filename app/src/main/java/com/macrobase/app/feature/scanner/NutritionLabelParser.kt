@@ -50,6 +50,8 @@ class NutritionLabelParser {
     companion object {
         const val KJ_TO_KCAL_FACTOR = 4.184
         const val MAX_KCAL_PER_100G = 900.0
+        /** A nutrient's name in a lower-case line, as a whole word ("fat", not "fatty"); "500kj" counts. */
+        private val NUTRIENT_WORD = Regex("""(?<![a-z])(?:fats?|proteins?|carb[a-z]*|sugars?|fib(?:er|re)s?|salt|sodium|cholesterol|saturate[sd]?|trans|energy|kcal|kj|calories?)(?![a-z])""")
         const val SALT_TO_SODIUM_FACTOR = 2.54 // 1g Salt ≈ 393.4mg Sodium (Salt / 2.54)
     }
 
@@ -304,7 +306,7 @@ class NutritionLabelParser {
             calories = extractEnergy(filteredRows, normalizedFullText, columns, basis, effectiveServingGrams, per100gMap, perServingMap, rdaMap)
                 ?: extractEnergy(rowsAboveTable, normalizedFullText, columns, basis, effectiveServingGrams, per100gMap, perServingMap, rdaMap)
         }
-        val caloriesKj = extractKjEnergy(filteredRows, normalizedFullText, columns, basis, per100gMap, perServingMap, servingGrams = effectiveServingGrams)
+        var caloriesKj = extractKjEnergy(filteredRows, normalizedFullText, columns, basis, per100gMap, perServingMap, servingGrams = effectiveServingGrams)
         var protein = resolveNutrient("protein", PROTEIN_PATTERNS, "g")
         var carbs = resolveNutrient("carbs", CARBS_PATTERNS, "g")
         var fat = resolveNutrient("fat", FAT_PATTERNS, "g")
@@ -319,49 +321,6 @@ class NutritionLabelParser {
         var potassium = resolveNutrient("potassium", POTASSIUM_PATTERNS, "mg")
         var calcium = resolveNutrient("calcium", CALCIUM_PATTERNS, "mg")
         var iron = resolveNutrient("iron", IRON_PATTERNS, "mg")
-
-        // Handle Salt -> Sodium estimation if Sodium is missing and Salt is present
-        if (sodium == null && salt != null) {
-            val estimatedSodiumMg = (salt.value / SALT_TO_SODIUM_FACTOR) * 1000.0
-            val roundedMg = (estimatedSodiumMg * 10.0).roundToLong() / 10.0
-            sodium = ParsedNutrientValue(
-                value = roundedMg,
-                unit = "mg",
-                basis = salt.basis,
-                confidence = ConfidenceLevel.MEDIUM,
-                isEstimated = true,
-                rawMatch = "Salt ${salt.value}g",
-                sourceText = "Salt ${salt.value}g"
-            )
-            warnings.add("Sodium estimated from ${salt.value}g Salt (${sodium.value} mg)")
-        }
-
-        // Handle kJ-only conversion if Calories (kcal) is missing and kJ is found
-        if (calories == null && caloriesKj != null) {
-            val convertedKcal = caloriesKj.value / KJ_TO_KCAL_FACTOR
-            val roundedKcal = (convertedKcal * 10.0).roundToLong() / 10.0
-            calories = ParsedNutrientValue(
-                value = roundedKcal,
-                unit = "kcal",
-                basis = caloriesKj.basis,
-                confidence = ConfidenceLevel.MEDIUM,
-                isEstimated = true,
-                rawMatch = "${caloriesKj.value} kJ",
-                sourceText = "${caloriesKj.value} kJ"
-            )
-            warnings.add("Calories converted from ${caloriesKj.value} kJ (${calories.value} kcal)")
-            // The serving column's kJ in kcal too, as a label printed in kcal has it (BUG-032)
-            val servingKj = perServingMap["caloriesKj"]
-            if (servingKj != null && perServingMap["calories"] == null) {
-                perServingMap["calories"] = servingKj.copy(
-                    value = (servingKj.value / KJ_TO_KCAL_FACTOR * 10.0).roundToLong() / 10.0,
-                    unit = "kcal",
-                    isEstimated = true,
-                    sourceValue = servingKj.value,
-                    sourceUnit = "kJ"
-                )
-            }
-        }
 
         // 5. Table-Wide Serving Relationship Validation & Column Swap Correction
         val servingGrams = effectiveServingGrams
@@ -423,7 +382,60 @@ class NutritionLabelParser {
                 potassium = per100gMap["potassium"] ?: potassium
                 calcium = per100gMap["calcium"] ?: calcium
                 iron = per100gMap["iron"] ?: iron
+                // The kJ figure moves with its column too (audit of 13 Dec, BUG-002)
+                caloriesKj = per100gMap["caloriesKj"] ?: caloriesKj
             }
+        }
+
+        // Sodium from salt and kcal from kJ are worked out only now, from the columns as they are
+        // once 5a has swapped them: before, a swapped label kept the serving column's salt and kJ
+        // (audit of 13 Dec, BUG-002)
+        // Handle Salt -> Sodium estimation if Sodium is missing and Salt is present
+        if (sodium == null && salt != null) {
+            val estimatedSodiumMg = (salt.value / SALT_TO_SODIUM_FACTOR) * 1000.0
+            val roundedMg = (estimatedSodiumMg * 10.0).roundToLong() / 10.0
+            sodium = ParsedNutrientValue(
+                value = roundedMg,
+                unit = "mg",
+                basis = salt.basis,
+                confidence = ConfidenceLevel.MEDIUM,
+                isEstimated = true,
+                rawMatch = "Salt ${salt.value}g",
+                sourceText = "Salt ${salt.value}g"
+            )
+            warnings.add("Sodium estimated from ${salt.value}g Salt (${sodium.value} mg)")
+        }
+
+        // Handle kJ-only conversion if Calories (kcal) is missing and kJ is found
+        if (calories == null && caloriesKj != null) {
+            val convertedKcal = caloriesKj.value / KJ_TO_KCAL_FACTOR
+            val roundedKcal = (convertedKcal * 10.0).roundToLong() / 10.0
+            calories = ParsedNutrientValue(
+                value = roundedKcal,
+                unit = "kcal",
+                basis = caloriesKj.basis,
+                confidence = ConfidenceLevel.MEDIUM,
+                isEstimated = true,
+                rawMatch = "${caloriesKj.value} kJ",
+                sourceText = "${caloriesKj.value} kJ"
+            )
+            warnings.add("Calories converted from ${caloriesKj.value} kJ (${calories.value} kcal)")
+            // The serving column's kJ in kcal too, as a label printed in kcal has it (BUG-032)
+            val servingKj = perServingMap["caloriesKj"]
+            if (servingKj != null && perServingMap["calories"] == null) {
+                perServingMap["calories"] = servingKj.copy(
+                    value = (servingKj.value / KJ_TO_KCAL_FACTOR * 10.0).roundToLong() / 10.0,
+                    unit = "kcal",
+                    isEstimated = true,
+                    sourceValue = servingKj.value,
+                    sourceUnit = "kJ"
+                )
+            }
+        }
+
+        if (servingGrams != null && servingGrams > 0.0) {
+            val sGrams = servingGrams
+            val keysToCheck = listOf("calories", "protein", "carbs", "fat", "saturatedFat", "transFat", "fiber", "sugar", "sodium")
 
             // 5b. Contextual Decimal Point Loss Recovery (e.g. 77g vs 7.7g)
             for (key in keysToCheck) {
@@ -958,6 +970,10 @@ class NutritionLabelParser {
                 ) {
                     val m = gramPattern.matcher(line.text)
                     while (m.find()) {
+                        // After a nutrient's name the grams are that nutrient's: "Amount per serving:
+                        // Fat 8g" or "Protein per serving 24 g" says nothing of the serving's weight,
+                        // and no later figure on the line can (audit of 13 Dec, BUG-002)
+                        if (NUTRIENT_WORD.containsMatchIn(line.text.substring(0, m.start()).lowercase(Locale.ROOT))) break
                         val gVal = servingNumber(m.group(1))
                         // Ignore 100g if it appears next to "per 100" or is the 100g column header
                         if (gVal == 100.0 && (t.contains("100g") || t.contains("100 g") || t.contains("100gm") || t.contains("per 100"))) {
