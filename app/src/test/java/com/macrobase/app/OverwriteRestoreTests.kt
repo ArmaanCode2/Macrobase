@@ -16,6 +16,7 @@ import com.macrobase.app.data.repository.basket.PersistentBasketRepository
 import com.macrobase.app.domain.model.BackupManifestDto
 import com.macrobase.app.domain.model.BackupRecordCountsDto
 import com.macrobase.app.domain.model.CalendarDaySummary
+import com.macrobase.app.domain.model.CustomFood
 import com.macrobase.app.domain.model.CustomFoodBackupDto
 import com.macrobase.app.domain.model.DailyNutritionSummary
 import com.macrobase.app.domain.model.DiaryEntry
@@ -33,7 +34,9 @@ import com.macrobase.app.domain.model.UserPreferencesBackupDto
 import com.macrobase.app.domain.model.basket.BasketItem
 import com.macrobase.app.domain.repository.DailyMacroAggregation
 import com.macrobase.app.domain.repository.DiaryRepository
+import com.macrobase.app.domain.usecase.basket.AddFoodToBasketUseCase
 import com.macrobase.app.domain.usecase.basket.CommitBasketUseCase
+import com.macrobase.app.domain.usecase.basket.CommitSingleBasketItemUseCase
 import com.macrobase.app.domain.usecase.basket.basketItemStillNamesItsFood
 import com.macrobase.app.testutil.MutableTestClock
 import kotlinx.coroutines.CoroutineScope
@@ -241,6 +244,36 @@ class OverwriteRestoreTests {
 
         assertEquals(0, logged)
         assertTrue(diary.entries.isEmpty())
+        assertTrue(reloaded.items.value.isEmpty())
+    }
+
+    // The backstop never holds back what the app stages now: the custom food as Food Detail and
+    // Search load it, a recipe as its Log to Diary builds it and a copied diary entry of the bar,
+    // through both commit paths, the second after the basket file is read back
+    @Test
+    fun foodsTheAppStagesNowAreLoggedThroughTheBackstop() = runBlocking {
+        val phone = phone("current")
+        val foods = FoodRepositoryImpl(NoCatalog, phone.db.customFoodDao())
+        val recipes = RecipeRepositoryImpl(phone.db)
+        val barId = foods.saveCustomFood(CustomFood(uuid = "oat-bar", name = "Oat bar", servingSize = 1.0, nutritionPerServing = Nutrition(200.0, 10.0, 20.0, 8.0)))
+        val opened = foods.getFoodById(barId)!!
+        val searched = foods.searchFoods("oat", 10).single()
+        val dalRow = recipes.createRecipe(Recipe(uuid = "dal", name = "Dal", servingsProduced = 2, ingredients = emptyList()))
+        val dal = recipes.getRecipeById(dalRow)!!.toFood()
+        val copied = opened.copy(uuid = "a-diary-entry", isSnapshot = true)
+        val serving = Serving(description = "1 serving", gramWeight = 0.0, isDefault = true)
+        val stage = AddFoodToBasketUseCase(phone.basket)
+        for (food in listOf(dal, opened, searched, copied)) stage(food, serving, 1.0, food.nutrition, today, MealType.LUNCH)
+        val diary = LoggedEntries()
+
+        CommitSingleBasketItemUseCase(phone.basket, diary, foods, recipes)(phone.basket.items.value.first().id).getOrThrow()
+        val reloaded = PersistentBasketRepository(phone.basketFile, CoroutineScope(Dispatchers.Unconfined))
+        assertEquals(3, reloaded.items.value.size)
+        val logged = CommitBasketUseCase(reloaded, diary, foods, recipes)().getOrThrow()
+
+        assertEquals(3, logged)
+        assertEquals(listOf("Dal", "Oat bar", "Oat bar", "Oat bar"), diary.entries.map { it.food.name })
+        assertEquals(listOf(dal.id, barId, barId, barId), diary.entries.map { it.food.id })
         assertTrue(reloaded.items.value.isEmpty())
     }
 

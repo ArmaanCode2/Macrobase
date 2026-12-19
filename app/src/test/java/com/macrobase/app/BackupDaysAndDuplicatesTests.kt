@@ -387,6 +387,27 @@ class BackupDuplicateRecordTests {
         }
     }
 
+    // The app's own path: the preview's data, already without the records left out, is what the
+    // restore gets. Their note shows once, and they still count as skipped
+    @Test
+    fun recordsLeftOutAtValidationAreNamedOnceAndCountedByTheRestore() = runBlocking {
+        val data = backup(diaryEntries = listOf(diary("d-1")), weights = listOf(WeightEntryBackupDto(1_790_000_000_000L, "x", 72.0, null, 1L)))
+        val bytes = ByteArrayOutputStream().also { BackupArchiveManager.createBackupArchive(data, it) }.toByteArray()
+        val read = BackupArchiveManager.extractAndValidateBackup(ByteArrayInputStream(bytes))
+        assertTrue(read.errorMessage, read.isValid)
+        assertEquals(1, read.backupData!!.leftOut.size)
+        assertTrue(read.backupData!!.weightEntries.isEmpty())
+
+        for (mode in listOf(ImportMode.OVERWRITE, ImportMode.MERGE)) {
+            val result = portability.importUserData(read.backupData!!, mode)
+
+            assertTrue(result.errorMessage, result.isSuccess)
+            assertEquals(1, Regex("Left out").findAll(result.message).count())
+            assertTrue(result.message, result.message.contains("weight.json record 1 (no readable date)"))
+            assertEquals(if (mode == ImportMode.OVERWRITE) 1 else 2, result.recordsSkipped)
+        }
+    }
+
     /** customFoods.json with one record per [names] entry, all with uuid "bar"; createdAt where given. */
     private fun customFoodsJson(vararg records: Pair<String, Long?>) = records.joinToString(",\n", prefix = "[\n", postfix = "\n]") { (name, createdAt) ->
         """  {"uuid": "bar", "name": "$name", "brand": null, "servingSize": 1.0, "servingUnit": "SERVING", "calories": 200.0, "proteinGrams": 10.0, "carbsGrams": 20.0, "fatGrams": 8.0${createdAt?.let { ", \"createdAt\": $it" } ?: ""}}"""
