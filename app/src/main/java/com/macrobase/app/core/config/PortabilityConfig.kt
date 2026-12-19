@@ -16,7 +16,9 @@ object PortabilityConfig {
     // 1.x ignore it, and older backups restore it as unknown.
     // 1.5.0: preferences.json also carries finishedDays, the days marked "Done logging". Additive:
     // apps reading 1.x ignore it, and older backups restore as no finished days.
-    const val BACKUP_FORMAT_VERSION = "1.5.0"
+    // 1.6.0: preferences.json also carries statsFinishedDaysOnly, the Stats "Finished days" switch.
+    // Additive: apps reading 1.x ignore it; an Overwrite from an older backup turns the switch off.
+    const val BACKUP_FORMAT_VERSION = "1.6.0"
     // The app that wrote the backup, shown on the import preview. Follows versionName in app/build.gradle.kts
     const val CURRENT_APP_VERSION = com.macrobase.app.BuildConfig.VERSION_NAME
     const val DATABASE_SCHEMA_VERSION = DatabaseConfig.USER_DATABASE_VERSION

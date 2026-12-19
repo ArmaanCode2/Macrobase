@@ -188,6 +188,9 @@ interface PreferencesRepository {
     fun observeStatsFinishedDaysOnly(): Flow<Boolean> = flowOf(false)
     suspend fun setStatsFinishedDaysOnly(finishedOnly: Boolean) {}
 
+    /** The Stats switch for a backup: fails when it cannot be read, never reports the default. */
+    suspend fun getStatsFinishedDaysOnlyForBackup(): Boolean = observeStatsFinishedDaysOnly().first()
+
     /**
      * Stats' view and ranges as last left, each by name; a choice never made is absent. View state:
      * not part of the profile, not in a backup, and left as it is by an import.

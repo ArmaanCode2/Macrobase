@@ -187,7 +187,8 @@ val repositoryModule = module {
     single<PortabilityRepository> {
         val context = get<Context>()
         val snapshots = get<SnapshotStore>()
-        PortabilityRepositoryImpl(get(), get(), get(), onUserDataChanged = {
+        // An Overwrite empties the basket: its food ids name rows the restore replaced (audit BUG-003)
+        PortabilityRepositoryImpl(get(), get(), get(), basketRepository = get(), onUserDataChanged = {
             // A restored backup replaces the data every saved figure was worked out from
             snapshots.clear()
             MacroBaseWidgetProvider.updateAllWidgets(context)

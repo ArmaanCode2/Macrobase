@@ -194,7 +194,9 @@ data class UserPreferencesBackupDto(
     val targetWeightKg: Double?,
     val dailyWaterGoalMl: Double,
     /** Format 1.5.0: ISO dates of the days marked "Done logging"; null in older backups. */
-    val finishedDays: List<String>? = null
+    val finishedDays: List<String>? = null,
+    /** Format 1.6.0: Stats counts finished days only; null in older backups (audit of 13 Dec, BUG-004). */
+    val statsFinishedDaysOnly: Boolean? = null
 )
 
 /**

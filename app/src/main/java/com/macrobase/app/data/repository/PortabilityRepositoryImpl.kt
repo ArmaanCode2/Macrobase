@@ -43,6 +43,8 @@ class PortabilityRepositoryImpl(
     private val userDatabase: UserDatabase,
     private val goalsRepository: GoalsRepository,
     private val preferencesRepository: PreferencesRepository,
+    /** The staged foods; an Overwrite empties it (audit of 13 Dec, BUG-003). Null leaves no basket to clear. */
+    private val basketRepository: com.macrobase.app.domain.repository.basket.BasketRepository? = null,
     /** Called once after a successful import; the app refreshes its home-screen widget (BUG-048). */
     private val onUserDataChanged: () -> Unit = {}
 ) : PortabilityRepository {
@@ -165,7 +167,9 @@ class PortabilityRepositoryImpl(
             currentWeightKg = currentPrefs.currentWeightKg,
             targetWeightKg = currentPrefs.targetWeightKg,
             dailyWaterGoalMl = currentPrefs.dailyWaterGoalMl,
-            finishedDays = preferencesRepository.getFinishedDaysForBackup().sorted().map { it.toString() }
+            finishedDays = preferencesRepository.getFinishedDaysForBackup().sorted().map { it.toString() },
+            // Format 1.6.0 (audit of 13 Dec, BUG-004)
+            statsFinishedDaysOnly = preferencesRepository.getStatsFinishedDaysOnlyForBackup()
         )
 
         val manifest = BackupManifestDto(
@@ -253,6 +257,12 @@ class PortabilityRepositoryImpl(
                     imported += waterEntities.size
                 }
 
+                // The staged foods name custom foods and recipes by the row ids just replaced: one
+                // logged now would point at nothing, or at another food that took its id. Emptied
+                // as soon as the transaction has committed, whatever the settings do next; a restore
+                // that rolled back never gets here (audit of 13 Dec, BUG-003)
+                basketRepository?.clearBasket()
+
                 // Restore Goals & Preferences as they were in the backup; a restore is not a
                 // strategy change, so nothing is scheduled for tomorrow (BUG-016)
                 val settingsNote = restoringSettings {
@@ -261,7 +271,13 @@ class PortabilityRepositoryImpl(
                         imported++
                     }
                     backupData.preferences?.let { p ->
-                        preferencesRepository.updatePreferences(p.toPreferences(preferencesRepository.getPreferences()))
+                        // The backup's profile over an empty one, not over this phone's: a height or
+                        // weight the backup does not have is none, not this phone's (audit of 13 Dec,
+                        // BUG-004). Every backup format writes all three, null when not set
+                        preferencesRepository.updatePreferences(p.toPreferences(UserPreferences()))
+                        // The Stats switch as the backup had it; one from before format 1.6.0 has
+                        // none, and its finished days replace this phone's, so it goes back to off
+                        preferencesRepository.setStatsFinishedDaysOnly(p.statsFinishedDaysOnly ?: false)
                         imported++
                     }
                     // The backup's finished days in place of this phone's; a backup from before
@@ -415,6 +431,8 @@ class PortabilityRepositoryImpl(
                             skipped++
                         } else {
                             preferencesRepository.updatePreferences(p.toPreferences(preferencesRepository.getPreferences()))
+                            // With the profile it fills, never over a kept one (audit of 13 Dec, BUG-004)
+                            p.statsFinishedDaysOnly?.let { preferencesRepository.setStatsFinishedDaysOnly(it) }
                             imported++
                         }
                     }
@@ -491,16 +509,20 @@ class PortabilityRepositoryImpl(
             }
         }.toSet()
 
-    /** The backup's profile fields over [current], so settings a backup does not carry are kept. */
-    private fun UserPreferencesBackupDto.toPreferences(current: UserPreferences) = current.copy(
+    /**
+     * The backup's profile fields over [base], so settings a backup does not carry are [base]'s.
+     * Overwrite passes an empty profile, so the backup's null height or weight stays null (audit of
+     * 13 Dec, BUG-004); Merge passes this phone's, which it writes only when none was saved.
+     * Saving null clears a stored value (BUG-028).
+     */
+    private fun UserPreferencesBackupDto.toPreferences(base: UserPreferences) = base.copy(
         firstName = firstName,
         lastName = lastName,
         timeZone = timeZone,
         unitSystem = try { UnitSystem.valueOf(unitSystem) } catch (e: Exception) { UnitSystem.METRIC },
-        // Saving null clears a stored value (BUG-028); a backup that lacks one keeps this device's
-        heightCm = heightCm ?: current.heightCm,
-        currentWeightKg = currentWeightKg ?: current.currentWeightKg,
-        targetWeightKg = targetWeightKg ?: current.targetWeightKg,
+        heightCm = heightCm ?: base.heightCm,
+        currentWeightKg = currentWeightKg ?: base.currentWeightKg,
+        targetWeightKg = targetWeightKg ?: base.targetWeightKg,
         dailyWaterGoalMl = dailyWaterGoalMl
     )
 

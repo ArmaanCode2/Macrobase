@@ -429,7 +429,8 @@ object BackupJsonSerializer {
   "currentWeightKg": ${prefs.currentWeightKg ?: "null"},
   "targetWeightKg": ${prefs.targetWeightKg ?: "null"},
   "dailyWaterGoalMl": ${prefs.dailyWaterGoalMl},
-  "finishedDays": ${prefs.finishedDays?.joinToString(", ", prefix = "[", postfix = "]") { "\"${escapeJson(it)}\"" } ?: "null"}
+  "finishedDays": ${prefs.finishedDays?.joinToString(", ", prefix = "[", postfix = "]") { "\"${escapeJson(it)}\"" } ?: "null"},
+  "statsFinishedDaysOnly": ${prefs.statsFinishedDaysOnly ?: "null"}
 }"""
     }
 
@@ -445,7 +446,9 @@ object BackupJsonSerializer {
             targetWeightKg = obj.getDouble("targetWeightKg"),
             dailyWaterGoalMl = obj.getDouble("dailyWaterGoalMl") ?: 2500.0,
             // Format 1.5.0; absent (null) in older backups, which restore as no finished days
-            finishedDays = obj.getArray("finishedDays")?.mapNotNull { it as? String }
+            finishedDays = obj.getArray("finishedDays")?.mapNotNull { it as? String },
+            // Format 1.6.0; absent (null) in older backups (audit of 13 Dec, BUG-004)
+            statsFinishedDaysOnly = obj.getBoolean("statsFinishedDaysOnly")
         )
     }
 

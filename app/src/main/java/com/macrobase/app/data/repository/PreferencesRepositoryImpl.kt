@@ -172,6 +172,10 @@ class PreferencesRepositoryImpl(
         store.edit { it[Keys.STATS_FINISHED_DAYS_ONLY] = finishedOnly }
     }
 
+    // A backup holds the stored switch or fails, as for the profile (BUG-053)
+    override suspend fun getStatsFinishedDaysOnlyForBackup(): Boolean =
+        store.data.map { it[Keys.STATS_FINISHED_DAYS_ONLY] ?: false }.first()
+
     // Read once when Stats opens; an unreadable file reads as nothing remembered (BUG-053). Not in
     // a backup: the export writes the profile field by field, and an import writes only those
     override suspend fun getStatsChoices(): Map<StatsChoice, String> {
