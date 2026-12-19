@@ -152,7 +152,7 @@ internal fun RankHistoryTab(state: RankHistoryUiState, onSelectInterval: (RankHi
         }
     ) {
         when {
-            state.isLoading -> StatsMessagePanel(text = "Working out your rank history...")
+            state.isLoading -> StatsFirstLoad()
             !state.hasRank -> StatsMessagePanel(text = "Log 7 days to get your first rank.")
             else -> RankHistoryContent(state)
         }

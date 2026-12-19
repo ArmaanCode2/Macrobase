@@ -1,5 +1,10 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.designsystem.components.rememberReducedMotion
+import androidx.compose.animation.AnimatedContent
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.SharedFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.macrobase.app.feature.weight.weightSummary
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
@@ -195,7 +200,17 @@ data class StatisticsUiState(
     val finishedDaysOnly: Boolean = false,
     val isLoading: Boolean = false,
     /** The day these figures were worked out on: its bar on the calories chart is still in progress. */
-    val today: LocalDate = LocalDate.now()
+    val today: LocalDate = LocalDate.now(),
+    // The chips as tapped: lit at once, before the figures they ask for arrive
+    val chosenWeightInterval: WeightTimeInterval = WeightTimeInterval.LAST_30_DAYS,
+    val chosenConsistencyInterval: ConsistencyInterval = ConsistencyInterval.DAYS_30,
+    val chosenMacroInterval: MacroInterval = MacroInterval.DAYS_30,
+    /** The Logged days / Finished days switch as last set, ahead of the averages for it. */
+    val chosenFinishedDaysOnly: Boolean = false,
+    // A view's figures are of another range or switch than chosen: they show dimmed until the new ones arrive
+    val weightReloading: Boolean = false,
+    val consistencyReloading: Boolean = false,
+    val macroReloading: Boolean = false
 )
 
 /** The Averages view's text when no day counts. */
@@ -241,10 +256,10 @@ class StatisticsViewModel(
     val writes = SafeWrites(viewModelScope)
 
     /**
-     * The figures behind the Weight, Consistency and Averages views. The chosen view is not part of
-     * this, so switching views neither restarts these queries nor waits for them.
+     * The ranges and the switch as chosen, worked out to days: what the figures are asked for. The
+     * chosen view is not part of this, so switching views neither restarts the queries nor waits for them.
      */
-    private val statsData: StateFlow<StatisticsUiState> = combine(
+    private val requested: SharedFlow<StatsParams> = combine(
         combine(_weightInterval, _weightCustomFrom, _weightCustomTo) { wInt, wFrom, wTo -> Triple(wInt, wFrom, wTo) },
         combine(_consistencyInterval, _macroInterval) { cInt, mInt -> cInt to mInt },
         preferencesRepository.observeStatsFinishedDaysOnly().distinctUntilChanged(),
@@ -261,7 +276,10 @@ class StatisticsViewModel(
         val mFrom = windowStart(lastEndedDay, mInt.days)
 
         StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly, today)
-    }.flatMapLatest { p ->
+    }.distinctUntilChanged().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+
+    /** The figures behind the Weight, Consistency and Averages views, each with the request it answers. */
+    private val loaded: Flow<LoadedStats?> = requested.flatMapLatest { p ->
         combine(
             // Every weigh-in up to the range's end, for the trend, as the Weight screen reads them
             getStatisticsUseCase.observeWeightStatistics(WEIGHT_HISTORY_START, p.weightTo),
@@ -269,7 +287,7 @@ class StatisticsViewModel(
             macroAverages(p),
             preferencesRepository.observePreferences()
         ) { weightHistory, consistencyStats, macroStats, prefs ->
-            StatisticsUiState(
+            LoadedStats(p, StatisticsUiState(
                 weightInterval = p.wInt,
                 weightFromDate = p.weightFrom,
                 weightToDate = p.weightTo,
@@ -284,21 +302,45 @@ class StatisticsViewModel(
                 finishedDaysOnly = p.finishedOnly,
                 isLoading = false,
                 today = p.today
-            )
+            ))
         }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = StatisticsUiState(isLoading = true)
-    )
+    }
 
-    /** The figures with the chosen view: a view change shows at once, over the figures already loaded. */
-    val uiState: StateFlow<StatisticsUiState> = combine(statsData, _selectedTab) { data, tab -> data.copy(selectedTab = tab) }
+    /**
+     * The figures with the chosen view and chips: a view change shows at once, over the figures
+     * already loaded, and a range chip lights on the tap while the figures of the old range stay
+     * until the new ones arrive ([shownStats]).
+     */
+    val uiState: StateFlow<StatisticsUiState> = combine(requested, loaded.onStart { emit(null) }, _selectedTab) { p, figures, tab ->
+        shownStats(p, figures, tab)
+    }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = StatisticsUiState(isLoading = true)
         )
+
+    /** Figures and the request they answer. */
+    private class LoadedStats(val params: StatsParams, val state: StatisticsUiState)
+
+    /**
+     * What the screen shows for the request [p]: the last [figures] (the first-load state until there
+     * are any), the chips as [p] chose them, and which views' figures answer another request than [p].
+     */
+    private fun shownStats(p: StatsParams, figures: LoadedStats?, tab: Int): StatisticsUiState {
+        val shown = figures?.state ?: StatisticsUiState(isLoading = true)
+        val answered = figures?.params
+        return shown.copy(
+            selectedTab = tab,
+            chosenWeightInterval = p.wInt,
+            chosenConsistencyInterval = p.cInt,
+            chosenMacroInterval = p.mInt,
+            chosenFinishedDaysOnly = p.finishedOnly,
+            weightReloading = answered != null && answered.weightRange != p.weightRange,
+            consistencyReloading = answered != null && answered.consistencyRange != p.consistencyRange,
+            macroReloading = answered != null && answered.macroRange != p.macroRange
+        )
+    }
 
     private data class StatsParams(
         val wInt: WeightTimeInterval,
@@ -312,7 +354,11 @@ class StatisticsViewModel(
         val mTo: LocalDate,
         val finishedOnly: Boolean,
         val today: LocalDate
-    )
+    ) {
+        val weightRange get() = listOf(wInt, weightFrom, weightTo, today)
+        val consistencyRange get() = listOf(cInt, cFrom, cTo)
+        val macroRange get() = listOf(mInt, mFrom, mTo, finishedOnly)
+    }
 
     /**
      * The averages for [p]: over every logged day, or over the finished ones only. A day marked
@@ -387,9 +433,11 @@ class StatisticsViewModel(
      * The Patterns view: the 28 days up to yesterday, every logged day or the finished ones as the
      * Averages switch says. Worked out only while the view collects this.
      */
-    val patterns: StateFlow<PatternsUiState> = preferencesRepository.observeStatsFinishedDaysOnly()
-        .distinctUntilChanged()
-        .flatMapLatest { finishedOnly ->
+    val patterns: StateFlow<PatternsUiState> = run {
+        val chosen = preferencesRepository.observeStatsFinishedDaysOnly()
+            .distinctUntilChanged()
+            .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+        val loadedPatterns: Flow<PatternsUiState?> = chosen.flatMapLatest { finishedOnly ->
             val to = LocalDate.now(clock).minusDays(1)
             val from = windowStart(to, PatternsConfig.WINDOW_DAYS)
             val countedDays: Flow<Set<LocalDate>?> = if (finishedOnly) finishedDaysIn(from, to) else flowOf(null)
@@ -397,6 +445,14 @@ class StatisticsViewModel(
                 .flatMapLatest { days -> getStatisticsUseCase.observePatterns(from, to, days) }
                 .map { report -> PatternsUiState(finishedDaysOnly = finishedOnly, report = report, isLoading = false) }
         }
+        // The switch lights as set; the report of the other setting stays, dimmed, until the new one arrives
+        combine(chosen, loadedPatterns.onStart { emit(null) }) { finishedOnly, shown ->
+            (shown ?: PatternsUiState()).copy(
+                chosenFinishedDaysOnly = finishedOnly,
+                isReloading = shown != null && shown.finishedDaysOnly != finishedOnly
+            )
+        }
+    }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -422,6 +478,9 @@ fun StatisticsScreen(
     // Collected only while visible, so coming back after midnight reads the new day (BUG-033)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val calendarUiState by calendarViewModel.uiState.collectAsStateWithLifecycle()
+    // The month as tapped, ahead of its days
+    val chosenMonth by calendarViewModel.displayedYearMonth.collectAsStateWithLifecycle()
+    val reducedMotion = rememberReducedMotion()
 
     // The views sit in the dock's switch; the chosen one stays in the ViewModel
     DeclareDockViews(
@@ -442,27 +501,29 @@ fun StatisticsScreen(
         onPauseOrDispose { }
     }
 
-    // Each view scrolls on its own, under the header and behind the dock, and ends clear of the dock
+    // Each view scrolls on its own, under the header and behind the dock, and ends clear of the dock.
+    // Switching views cross-fades; each view shows its own figures loading in one look (StatsLoading.kt)
     Box(modifier = modifier.fillMaxSize()) {
-        when (uiState.selectedTab) {
-            0 -> FoodLoggingCalendar(
-                uiState = calendarUiState,
-                onPreviousMonth = { calendarViewModel.onPreviousMonth() },
-                onNextMonth = { calendarViewModel.onNextMonth() },
-                onDateClick = onDateClick
-            )
-            // Until the first figures arrive, a spinner (after a moment) instead of "no data"
-            1, 2, 3 -> if (uiState.isLoading) {
-                MbDelayedProgress(modifier = Modifier.fillMaxSize())
-            } else {
-                when (uiState.selectedTab) {
-                    1 -> WeightStatsTab(uiState = uiState, viewModel = viewModel)
-                    2 -> NutritionConsistencyTab(uiState = uiState, viewModel = viewModel, onDateClick = onDateClick)
-                    else -> MacroAveragesTab(uiState = uiState, viewModel = viewModel)
-                }
+        AnimatedContent(
+            targetState = uiState.selectedTab,
+            transitionSpec = statsViewTransition(reducedMotion),
+            modifier = Modifier.fillMaxSize(),
+            label = "statsView"
+        ) { tab ->
+            when (tab) {
+                0 -> FoodLoggingCalendar(
+                    uiState = calendarUiState,
+                    onPreviousMonth = { calendarViewModel.onPreviousMonth() },
+                    onNextMonth = { calendarViewModel.onNextMonth() },
+                    onDateClick = onDateClick,
+                    chosenMonth = chosenMonth
+                )
+                1 -> WeightStatsTab(uiState = uiState, viewModel = viewModel)
+                2 -> NutritionConsistencyTab(uiState = uiState, viewModel = viewModel, onDateClick = onDateClick)
+                3 -> MacroAveragesTab(uiState = uiState, viewModel = viewModel)
+                4 -> PatternsTabRoute(viewModel = viewModel)
+                5 -> RankHistoryTabRoute(viewModel = viewModel)
             }
-            4 -> PatternsTabRoute(viewModel = viewModel)
-            5 -> RankHistoryTabRoute(viewModel = viewModel)
         }
     }
 
@@ -472,11 +533,13 @@ fun StatisticsScreen(
 /**
  * One statistics view: its range chips in a row that scrolls sideways to the screen edges, then
  * its sections at the 16 dp side margin. It reports its scroll to the header and leaves room at
- * the end so the last section clears the dock.
+ * the end so the last section clears the dock. While [reloading], the sections (not the chips)
+ * dim until the new figures arrive ([statsReloading]).
  */
 @Composable
 internal fun StatsPage(
     chips: @Composable RowScope.() -> Unit,
+    reloading: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scrollState = rememberScrollState()
@@ -497,6 +560,7 @@ internal fun StatsPage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .statsReloading(reloading)
                 .padding(horizontal = AppSpacing.screenMargin),
             content = content
         )
@@ -557,12 +621,17 @@ private fun WeightStatsTab(
             WeightTimeInterval.entries.forEach { interval ->
                 MbChip(
                     text = weightIntervalChipLabel(interval),
-                    selected = uiState.weightInterval == interval,
+                    selected = uiState.chosenWeightInterval == interval,
                     onClick = { viewModel.onSelectWeightInterval(interval) }
                 )
             }
-        }
+        },
+        reloading = uiState.weightReloading
     ) {
+        if (uiState.isLoading) {
+            StatsFirstLoad()
+            return@StatsPage
+        }
         StatsSectionHeading(text = "Weight graph")
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -696,12 +765,17 @@ private fun NutritionConsistencyTab(
             ConsistencyInterval.entries.forEach { interval ->
                 MbChip(
                     text = interval.label,
-                    selected = uiState.consistencyInterval == interval,
+                    selected = uiState.chosenConsistencyInterval == interval,
                     onClick = { viewModel.onSelectConsistencyInterval(interval) }
                 )
             }
-        }
+        },
+        reloading = uiState.consistencyReloading
     ) {
+        if (uiState.isLoading) {
+            StatsFirstLoad()
+            return@StatsPage
+        }
         StatsSectionHeading(text = "Days logged")
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -1072,7 +1146,7 @@ private fun MacroAveragesTab(
             MacroInterval.entries.forEach { interval ->
                 MbChip(
                     text = interval.label,
-                    selected = uiState.macroInterval == interval,
+                    selected = uiState.chosenMacroInterval == interval,
                     onClick = { viewModel.onSelectMacroInterval(interval) }
                 )
             }
@@ -1085,133 +1159,138 @@ private fun MacroAveragesTab(
         ) {
             MbChip(
                 text = "Logged days",
-                selected = !uiState.finishedDaysOnly,
+                selected = !uiState.chosenFinishedDaysOnly,
                 onClick = { viewModel.onSetFinishedDaysOnly(false) }
             )
             MbChip(
                 text = "Finished days",
-                selected = uiState.finishedDaysOnly,
+                selected = uiState.chosenFinishedDaysOnly,
                 onClick = { viewModel.onSetFinishedDaysOnly(true) }
             )
         }
         Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
 
-        if (stats == null || !stats.hasSufficientData) {
-            StatsMessagePanel(text = averagesEmptyMessage(uiState.finishedDaysOnly))
-        } else {
-            val dayKind = if (uiState.finishedDaysOnly) "finished" else "logged"
-            // 1. Average daily intake
-            StatsSectionHeading(text = "Daily intake averages")
-            Text(
-                text = "Based on ${stats.loggedDaysCount} $dayKind ${if (stats.loggedDaysCount == 1) "day" else "days"}; today counts once it ends",
-                style = StatsNoteStyle,
-                color = AppColors.TextSecondary,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            MbPanel(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = statsWholeNumber(stats.averageCalories),
-                        style = AppTypography.BigStat,
-                        color = AppColors.TextPrimary,
-                        modifier = Modifier.alignByBaseline()
-                    )
-                    Text(
-                        text = "kcal / day",
-                        style = AppTypography.HeroUnit,
-                        modifier = Modifier
-                            .alignByBaseline()
-                            .padding(start = 8.dp)
-                    )
-                }
-                // The average against the target of those same days
-                if (stats.targetCalories > 0.0) {
-                    Text(
-                        text = "Target ${statsWholeNumber(stats.targetCalories)} kcal, " +
-                            averageAgainstTargetText(stats.averageCalories, stats.targetCalories),
-                        // The macro labels' style, so the panel gains no text style of its own
-                        style = AppTypography.Caption,
-                        color = AppColors.TextSecondary,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
-                ) {
-                    MacroAverageValue(
-                        name = "Protein",
-                        value = "${stats.averageProteinGrams.roundToInt()} g",
-                        note = averageTargetGramsText(stats.targetCalories, stats.targetProteinPercent, NutritionStandardConfig.CALORIES_PER_GRAM_PROTEIN),
-                        color = AppColors.MacroProtein,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MacroAverageValue(
-                        name = "Carbs",
-                        value = "${stats.averageCarbsGrams.roundToInt()} g",
-                        note = averageTargetGramsText(stats.targetCalories, stats.targetCarbsPercent, NutritionStandardConfig.CALORIES_PER_GRAM_CARB),
-                        color = AppColors.MacroCarbs,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MacroAverageValue(
-                        name = "Fat",
-                        value = "${stats.averageFatGrams.roundToInt()} g",
-                        note = averageTargetGramsText(stats.targetCalories, stats.targetFatPercent, NutritionStandardConfig.CALORIES_PER_GRAM_FAT),
-                        color = AppColors.MacroFat,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
-
-            // 2. Actual against target macro distribution
-            StatsSectionHeading(text = "Macro distribution (actual vs target)")
-            Spacer(modifier = Modifier.height(10.dp))
-
-            MbPanel(modifier = Modifier.fillMaxWidth()) {
-                Text(text = "Actual consumed ratio", style = AppTypography.Body2, color = AppColors.TextSecondary)
-                Spacer(modifier = Modifier.height(6.dp))
-                MacroSplitBar(
-                    proteinPercent = stats.actualProteinPercent,
-                    carbsPercent = stats.actualCarbsPercent,
-                    fatPercent = stats.actualFatPercent
+        // The figures dim while the averages of another range or switch load; the switch above stays as it is
+        Column(modifier = Modifier.statsReloading(uiState.macroReloading)) {
+            if (uiState.isLoading) {
+                StatsFirstLoad()
+            } else if (stats == null || !stats.hasSufficientData) {
+                StatsMessagePanel(text = averagesEmptyMessage(uiState.finishedDaysOnly))
+            } else {
+                val dayKind = if (uiState.finishedDaysOnly) "finished" else "logged"
+                // 1. Average daily intake
+                StatsSectionHeading(text = "Daily intake averages")
+                Text(
+                    text = "Based on ${stats.loggedDaysCount} $dayKind ${if (stats.loggedDaysCount == 1) "day" else "days"}; today counts once it ends",
+                    style = StatsNoteStyle,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
+                Spacer(modifier = Modifier.height(10.dp))
 
-                Spacer(modifier = Modifier.height(14.dp))
+                MbPanel(modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = statsWholeNumber(stats.averageCalories),
+                            style = AppTypography.BigStat,
+                            color = AppColors.TextPrimary,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                        Text(
+                            text = "kcal / day",
+                            style = AppTypography.HeroUnit,
+                            modifier = Modifier
+                                .alignByBaseline()
+                                .padding(start = 8.dp)
+                        )
+                    }
+                    // The average against the target of those same days
+                    if (stats.targetCalories > 0.0) {
+                        Text(
+                            text = "Target ${statsWholeNumber(stats.targetCalories)} kcal, " +
+                                averageAgainstTargetText(stats.averageCalories, stats.targetCalories),
+                            // The macro labels' style, so the panel gains no text style of its own
+                            style = AppTypography.Caption,
+                            color = AppColors.TextSecondary,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
+                    ) {
+                        MacroAverageValue(
+                            name = "Protein",
+                            value = "${stats.averageProteinGrams.roundToInt()} g",
+                            note = averageTargetGramsText(stats.targetCalories, stats.targetProteinPercent, NutritionStandardConfig.CALORIES_PER_GRAM_PROTEIN),
+                            color = AppColors.MacroProtein,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MacroAverageValue(
+                            name = "Carbs",
+                            value = "${stats.averageCarbsGrams.roundToInt()} g",
+                            note = averageTargetGramsText(stats.targetCalories, stats.targetCarbsPercent, NutritionStandardConfig.CALORIES_PER_GRAM_CARB),
+                            color = AppColors.MacroCarbs,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MacroAverageValue(
+                            name = "Fat",
+                            value = "${stats.averageFatGrams.roundToInt()} g",
+                            note = averageTargetGramsText(stats.targetCalories, stats.targetFatPercent, NutritionStandardConfig.CALORIES_PER_GRAM_FAT),
+                            color = AppColors.MacroFat,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
-                Text(text = "Target ratio", style = AppTypography.Body2, color = AppColors.TextSecondary)
-                Spacer(modifier = Modifier.height(6.dp))
-                MacroSplitBar(
-                    proteinPercent = stats.targetProteinPercent,
-                    carbsPercent = stats.targetCarbsPercent,
-                    fatPercent = stats.targetFatPercent
-                )
+                Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
 
-                HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(vertical = 14.dp))
+                // 2. Actual against target macro distribution
+                StatsSectionHeading(text = "Macro distribution (actual vs target)")
+                Spacer(modifier = Modifier.height(10.dp))
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MacroComparisonRow(
-                        name = "Protein",
-                        color = AppColors.MacroProtein,
-                        actualPercent = stats.actualProteinPercent,
-                        targetPercent = stats.targetProteinPercent
+                MbPanel(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = "Actual consumed ratio", style = AppTypography.Body2, color = AppColors.TextSecondary)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    MacroSplitBar(
+                        proteinPercent = stats.actualProteinPercent,
+                        carbsPercent = stats.actualCarbsPercent,
+                        fatPercent = stats.actualFatPercent
                     )
-                    MacroComparisonRow(
-                        name = "Carbs",
-                        color = AppColors.MacroCarbs,
-                        actualPercent = stats.actualCarbsPercent,
-                        targetPercent = stats.targetCarbsPercent
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(text = "Target ratio", style = AppTypography.Body2, color = AppColors.TextSecondary)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    MacroSplitBar(
+                        proteinPercent = stats.targetProteinPercent,
+                        carbsPercent = stats.targetCarbsPercent,
+                        fatPercent = stats.targetFatPercent
                     )
-                    MacroComparisonRow(
-                        name = "Fat",
-                        color = AppColors.MacroFat,
-                        actualPercent = stats.actualFatPercent,
-                        targetPercent = stats.targetFatPercent
-                    )
+
+                    HorizontalDivider(color = AppColors.Divider, modifier = Modifier.padding(vertical = 14.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MacroComparisonRow(
+                            name = "Protein",
+                            color = AppColors.MacroProtein,
+                            actualPercent = stats.actualProteinPercent,
+                            targetPercent = stats.targetProteinPercent
+                        )
+                        MacroComparisonRow(
+                            name = "Carbs",
+                            color = AppColors.MacroCarbs,
+                            actualPercent = stats.actualCarbsPercent,
+                            targetPercent = stats.targetCarbsPercent
+                        )
+                        MacroComparisonRow(
+                            name = "Fat",
+                            color = AppColors.MacroFat,
+                            actualPercent = stats.actualFatPercent,
+                            targetPercent = stats.targetFatPercent
+                        )
+                    }
                 }
             }
         }

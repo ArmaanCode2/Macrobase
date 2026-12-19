@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.calendar
 
+import com.macrobase.app.feature.statistics.statsReloading
 import com.macrobase.app.core.util.AppDates
 import kotlinx.coroutines.flow.combine
 import androidx.compose.foundation.background
@@ -308,6 +309,8 @@ private val CalendarCellGap = 6.dp
  * month's summary and the hint. A sideways swipe on the days changes the month, and tapping a day
  * of the month opens it. The content scrolls under the pinned header and ends clear of the dock.
  * [showTitle] shows the "Food logging calendar" heading, for a screen whose header names it otherwise.
+ * [chosenMonth], when given, is the month as last asked for: the header names it at once, and the
+ * days of the month before stay, dimmed, until its own arrive.
  */
 @Composable
 fun FoodLoggingCalendar(
@@ -316,7 +319,8 @@ fun FoodLoggingCalendar(
     onNextMonth: () -> Unit,
     onDateClick: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
-    showTitle: Boolean = true
+    showTitle: Boolean = true,
+    chosenMonth: YearMonth? = null
 ) {
     val scrollState = rememberScrollState()
     ReportContentScrolled(scrollState.rememberIsScrolled())
@@ -340,7 +344,7 @@ fun FoodLoggingCalendar(
 
         // 1. The month and its arrows (not part of the swipe area)
         CalendarMonthHeader(
-            yearMonth = uiState.displayedYearMonth,
+            yearMonth = chosenMonth ?: uiState.displayedYearMonth,
             onPreviousMonth = onPreviousMonth,
             onNextMonth = onNextMonth
         )
@@ -355,6 +359,7 @@ fun FoodLoggingCalendar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .statsReloading(chosenMonth != null && chosenMonth != uiState.displayedYearMonth)
                 .pointerInput(uiState.displayedYearMonth) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragOffsetX = 0f },

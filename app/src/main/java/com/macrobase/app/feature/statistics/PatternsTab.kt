@@ -38,7 +38,11 @@ data class PatternsUiState(
     /** True when only the days marked "Done logging" count, as on the Averages view. */
     val finishedDaysOnly: Boolean = false,
     val report: PatternsReport? = null,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    /** The switch as last set, ahead of the report for it. */
+    val chosenFinishedDaysOnly: Boolean = finishedDaysOnly,
+    /** The report is of the other setting than chosen: it shows dimmed until the new one arrives. */
+    val isReloading: Boolean = false
 )
 
 /** One finding as a plain sentence, such as "Saturdays run 22% above your average: 2,450 vs 2,010 kcal." */
@@ -94,19 +98,20 @@ internal fun PatternsTab(state: PatternsUiState, onSetFinishedDaysOnly: (Boolean
         chips = {
             MbChip(
                 text = "Logged days",
-                selected = !state.finishedDaysOnly,
+                selected = !state.chosenFinishedDaysOnly,
                 onClick = { onSetFinishedDaysOnly(false) }
             )
             MbChip(
                 text = "Finished days",
-                selected = state.finishedDaysOnly,
+                selected = state.chosenFinishedDaysOnly,
                 onClick = { onSetFinishedDaysOnly(true) }
             )
-        }
+        },
+        reloading = state.isReloading
     ) {
         val report = state.report
         when {
-            state.isLoading || report == null -> StatsMessagePanel(text = "Looking for patterns...")
+            state.isLoading || report == null -> StatsFirstLoad()
             report.daysNeeded > 0 -> StatsMessagePanel(text = patternsNeedMoreText(report.daysNeeded, state.finishedDaysOnly))
             report.findings.isEmpty() -> StatsMessagePanel(text = "Nothing stands out in the last ${PatternsConfig.WINDOW_DAYS} days.")
             else -> PatternsContent(report = report, finishedDaysOnly = state.finishedDaysOnly)
