@@ -17,6 +17,7 @@ import com.macrobase.app.domain.model.DailyNutritionSummary
 import com.macrobase.app.domain.model.Goal
 import com.macrobase.app.domain.repository.DiaryRepository
 import com.macrobase.app.domain.repository.GoalsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,25 +68,33 @@ class MacroBaseWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.widget_macrobase)
         val today = LocalDate.now()
 
-        // 1. Safe dependency lookup via Koin
-        var summary: DailyNutritionSummary? = null
-        var goal = Goal()
-        try {
+        // 1. Today's figures, through Koin; null when they cannot be read
+        val figures = try {
             val koin = GlobalContext.getOrNull()
-            val diaryRepo = koin?.getOrNull<DiaryRepository>()
-            val goalsRepo = koin?.getOrNull<GoalsRepository>()
-
-            summary = diaryRepo?.getDiaryForDate(today)
-            goal = goalsRepo?.observeGoals()?.first() ?: Goal()
-        } catch (e: Throwable) {
-            Log.w("MacroBaseWidget", "Could not fetch data for widget, using defaults", e)
+            readWidgetFigures(koin?.getOrNull<DiaryRepository>(), koin?.getOrNull<GoalsRepository>(), today)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("MacroBaseWidget", "Could not reach the repositories; the widget keeps what it shows", e)
+            null
         }
+        if (figures == null) {
+            // Nothing is drawn over the figures and the date on screen: a midnight refresh that
+            // failed must not put yesterday's totals under today's date, nor zeros under any. Only
+            // the tap is set again, merged into what the widget shows (audit of 13 Dec, BUG-008).
+            // A widget that never had a full update keeps its layout until the next read works
+            views.setOnClickPendingIntent(R.id.widget_root, openTodayIntent(context))
+            appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views)
+            return
+        }
+        val summary = figures.summary
+        val goal = figures.goal
 
         // 2. Format Date
         views.setTextViewText(R.id.tv_widget_date, AppDates.weekdayAndDay(today, today))
 
         // 3. Dynamic Calorie Intake & Status Calculation
-        val intake = summary?.totalCaloriesIntake ?: 0.0
+        val intake = summary.totalCaloriesIntake
         val targetCal = goal.dailyCalorieGoal
         val (statusText, statusColor) = widgetCalorieStatus(intake, targetCal)
         views.setTextViewText(R.id.tv_widget_intake, "${wholeNumber(intake)} kcal intake")
@@ -100,9 +109,9 @@ class MacroBaseWidgetProvider : AppWidgetProvider() {
         views.setTextViewText(R.id.tv_widget_percentage, "$pct%")
 
         // 5. Macronutrients Text with Protein Goal Indicator
-        val pIntake = summary?.totalProteinGrams ?: 0.0
-        val cIntake = summary?.totalCarbsGrams ?: 0.0
-        val fIntake = summary?.totalFatGrams ?: 0.0
+        val pIntake = summary.totalProteinGrams
+        val cIntake = summary.totalCarbsGrams
+        val fIntake = summary.totalFatGrams
 
         val pGoal = goal.proteinGrams
         val cGoal = goal.carbGrams
@@ -123,22 +132,26 @@ class MacroBaseWidgetProvider : AppWidgetProvider() {
         views.setTextViewText(R.id.tv_widget_macros, macrosText)
 
         // 6. Root Click Action: Opens MainActivity on today's dashboard
+        views.setOnClickPendingIntent(R.id.widget_root, openTodayIntent(context))
+
+        // 7. Commit update
+        appWidgetManager.updateAppWidget(appWidgetId, views)
+    }
+
+    /** Opens MainActivity on today's dashboard. */
+    private fun openTodayIntent(context: Context): PendingIntent {
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_WIDGET_OPEN_TODAY
             // With SINGLE_TOP the running activity gets onNewIntent instead of being recreated;
             // CLEAR_TOP closes anything opened above it, such as a file picker (BUG-030)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        val pendingAppIntent = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             context,
             1001,
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        views.setOnClickPendingIntent(R.id.widget_root, pendingAppIntent)
-
-        // 7. Commit update
-        appWidgetManager.updateAppWidget(appWidgetId, views)
     }
 
     companion object {
@@ -199,6 +212,27 @@ class MacroBaseWidgetProvider : AppWidgetProvider() {
                 }
             }
         }
+    }
+}
+
+/** What the widget draws: the day's totals and the user's goal. */
+internal data class WidgetFigures(val summary: DailyNutritionSummary, val goal: Goal)
+
+/**
+ * Today's totals and goal, or null when they cannot be read: Koin not started yet, a repository it
+ * does not have, or a read that failed (audit of 13 Dec, BUG-008). Then the widget keeps what it
+ * shows; it used to draw 0 kcal against a made-up 2,000 kcal goal over the real figures. An empty
+ * day is figures (0 kcal is then true). A cancelled read is not swallowed.
+ */
+internal suspend fun readWidgetFigures(diary: DiaryRepository?, goals: GoalsRepository?, today: LocalDate): WidgetFigures? {
+    if (diary == null || goals == null) return null
+    return try {
+        WidgetFigures(summary = diary.getDiaryForDate(today), goal = goals.observeGoals().first())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("MacroBaseWidget", "Could not read today's figures; the widget keeps what it shows", e)
+        null
     }
 }
 
