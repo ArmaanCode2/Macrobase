@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.statistics
 
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.CancellationException
+import com.macrobase.app.domain.model.StatsChoice
 import androidx.compose.runtime.CompositionLocalProvider
 import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
@@ -256,11 +260,69 @@ class StatisticsViewModel(
     /** Saving the Averages switch, and its message if that fails. */
     val writes = SafeWrites(viewModelScope)
 
+    private val _choicesRestored = MutableStateFlow(false)
+
     /**
-     * The ranges and the switch as chosen, worked out to days: what the figures are asked for. The
-     * chosen view is not part of this, so switching views neither restarts the queries nor waits for them.
+     * True once the view and ranges Stats was last left on are back ([restoreChoices]). Until then
+     * the screen shows nothing and nothing is asked for, so it never flashes the defaults first.
      */
-    private val requested: SharedFlow<StatsParams> = combine(
+    val choicesRestored: StateFlow<Boolean> = _choicesRestored.asStateFlow()
+
+    /** A choice made before the remembered ones were read: they then do not overwrite it. */
+    private var choseBeforeRestore = false
+
+    init {
+        restoreChoices()
+    }
+
+    /**
+     * Puts back the view and the three ranges Stats was last left on, read once. A name the app no
+     * longer knows, an unreadable file, or a custom weight range (its dates are not kept) gives the
+     * default ([restoredStatsChoices]).
+     */
+    private fun restoreChoices() {
+        viewModelScope.launch {
+            try {
+                val saved = try {
+                    preferencesRepository.getStatsChoices()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    emptyMap()
+                }
+                if (!choseBeforeRestore) {
+                    val restored = restoredStatsChoices(saved)
+                    _selectedTab.value = restored.view
+                    _weightInterval.value = restored.weightInterval
+                    _consistencyInterval.value = restored.consistencyInterval
+                    _macroInterval.value = restored.macroInterval
+                }
+            } finally {
+                _choicesRestored.value = true
+            }
+        }
+    }
+
+    /** Remembers [value] for [choice], quietly: a view choice that is not kept is no reason for a message. */
+    private fun keepChoice(choice: StatsChoice, value: String) {
+        if (!_choicesRestored.value) choseBeforeRestore = true
+        viewModelScope.launch {
+            try {
+                preferencesRepository.setStatsChoice(choice, value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Stats opens on the default next time; nothing else depends on it
+            }
+        }
+    }
+
+    /**
+     * The ranges and the switch as chosen, worked out to days: what the figures are asked for, once
+     * the remembered choices are back. The chosen view is not part of this, so switching views
+     * neither restarts the queries nor waits for them.
+     */
+    private val requested: SharedFlow<StatsParams> = _choicesRestored.filter { it }.take(1).flatMapLatest { combine(
         combine(_weightInterval, _weightCustomFrom, _weightCustomTo) { wInt, wFrom, wTo -> Triple(wInt, wFrom, wTo) },
         combine(_consistencyInterval, _macroInterval) { cInt, mInt -> cInt to mInt },
         preferencesRepository.observeStatsFinishedDaysOnly().distinctUntilChanged(),
@@ -277,7 +339,7 @@ class StatisticsViewModel(
         val mFrom = windowStart(lastEndedDay, mInt.days)
 
         StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly, today)
-    }.distinctUntilChanged().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+    } }.distinctUntilChanged().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     /** The figures behind the Weight, Consistency and Averages views, each with the request it answers. */
     private val loaded: Flow<LoadedStats?> = requested.flatMapLatest { p ->
@@ -318,8 +380,20 @@ class StatisticsViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = StatisticsUiState(isLoading = true)
+            initialValue = firstState()
         )
+
+    /** The state before any figure has arrived, dated by the clock this ViewModel was given. */
+    private fun firstState(): StatisticsUiState {
+        val today = LocalDate.now(clock)
+        return StatisticsUiState(
+            isLoading = true,
+            weightFromDate = windowStart(today, 30),
+            weightToDate = today,
+            weightSummary = WeightSummary(today = today),
+            today = today
+        )
+    }
 
     /** Figures and the request they answer. */
     private class LoadedStats(val params: StatsParams, val state: StatisticsUiState)
@@ -329,7 +403,7 @@ class StatisticsViewModel(
      * are any), the chips as [p] chose them, and which views' figures answer another request than [p].
      */
     private fun shownStats(p: StatsParams, figures: LoadedStats?, tab: Int): StatisticsUiState {
-        val shown = figures?.state ?: StatisticsUiState(isLoading = true)
+        val shown = figures?.state ?: firstState()
         val answered = figures?.params
         return shown.copy(
             selectedTab = tab,
@@ -389,14 +463,14 @@ class StatisticsViewModel(
         _rankInterval
     ) { profile, interval ->
         if (profile == null) {
-            RankHistoryUiState(interval = interval, isLoading = false)
+            RankHistoryUiState(interval = interval, isLoading = false, currentYear = LocalDate.now(clock).year)
         } else {
             rankHistoryState(profile, interval, LocalDate.now(clock))
         }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = RankHistoryUiState()
+        initialValue = RankHistoryUiState(currentYear = LocalDate.now(clock).year)
     )
 
     fun onSelectRankInterval(interval: RankHistoryInterval) {
@@ -405,6 +479,7 @@ class StatisticsViewModel(
 
     fun onSelectTab(index: Int) {
         _selectedTab.value = index
+        StatisticsViews.getOrNull(index)?.let { keepChoice(StatsChoice.VIEW, it) }
     }
 
     /** The screen is shown again: past midnight, every view moves to the new day. */
@@ -414,6 +489,8 @@ class StatisticsViewModel(
 
     fun onSelectWeightInterval(interval: WeightTimeInterval) {
         _weightInterval.value = interval
+        // A custom range's dates are not kept, so it is not remembered either
+        if (interval != WeightTimeInterval.CUSTOM) keepChoice(StatsChoice.WEIGHT_RANGE, interval.name)
     }
 
     fun onSetWeightCustomRange(from: LocalDate, to: LocalDate) {
@@ -424,10 +501,12 @@ class StatisticsViewModel(
 
     fun onSelectConsistencyInterval(interval: ConsistencyInterval) {
         _consistencyInterval.value = interval
+        keepChoice(StatsChoice.CONSISTENCY_RANGE, interval.name)
     }
 
     fun onSelectMacroInterval(interval: MacroInterval) {
         _macroInterval.value = interval
+        keepChoice(StatsChoice.AVERAGES_RANGE, interval.name)
     }
 
     /**
@@ -469,6 +548,31 @@ class StatisticsViewModel(
 /** The six views in the dock's switch, in the app's order (design.txt C8). */
 internal val StatisticsViews = listOf("Calendar", "Weight", "Consistency", "Averages", "Patterns", "Rank history")
 
+/** The view and ranges Stats opens on. */
+internal data class RestoredStatsChoices(
+    val view: Int = 0,
+    val weightInterval: WeightTimeInterval = WeightTimeInterval.LAST_30_DAYS,
+    val consistencyInterval: ConsistencyInterval = ConsistencyInterval.DAYS_30,
+    val macroInterval: MacroInterval = MacroInterval.DAYS_30
+)
+
+/**
+ * The view and ranges for [saved], the names Stats was last left on. A view stored by its name in
+ * [StatisticsViews]; a range by its enum name. A name the app no longer knows gives that choice's
+ * default, and so does a custom weight range, whose dates are not kept.
+ */
+internal fun restoredStatsChoices(saved: Map<StatsChoice, String>): RestoredStatsChoices {
+    val defaults = RestoredStatsChoices()
+    return RestoredStatsChoices(
+        view = saved[StatsChoice.VIEW]?.let { StatisticsViews.indexOf(it) }?.takeIf { it >= 0 } ?: defaults.view,
+        weightInterval = WeightTimeInterval.entries.firstOrNull { it.name == saved[StatsChoice.WEIGHT_RANGE] }
+            ?.takeIf { it != WeightTimeInterval.CUSTOM } ?: defaults.weightInterval,
+        consistencyInterval = ConsistencyInterval.entries.firstOrNull { it.name == saved[StatsChoice.CONSISTENCY_RANGE] }
+            ?: defaults.consistencyInterval,
+        macroInterval = MacroInterval.entries.firstOrNull { it.name == saved[StatsChoice.AVERAGES_RANGE] } ?: defaults.macroInterval
+    )
+}
+
 @Composable
 fun StatisticsScreen(
     viewModel: StatisticsViewModel,
@@ -487,12 +591,17 @@ fun StatisticsScreen(
     val chosenMonth by calendarViewModel.displayedYearMonth.collectAsStateWithLifecycle()
     val reducedMotion = rememberReducedMotion()
 
+    // Until the view and ranges Stats was left on are back, nothing shows: not the defaults first
+    val choicesRestored by viewModel.choicesRestored.collectAsStateWithLifecycle()
+
     // The views sit in the dock's switch; the chosen one stays in the ViewModel
-    DeclareDockViews(
-        items = StatisticsViews,
-        selectedIndex = uiState.selectedTab,
-        onSelect = { viewModel.onSelectTab(it) }
-    )
+    if (choicesRestored) {
+        DeclareDockViews(
+            items = StatisticsViews,
+            selectedIndex = uiState.selectedTab,
+            onSelect = { viewModel.onSelectTab(it) }
+        )
+    }
 
     // A kept Stats screen opened in a new month shows that month
     LifecycleResumeEffect(calendarViewModel) {
@@ -513,7 +622,7 @@ fun StatisticsScreen(
     val logWeight by rememberUpdatedState(onLogWeight)
     val actions = remember { StatsActions(onLogFood = { logFood() }, onLogWeight = { logWeight() }) }
     Box(modifier = modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalStatsActions provides actions) {
+        if (choicesRestored) CompositionLocalProvider(LocalStatsActions provides actions) {
         AnimatedContent(
             targetState = uiState.selectedTab,
             transitionSpec = statsViewTransition(reducedMotion),

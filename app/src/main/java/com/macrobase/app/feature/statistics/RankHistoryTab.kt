@@ -68,8 +68,8 @@ data class RankHistoryUiState(
     val hasRank: Boolean = false,
     /** This season has fewer than 7 logged days, so no rank of its own yet. */
     val seasonIsProvisional: Boolean = false,
-    /** Dates from another year than this one name their year. */
-    val currentYear: Int = LocalDate.now().year,
+    /** Dates from another year than this one name their year: the ViewModel's clock gives it. */
+    val currentYear: Int,
     val isLoading: Boolean = true
 )
 

@@ -1,5 +1,6 @@
 package com.macrobase.app.domain.repository
 
+import com.macrobase.app.domain.model.StatsChoice
 import com.macrobase.app.domain.model.ConsistencyStatistics
 import com.macrobase.app.domain.model.Goal
 import com.macrobase.app.domain.model.GoalBackupDto
@@ -186,6 +187,13 @@ interface PreferencesRepository {
     /** True when the statistics count finished days only; false, the default, counts every logged day. */
     fun observeStatsFinishedDaysOnly(): Flow<Boolean> = flowOf(false)
     suspend fun setStatsFinishedDaysOnly(finishedOnly: Boolean) {}
+
+    /**
+     * Stats' view and ranges as last left, each by name; a choice never made is absent. View state:
+     * not part of the profile, not in a backup, and left as it is by an import.
+     */
+    suspend fun getStatsChoices(): Map<StatsChoice, String> = emptyMap()
+    suspend fun setStatsChoice(choice: StatsChoice, value: String) {}
 }
 
 /**

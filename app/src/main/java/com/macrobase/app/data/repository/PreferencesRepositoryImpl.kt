@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.model.StatsChoice
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
@@ -52,9 +53,21 @@ class PreferencesRepositoryImpl(
         /** ISO dates (2026-11-14) of the days marked "Done logging". */
         val FINISHED_LOG_DAYS = stringSetPreferencesKey("finished_log_days")
         val STATS_FINISHED_DAYS_ONLY = booleanPreferencesKey("stats_finished_days_only")
+        /** Stats' last view and ranges ([StatsChoice]), by name. */
+        val STATS_VIEW = stringPreferencesKey("stats_view")
+        val STATS_WEIGHT_RANGE = stringPreferencesKey("stats_weight_range")
+        val STATS_CONSISTENCY_RANGE = stringPreferencesKey("stats_consistency_range")
+        val STATS_AVERAGES_RANGE = stringPreferencesKey("stats_averages_range")
 
         /** Stored here but not part of the profile, so they do not count as a saved one. */
-        val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY)
+        val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY, STATS_VIEW, STATS_WEIGHT_RANGE, STATS_CONSISTENCY_RANGE, STATS_AVERAGES_RANGE)
+
+        fun of(choice: StatsChoice): Preferences.Key<String> = when (choice) {
+            StatsChoice.VIEW -> STATS_VIEW
+            StatsChoice.WEIGHT_RANGE -> STATS_WEIGHT_RANGE
+            StatsChoice.CONSISTENCY_RANGE -> STATS_CONSISTENCY_RANGE
+            StatsChoice.AVERAGES_RANGE -> STATS_AVERAGES_RANGE
+        }
     }
 
     override suspend fun getPreferences(): UserPreferences {
@@ -157,5 +170,16 @@ class PreferencesRepositoryImpl(
 
     override suspend fun setStatsFinishedDaysOnly(finishedOnly: Boolean) {
         store.edit { it[Keys.STATS_FINISHED_DAYS_ONLY] = finishedOnly }
+    }
+
+    // Read once when Stats opens; an unreadable file reads as nothing remembered (BUG-053). Not in
+    // a backup: the export writes the profile field by field, and an import writes only those
+    override suspend fun getStatsChoices(): Map<StatsChoice, String> {
+        val prefs = data.first()
+        return StatsChoice.entries.mapNotNull { choice -> prefs[Keys.of(choice)]?.let { choice to it } }.toMap()
+    }
+
+    override suspend fun setStatsChoice(choice: StatsChoice, value: String) {
+        store.edit { it[Keys.of(choice)] = value }
     }
 }
