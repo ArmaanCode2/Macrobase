@@ -298,20 +298,35 @@ class StatsReviewFixTests {
     }
 
     @Test
-    fun statsCarriesTheFirstLogDayWithoutWaitingForIt() = runTest {
+    fun statsCarriesTheFirstLogDay() = runTest {
         val first = LocalDate.of(2026, 10, 3)
-        val diary = object : DiaryRepository by P2PhaseFourRankReplayTests.Diary(emptyList()) {
-            override fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(first)
+
+        assertEquals(first, withTimeout(5_000) { stats(flowOf(first)).uiState.first { !it.isLoading && it.firstLogDate != null } }.firstLogDate)
+    }
+
+    // The figures show without the first log's day: until it comes, the heatmap tells the days
+    // before the first log from their being uncounted
+    @Test
+    fun statsShowsItsFiguresWithoutWaitingForTheFirstLogDay() = runTest {
+        val shown = withTimeout(5_000) { stats(kotlinx.coroutines.flow.flow { kotlinx.coroutines.awaitCancellation() }).uiState.first { !it.isLoading } }
+
+        assertNull(shown.firstLogDate)
+        assertTrue(shown.consistencyStats != null)
+    }
+
+    /** Stats over an empty diary, with the first log's day as Stats reads it from [firstLog]. */
+    private fun stats(firstLog: Flow<LocalDate?>): com.macrobase.app.feature.statistics.StatisticsViewModel {
+        val figures = com.macrobase.app.data.repository.StatisticsRepositoryImpl(
+            P2PhaseFourRankReplayTests.Diary(emptyList()), Goals, P2PhaseFourRankReplayTests.Weights(emptyList()), clock
+        )
+        val statistics = object : com.macrobase.app.domain.repository.StatisticsRepository by figures {
+            override fun observeFirstLogDate(): Flow<LocalDate?> = firstLog
         }
-        val vm = com.macrobase.app.feature.statistics.StatisticsViewModel(
-            com.macrobase.app.domain.usecase.GetStatisticsUseCase(
-                com.macrobase.app.data.repository.StatisticsRepositoryImpl(diary, Goals, P2PhaseFourRankReplayTests.Weights(emptyList()), clock)
-            ),
+        return com.macrobase.app.feature.statistics.StatisticsViewModel(
+            com.macrobase.app.domain.usecase.GetStatisticsUseCase(statistics),
             FinishedDaysPrefs(),
             clock
         )
-
-        assertEquals(first, withTimeout(5_000) { vm.uiState.first { !it.isLoading && it.firstLogDate != null } }.firstLogDate)
     }
 
     private object Goals : com.macrobase.app.domain.repository.GoalsRepository {

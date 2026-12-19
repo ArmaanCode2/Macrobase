@@ -174,8 +174,9 @@ class ConsistencyFirstLogTests {
     fun theSavedConsistencyFiguresAreWorkedOutAgain() {
         val store = SnapshotStore(snapshots.root, appVersion = 7L)
         val figures = ConsistencyStatistics(startDate = today.minusDays(29), endDate = today, totalEligibleDays = 30, loggedDaysCount = 4, consistencyScorePercentage = 13)
+        // Version 2 is the layout saved while a 0 kcal first entry started the count
         val before = object : SnapshotCodec<ConsistencyStatistics> {
-            override val version = ConsistencyCodec.version - 1
+            override val version = 2
             override fun write(out: DataOutputStream, value: ConsistencyStatistics) = ConsistencyCodec.write(out, value)
             override fun read(input: DataInputStream) = ConsistencyCodec.read(input)
         }
