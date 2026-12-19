@@ -1,5 +1,11 @@
 package com.macrobase.app.feature.weight
 
+import androidx.compose.runtime.MutableState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
+import com.macrobase.app.core.util.onLane
+import kotlinx.coroutines.CoroutineDispatcher
 import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import androidx.compose.ui.unit.Dp
 import com.macrobase.app.core.designsystem.components.rememberMbHaptics
@@ -178,7 +184,9 @@ class WeightViewModel(
     private val addWeightEntryUseCase: AddWeightEntryUseCase,
     private val deleteWeightEntryUseCase: DeleteWeightEntryUseCase,
     private val preferencesRepository: PreferencesRepository,
-    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock
+    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
+    /** Where the range's figures are worked out, off the main thread; null works them out where collected (tests). */
+    private val calculationDispatcher: CoroutineDispatcher? = null
 ) : ViewModel() {
 
     private val day = TrackedDay(clock)
@@ -193,42 +201,68 @@ class WeightViewModel(
     private val _customToDate = MutableStateFlow(LocalDate.now(clock))
     val customToDate: StateFlow<LocalDate> = _customToDate.asStateFlow()
 
-    val uiState: StateFlow<WeightUiState> = combine(
-        day.selected,
+    /** The days the range covers, and today: all the range's figures depend on. */
+    private val range: Flow<WeightRange> = combine(
         _selectedInterval,
         _customFromDate,
         _customToDate,
         day.today
-    ) { selDate, interval, customFrom, customTo, today ->
+    ) { interval, customFrom, customTo, today ->
         val (from, to) = interval.dateRange(today, customFrom, customTo)
-        DateRangeParams(selDate, interval, from, to, today)
-    }.flatMapLatest { params ->
-        combine(
-            // Every weigh-in up to the range's end: the trend runs over all of them, then the
-            // range is cut from them, so the trend is the same on every range and on Stats
-            getWeightHistoryUseCase(WEIGHT_HISTORY_START, params.toDate),
-            getWeightForDateUseCase(params.selectedDate),
-            preferencesRepository.observePreferences()
-        ) { history, dateEntry, prefs ->
-            val sortedEntries = history.filter { !it.date.isBefore(params.fromDate) && !it.date.isAfter(params.toDate) }.sortedBy { it.date }
-            val metrics = calculateMetrics(sortedEntries, prefs.targetWeightKg)
+        WeightRange(from, to, today)
+    }.distinctUntilChanged()
 
-            WeightUiState(
-                selectedDate = params.selectedDate,
-                selectedInterval = params.interval,
-                fromDate = params.fromDate,
-                toDate = params.toDate,
-                entries = sortedEntries,
-                metrics = metrics,
-                unitSystem = prefs.unitSystem,
-                targetWeightKg = prefs.targetWeightKg,
-                selectedDateWeight = dateEntry,
-                isLoading = false,
-                isLoaded = true,
-                today = params.today,
-                summary = weightSummary(history, prefs.targetWeightKg, params.today, params.fromDate, params.toDate)
+    /**
+     * The range's weigh-ins, metrics and summary, from every weigh-in there is: the trend runs over
+     * all of them, then the range is cut from them, so the trend is the same on every range and on
+     * Stats. Worked out off the main thread, and again only when the range, the day, the weigh-ins
+     * or the goal weight change: a step of the date ribbon, a chip with the same days or another
+     * preference reads and works out nothing.
+     */
+    private val rangeFigures: Flow<WeightRangeFigures> = range.flatMapLatest { r ->
+        combine(
+            getWeightHistoryUseCase(),
+            preferencesRepository.observePreferences().map { it.targetWeightKg }.distinctUntilChanged()
+        ) { history, targetWeightKg ->
+            val inRange = history.filter { !it.date.isBefore(r.from) && !it.date.isAfter(r.to) }.sortedBy { it.date }
+            WeightRangeFigures(
+                range = r,
+                entries = inRange,
+                metrics = calculateMetrics(inRange, targetWeightKg),
+                summary = weightSummary(history, targetWeightKg, r.today, r.from, r.to)
             )
-        }
+        }.onLane(calculationDispatcher)
+    }
+
+    /**
+     * The day on the ribbon with its own weigh-in, as one pair: the weigh-in shown is always the
+     * day's, never the day before's while the new day's read is on its way (audit BUG-011).
+     */
+    private val shownDay: Flow<Pair<LocalDate, WeightEntry?>> = day.selected.flatMapLatest { date ->
+        getWeightForDateUseCase(date).map { entry -> date to entry }
+    }
+
+    val uiState: StateFlow<WeightUiState> = combine(
+        shownDay,
+        _selectedInterval,
+        rangeFigures,
+        preferencesRepository.observePreferences().map { it.unitSystem to it.targetWeightKg }.distinctUntilChanged()
+    ) { (selectedDate, dateEntry), interval, figures, (unitSystem, targetWeightKg) ->
+        WeightUiState(
+            selectedDate = selectedDate,
+            selectedInterval = interval,
+            fromDate = figures.range.from,
+            toDate = figures.range.to,
+            entries = figures.entries,
+            metrics = figures.metrics,
+            unitSystem = unitSystem,
+            targetWeightKg = targetWeightKg,
+            selectedDateWeight = dateEntry,
+            isLoading = false,
+            isLoaded = true,
+            today = figures.range.today,
+            summary = figures.summary
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -247,12 +281,13 @@ class WeightViewModel(
         )
     }
 
-    private data class DateRangeParams(
-        val selectedDate: LocalDate,
-        val interval: WeightTimeInterval,
-        val fromDate: LocalDate,
-        val toDate: LocalDate,
-        val today: LocalDate
+    private data class WeightRange(val from: LocalDate, val to: LocalDate, val today: LocalDate)
+
+    private class WeightRangeFigures(
+        val range: WeightRange,
+        val entries: List<WeightEntry>,
+        val metrics: WeightMetrics,
+        val summary: WeightSummary
     )
 
     private fun calculateMetrics(entries: List<WeightEntry>, targetWeightKg: Double?): WeightMetrics {
@@ -334,6 +369,29 @@ class WeightViewModel(
  * An interval's name for its chip, in sentence case ("1 Year" shows as "1 year"). The enum's
  * label stays as it is.
  */
+/**
+ * The weight the log dialog starts from: the weigh-in of the day [state] is on, or none. Only a
+ * weigh-in of that very day counts, so a dialog never offers the day before's weight for a new day.
+ */
+internal fun weightLogPrefillKg(state: WeightUiState): Double? =
+    state.selectedDateWeight?.takeIf { it.date == state.selectedDate }?.weightKg
+
+/**
+ * The log dialog's starting weight and its field's text, for the day [state] is on. Both start
+ * again when that day changes: tapped just after midnight, the dialog's first frame can still hold
+ * the day before (its weight read before the day moved on), and the next frame's new day must not
+ * keep that weight in the field (audit BUG-011). What is typed is kept while the day stays, through
+ * a rotation, for as long as the ViewModel named by [session] lives.
+ */
+@Composable
+internal fun rememberWeightLogInput(state: WeightUiState, isImperial: Boolean, session: String): Pair<Double?, MutableState<String>> {
+    val prefillKg = remember(state.selectedDate) { weightLogPrefillKg(state) }
+    val input = rememberSaveable(state.selectedDate, key = "weight-log-$session") {
+        mutableStateOf(prefillKg?.let { weightPrefillText(it, isImperial) } ?: "")
+    }
+    return prefillKg to input
+}
+
 /** Saving replaces the entry of the day on screen, so the button names that day (BUG-028). */
 internal fun weightButtonLabel(hasEntry: Boolean, date: LocalDate, today: LocalDate): String =
     if (hasEntry) "Edit ${basketDateLabel(date, today)}" else "Log weight"
@@ -660,10 +718,9 @@ fun WeightScreen(
 
     // 8. Log Weight Dialog
     if (showLogDialog) {
-        val prefillKg = remember { uiState.selectedDateWeight?.weightKg }
-        var inputWeight by rememberSaveable(key = "weight-log-${viewModel.dialogSession}") {
-            mutableStateOf(prefillKg?.let { weightPrefillText(it, isImperial) } ?: "")
-        }
+        // Started again for each day, so the field never keeps the day before's weight (BUG-011)
+        val (prefillKg, inputState) = rememberWeightLogInput(uiState, isImperial, viewModel.dialogSession)
+        var inputWeight by inputState
         var errorMessage by remember { mutableStateOf<String?>(null) }
         // The Save button and the keyboard's Done both save through this
         val saveLog: () -> Unit = save@{

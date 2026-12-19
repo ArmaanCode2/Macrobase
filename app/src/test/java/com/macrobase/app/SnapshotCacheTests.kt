@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
 import com.macrobase.app.core.config.CalendarPerformanceConfig.PerformanceCategory
 import com.macrobase.app.data.cache.CalendarMonthCodec
 import com.macrobase.app.data.cache.ConsistencyCodec
@@ -409,6 +411,82 @@ class SnapshotCacheTests {
     }
 
     /** The diary with its daily totals changing over time. */
+    // ----- Audit BUG-009: no figures from memory that were not kept up to date
+
+    // The last value stayed in memory for good: a screen opened after the figures stopped being kept up
+    // to date saw it first, from before any change made since
+    @Test
+    fun figuresNoLongerKeptUpToDateAreNotShownAgainFromMemory() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = FiguresCache(backgroundScope + dispatcher, null)
+        val key = FiguresCache.calendarKey(2026, 10)
+        val live = MutableStateFlow(listOf(CalendarDaySummary(today, 500.0, 2000.0)))
+        val watcher = backgroundScope.launch(dispatcher) { cache.figures(key, CalendarMonthCodec) { live }.collect {} }
+        runCurrent()
+        watcher.cancel()
+        // Past the time they are kept up to date: the source stops, and the data changes after
+        advanceTimeBy(FiguresCache.KEEP_WARM_MS + 1)
+        runCurrent()
+        live.value = listOf(CalendarDaySummary(today, 900.0, 2000.0))
+
+        val seen = mutableListOf<List<CalendarDaySummary>>()
+        backgroundScope.launch(dispatcher) { cache.figures(key, CalendarMonthCodec) { live }.take(1).toList(seen) }
+        runCurrent()
+
+        assertEquals(listOf(live.value), seen)
+    }
+
+    // A restored backup cleared the saved copies but not the figures still held in memory
+    @Test
+    fun afterARestoreFiguresNoScreenShowsAreWorkedOutFromTheNewData() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = FiguresCache(backgroundScope + dispatcher, null)
+        val key = FiguresCache.calendarKey(2026, 10)
+        var data = listOf(CalendarDaySummary(today, 500.0, 2000.0))
+        // A source that reads the data once: kept up to date, but not reached by the change yet
+        val source = { flow { emit(data); awaitCancellation() } }
+        val watcher = backgroundScope.launch(dispatcher) { cache.figures(key, CalendarMonthCodec, source).collect {} }
+        runCurrent()
+        watcher.cancel()
+        runCurrent()
+
+        data = listOf(CalendarDaySummary(today, 900.0, 2000.0))
+        cache.clearAll()
+        val seen = mutableListOf<List<CalendarDaySummary>>()
+        backgroundScope.launch(dispatcher) { cache.figures(key, CalendarMonthCodec, source).take(1).toList(seen) }
+        runCurrent()
+
+        assertEquals(listOf(data), seen)
+    }
+
+    // A screen still showing figures keeps them: its source works them out again from the restore itself
+    @Test
+    fun aRestoreKeepsTheFiguresAScreenShows() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = FiguresCache(backgroundScope + dispatcher, null)
+        val key = FiguresCache.calendarKey(2026, 10)
+        val live = MutableStateFlow(listOf(CalendarDaySummary(today, 500.0, 2000.0)))
+        val watched = cache.figures(key, CalendarMonthCodec) { live }
+        val seen = mutableListOf<List<CalendarDaySummary>>()
+        backgroundScope.launch(dispatcher) { watched.collect { seen += it } }
+        runCurrent()
+
+        cache.clearAll()
+        live.value = listOf(CalendarDaySummary(today, 900.0, 2000.0))
+        runCurrent()
+
+        assertSame(watched, cache.figures(key, CalendarMonthCodec) { live })
+        assertEquals(live.value, seen.last())
+    }
+
+    @Test
+    fun aRestoredBackupClearsTheFiguresInMemoryWithTheSavedOnes() {
+        val di = listOf(File("src/main/java/com/macrobase/app/core/di/DiModules.kt"), File("app/src/main/java/com/macrobase/app/core/di/DiModules.kt"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+
+        assertTrue(Regex("""snapshots\.clear\(\)\s+figures\.clearAll\(\)""").containsMatchIn(di))
+    }
+
     private class LiveDiary(private val days: MutableStateFlow<List<DailyMacroAggregation>>) :
         com.macrobase.app.domain.repository.DiaryRepository by P2PhaseFourRankReplayTests.Diary(emptyList()) {
         override fun observeNutritionAggregations(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyMacroAggregation>> =

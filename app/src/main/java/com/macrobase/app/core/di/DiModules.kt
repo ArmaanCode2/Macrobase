@@ -187,10 +187,13 @@ val repositoryModule = module {
     single<PortabilityRepository> {
         val context = get<Context>()
         val snapshots = get<SnapshotStore>()
+        val figures = get<FiguresCache>()
         // An Overwrite empties the basket: its food ids name rows the restore replaced (audit BUG-003)
         PortabilityRepositoryImpl(get(), get(), get(), basketRepository = get(), onUserDataChanged = {
-            // A restored backup replaces the data every saved figure was worked out from
+            // A restored backup replaces the data every saved figure was worked out from, on disk
+            // and in memory (audit BUG-009)
             snapshots.clear()
+            figures.clearAll()
             MacroBaseWidgetProvider.updateAllWidgets(context)
         })
     }
@@ -275,9 +278,9 @@ val viewModelModule = module {
     viewModelOf(::SearchViewModel)
     viewModelOf(::FoodDetailViewModel)
     viewModel { CalendarViewModel(get(), get(), get()) }
-    viewModelOf(::WeightViewModel)
+    viewModel { WeightViewModel(get(), get(), get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher) }
     viewModelOf(::WaterViewModel)
-    viewModel { StatisticsViewModel(get(), get(), get(), get()) }
+    viewModel { StatisticsViewModel(get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher) }
     viewModelOf(::CustomFoodsViewModel)
     viewModelOf(::RecipesViewModel)
     viewModelOf(::PreferencesViewModel)

@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_END
+import com.macrobase.app.core.util.onLane
+import kotlinx.coroutines.CoroutineDispatcher
 import com.macrobase.app.feature.calendar.onTargetRuleText
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.filter
@@ -235,7 +238,9 @@ class StatisticsViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val clock: Clock = DeviceClock,
     /** Null leaves the Rank History tab empty. */
-    getRankProfileUseCase: GetRankProfileUseCase? = null
+    getRankProfileUseCase: GetRankProfileUseCase? = null,
+    /** Where the weight summary is worked out, off the main thread; null works it out where collected (tests). */
+    private val calculationDispatcher: CoroutineDispatcher? = null
 ) : ViewModel() {
 
     private val _selectedTab = MutableStateFlow(0)
@@ -344,33 +349,41 @@ class StatisticsViewModel(
         StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly, today)
     } }.distinctUntilChanged().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    /** The figures behind the Weight, Consistency and Averages views, each with the request it answers. */
-    private val loaded: Flow<LoadedStats?> = requested.flatMapLatest { p ->
-        combine(
-            // Every weigh-in up to the range's end, for the trend, as the Weight screen reads them
-            getStatisticsUseCase.observeWeightStatistics(WEIGHT_HISTORY_START, p.weightTo),
-            getStatisticsUseCase.observeNutritionConsistency(p.cFrom, p.cTo),
-            macroAverages(p),
-            preferencesRepository.observePreferences()
-        ) { weightHistory, consistencyStats, macroStats, prefs ->
-            LoadedStats(p, StatisticsUiState(
-                weightInterval = p.wInt,
-                weightFromDate = p.weightFrom,
-                weightToDate = p.weightTo,
-                unitSystem = prefs.unitSystem,
-                targetWeightKg = prefs.targetWeightKg,
-                weightSummary = weightSummary(weightHistory.entries, prefs.targetWeightKg, p.today, p.weightFrom, p.weightTo),
-                weightLoaded = true,
-                consistencyInterval = p.cInt,
-                consistencyStats = consistencyStats,
-                macroInterval = p.mInt,
-                macroStats = macroStats,
-                finishedDaysOnly = p.finishedOnly,
-                isLoading = false,
-                today = p.today
-            ))
+    /** The goal weight and the unit: the only preferences the Weight view reads, so no other one works it out again. */
+    private val weightPreferences: Flow<WeightPreferences> = preferencesRepository.observePreferences()
+        .map { WeightPreferences(it.unitSystem, it.targetWeightKg) }
+        .distinctUntilChanged()
+
+    /**
+     * The Weight view's figures, apart from the others: worked out again only when its range or the
+     * day changes, or the weigh-ins, the goal weight or the unit; never for another view's chip, the
+     * finished-days switch or new consistency or averages figures; and off the main thread. Every
+     * weigh-in is read under one key whatever the range ([WEIGHT_HISTORY_END]), and the trend runs
+     * over all of them before [weightSummary] cuts them to the range, as on the Weight screen. The
+     * read is asked for on each new range, so it always gets the cache's live figures.
+     */
+    private val loadedWeight: StateFlow<LoadedWeight?> = requested
+        .map { it.weight }
+        .distinctUntilChanged()
+        .flatMapLatest { w ->
+            combine(
+                getStatisticsUseCase.observeWeightStatistics(WEIGHT_HISTORY_START, WEIGHT_HISTORY_END),
+                weightPreferences
+            ) { history, prefs ->
+                LoadedWeight(w, prefs, weightSummary(history.entries, prefs.targetWeightKg, w.today, w.from, w.to))
+            }.onLane(calculationDispatcher)
         }
-    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** The figures behind the Consistency and Averages views, with the request they answer. */
+    private val loaded: Flow<LoadedStats?> = requested
+        .map { it.figures }
+        .distinctUntilChanged()
+        .flatMapLatest { f ->
+            combine(getStatisticsUseCase.observeNutritionConsistency(f.cFrom, f.cTo), macroAverages(f)) { consistency, averages ->
+                LoadedStats(f, consistency, averages)
+            }
+        }
 
     /**
      * The figures with the chosen view and chips: a view change shows at once, over the figures
@@ -380,11 +393,12 @@ class StatisticsViewModel(
     val uiState: StateFlow<StatisticsUiState> = combine(
         requested,
         loaded.onStart { emit(null) },
+        loadedWeight,
         _selectedTab,
         // Joined here, not into the figures: marking a day done neither reloads them nor changes what is saved
         preferencesRepository.observeFinishedDays().distinctUntilChanged()
-    ) { p, figures, tab, finishedDays ->
-        shownStats(p, figures, tab).copy(finishedDays = finishedDays)
+    ) { p, figures, weight, tab, finishedDays ->
+        shownStats(p, figures, weight, tab).copy(finishedDays = finishedDays)
     }
         .stateIn(
             scope = viewModelScope,
@@ -404,26 +418,65 @@ class StatisticsViewModel(
         )
     }
 
-    /** Figures and the request they answer. */
-    private class LoadedStats(val params: StatsParams, val state: StatisticsUiState)
+    /** The Consistency and Averages figures and the request they answer. */
+    private class LoadedStats(val params: FiguresParams, val consistency: ConsistencyStatistics, val averages: MacroAveragesStatistics)
+
+    /** The weight summary, the preferences it was worked out with and the range it answers. */
+    private class LoadedWeight(val params: WeightParams, val preferences: WeightPreferences, val summary: WeightSummary)
+
+    private data class WeightPreferences(val unitSystem: UnitSystem, val targetWeightKg: Double?)
 
     /**
-     * What the screen shows for the request [p]: the last [figures] (the first-load state until there
-     * are any), the chips as [p] chose them, and which views' figures answer another request than [p].
+     * What the screen shows for the request [p]: the last [figures] and [weight] (each view's
+     * first-load look until it has its own), the chips as [p] chose them, and which views' figures
+     * answer another request than [p].
      */
-    private fun shownStats(p: StatsParams, figures: LoadedStats?, tab: Int): StatisticsUiState {
-        val shown = figures?.state ?: firstState()
-        val answered = figures?.params
-        return shown.copy(
+    private fun shownStats(p: StatsParams, figures: LoadedStats?, weight: LoadedWeight?, tab: Int): StatisticsUiState {
+        val first = firstState()
+        val w = weight?.params
+        val f = figures?.params
+        return StatisticsUiState(
             selectedTab = tab,
+            weightInterval = w?.wInt ?: first.weightInterval,
+            weightFromDate = w?.from ?: first.weightFromDate,
+            weightToDate = w?.to ?: first.weightToDate,
+            unitSystem = weight?.preferences?.unitSystem ?: first.unitSystem,
+            targetWeightKg = weight?.preferences?.targetWeightKg,
+            weightSummary = weight?.summary ?: first.weightSummary,
+            weightLoaded = weight != null,
+            consistencyInterval = f?.cInt ?: first.consistencyInterval,
+            consistencyStats = figures?.consistency,
+            macroInterval = f?.mInt ?: first.macroInterval,
+            macroStats = figures?.averages,
+            finishedDaysOnly = f?.finishedOnly ?: first.finishedDaysOnly,
+            isLoading = figures == null,
+            today = f?.today ?: first.today,
             chosenWeightInterval = p.wInt,
             chosenConsistencyInterval = p.cInt,
             chosenMacroInterval = p.mInt,
             chosenFinishedDaysOnly = p.finishedOnly,
-            weightReloading = answered != null && answered.weightRange != p.weightRange,
-            consistencyReloading = answered != null && answered.consistencyRange != p.consistencyRange,
-            macroReloading = answered != null && answered.macroRange != p.macroRange
+            weightReloading = w != null && w != p.weight,
+            consistencyReloading = f != null && f.consistencyRange != p.figures.consistencyRange,
+            macroReloading = f != null && f.macroRange != p.figures.macroRange
         )
+    }
+
+    /** What the Weight view's figures are worked out for. */
+    private data class WeightParams(val wInt: WeightTimeInterval, val from: LocalDate, val to: LocalDate, val today: LocalDate)
+
+    /** What the Consistency and Averages figures are worked out for. */
+    private data class FiguresParams(
+        val cInt: ConsistencyInterval,
+        val cFrom: LocalDate,
+        val cTo: LocalDate,
+        val mInt: MacroInterval,
+        val mFrom: LocalDate,
+        val mTo: LocalDate,
+        val finishedOnly: Boolean,
+        val today: LocalDate
+    ) {
+        val consistencyRange get() = listOf(cInt, cFrom, cTo)
+        val macroRange get() = listOf(mInt, mFrom, mTo, finishedOnly)
     }
 
     private data class StatsParams(
@@ -439,16 +492,15 @@ class StatisticsViewModel(
         val finishedOnly: Boolean,
         val today: LocalDate
     ) {
-        val weightRange get() = listOf(wInt, weightFrom, weightTo, today)
-        val consistencyRange get() = listOf(cInt, cFrom, cTo)
-        val macroRange get() = listOf(mInt, mFrom, mTo, finishedOnly)
+        val weight get() = WeightParams(wInt, weightFrom, weightTo, today)
+        val figures get() = FiguresParams(cInt, cFrom, cTo, mInt, mFrom, mTo, finishedOnly, today)
     }
 
     /**
      * The averages for [p]: over every logged day, or over the finished ones only. A day marked
      * or unmarked outside the range (today, say) does not work them out again.
      */
-    private fun macroAverages(p: StatsParams): Flow<MacroAveragesStatistics> =
+    private fun macroAverages(p: FiguresParams): Flow<MacroAveragesStatistics> =
         if (!p.finishedOnly) {
             getStatisticsUseCase.observeMacroAverages(p.mFrom, p.mTo)
         } else {
@@ -768,7 +820,8 @@ private fun WeightStatsTab(
         },
         reloading = uiState.weightReloading
     ) {
-        if (uiState.isLoading) {
+        // The Weight view's figures come on their own: it waits for them, not for the others
+        if (!uiState.weightLoaded) {
             StatsFirstLoad()
             return@StatsPage
         }
@@ -799,19 +852,15 @@ private fun WeightStatsTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // The chart or its empty state; one weigh-in is a chart of a single dot. Until the first
-        // answer, the quiet placeholder the Weight screen shows, never "no weigh-ins"
+        // The chart or its empty state; one weigh-in is a chart of a single dot. The view shows only
+        // once its own figures are in (above), so the panel needs no loading look of its own and
+        // never says "no weigh-ins" before it knows
         MbPanel(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
         ) {
-            when (weightGraphPanel(uiState.weightLoaded, summary.trend.size)) {
-                WeightGraphPanel.LOADING -> MbDelayedProgress(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp)
-                )
-                WeightGraphPanel.GRAPH -> WeightTrendChart(
+            if (weightGraphPanel(loaded = true, summary.trend.size) == WeightGraphPanel.GRAPH) {
+                WeightTrendChart(
                     summary = summary,
                     isImperial = isImperial,
                     pickedDay = pickedWeighIn?.let(LocalDate::ofEpochDay),
@@ -820,8 +869,9 @@ private fun WeightStatsTab(
                         .fillMaxWidth()
                         .height(200.dp)
                 )
+            } else {
                 // No weigh-in in the range: the way to add one
-                WeightGraphPanel.NEEDS_MORE -> MbEmptyState(
+                MbEmptyState(
                     icon = Ph.Scales.light,
                     title = WEIGHT_EMPTY_TITLE,
                     text = WEIGHT_EMPTY_TEXT,

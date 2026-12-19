@@ -1,5 +1,12 @@
 package com.macrobase.app
 
+import org.junit.Assert.assertSame
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.macrobase.app.feature.statistics.MacroInterval
+import com.macrobase.app.feature.statistics.ConsistencyInterval
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_END
 import com.macrobase.app.data.repository.StatisticsRepositoryImpl
 import com.macrobase.app.domain.model.Goal
 import com.macrobase.app.domain.model.WeightEntry
@@ -99,17 +106,40 @@ class StatsChartDayTests {
         assertEquals(today, after.macroStats!!.endDate)
     }
 
-    // The range's own weight figures were read and cached on every range change, and never shown
+    // Each range end had its own key: a full copy of the weigh-ins for each new day and custom end date
     @Test
-    fun statsReadsTheWeighInsOnceUpToTheRangesEnd() = runTest {
+    fun statsReadsEveryWeighInUnderOneKeyWhateverTheRange() = runTest {
         val repository = WeightReads(StatisticsRepositoryImpl(P2PhaseFourRankReplayTests.Diary(emptyList()), Goals, P2PhaseFourRankReplayTests.Weights(weighIns), clock))
         val vm = StatisticsViewModel(GetStatisticsUseCase(repository), P2PhaseFourRankReplayTests.Prefs(), clock)
 
-        withTimeout(5_000) { vm.uiState.first { !it.isLoading } }
+        withTimeout(5_000) { vm.uiState.first { it.weightLoaded } }
         vm.onSelectWeightInterval(WeightTimeInterval.LAST_3_MONTHS)
         withTimeout(5_000) { vm.uiState.first { it.weightInterval == WeightTimeInterval.LAST_3_MONTHS } }
+        vm.onSetWeightCustomRange(today.minusDays(60), today.minusDays(10))
+        val custom = withTimeout(5_000) { vm.uiState.first { it.weightInterval == WeightTimeInterval.CUSTOM } }
 
-        assertEquals(listOf(WEIGHT_HISTORY_START to today, WEIGHT_HISTORY_START to today), repository.reads)
+        assertEquals(List(3) { WEIGHT_HISTORY_START to WEIGHT_HISTORY_END }, repository.reads)
+        // Cut at the range's end all the same
+        assertEquals(today.minusDays(14), custom.weightSummary.trend.last().date)
+    }
+
+    // The whole-history trend ran again for the Consistency and Averages chips and the switch
+    @Test
+    fun otherViewsChoicesWorkTheWeightOutNoMore() = runTest {
+        val repository = WeightReads(StatisticsRepositoryImpl(P2PhaseFourRankReplayTests.Diary(emptyList()), Goals, P2PhaseFourRankReplayTests.Weights(weighIns), clock))
+        val prefs = FinishedDaysPrefs()
+        val vm = StatisticsViewModel(GetStatisticsUseCase(repository), prefs, clock)
+        val loaded = withTimeout(5_000) { vm.uiState.first { it.weightLoaded && !it.isLoading } }
+
+        vm.onSelectConsistencyInterval(ConsistencyInterval.DAYS_90)
+        withTimeout(5_000) { vm.uiState.first { it.consistencyInterval == ConsistencyInterval.DAYS_90 } }
+        vm.onSelectMacroInterval(MacroInterval.DAYS_7)
+        withTimeout(5_000) { vm.uiState.first { it.macroInterval == MacroInterval.DAYS_7 } }
+        vm.onSetFinishedDaysOnly(true)
+        val after = withTimeout(5_000) { vm.uiState.first { it.finishedDaysOnly } }
+
+        assertEquals(1, repository.reads.size)
+        assertSame(loaded.weightSummary, after.weightSummary)
     }
 
     /** Records each weight range asked for. */
@@ -120,15 +150,28 @@ class StatsChartDayTests {
             inner.observeWeightStatistics(startDate, endDate).also { reads += startDate to endDate }
     }
 
+    /** The weigh-ins answer only once [open]; everything else at once. */
+    private class HeldWeights(private val inner: StatisticsRepository) : StatisticsRepository by inner {
+        val open = MutableStateFlow(false)
+
+        override fun observeWeightStatistics(startDate: LocalDate, endDate: LocalDate) =
+            open.filter { it }.flatMapLatest { inner.observeWeightStatistics(startDate, endDate) }
+    }
+
+    // It tested the default state only, and the weight panel's loading look it named could never show:
+    // the view waited for every figure. The Weight view now waits for its own weigh-ins, and only for them
     @Test
-    fun statsWeightPanelWaitsQuietlyUntilItsFirstAnswer() = runTest {
-        val first = StatisticsUiState()
-        assertFalse(first.weightLoaded)
-        assertEquals(WeightGraphPanel.LOADING, weightGraphPanel(first.weightLoaded, first.weightSummary.trend.size))
+    fun theWeightViewWaitsForItsOwnWeighInsAndNotForTheOthers() = runTest {
+        val repository = HeldWeights(StatisticsRepositoryImpl(P2PhaseFourRankReplayTests.Diary(emptyList()), Goals, P2PhaseFourRankReplayTests.Weights(emptyList()), clock))
+        val vm = StatisticsViewModel(GetStatisticsUseCase(repository), P2PhaseFourRankReplayTests.Prefs(), clock)
+        assertFalse(vm.uiState.value.weightLoaded)
 
-        val loaded = withTimeout(5_000) { statsScreen().uiState.first { !it.isLoading } }
+        // Consistency and Averages are in; the Weight view still shows its first-load look
+        val others = withTimeout(5_000) { vm.uiState.first { !it.isLoading } }
+        assertFalse(others.weightLoaded)
 
-        assertTrue(loaded.weightLoaded)
+        repository.open.value = true
+        val loaded = withTimeout(5_000) { vm.uiState.first { it.weightLoaded } }
         // Only a range known to hold no weigh-in says so
         assertEquals(WeightGraphPanel.NEEDS_MORE, weightGraphPanel(loaded.weightLoaded, loaded.weightSummary.trend.size))
     }

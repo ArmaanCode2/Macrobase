@@ -36,6 +36,11 @@ import java.time.LocalDate
  * are worked out and replace them. A saved copy is dropped as soon as the data behind it changes
  * (see [onDiaryChanged] and the others); figures kept up to date save themselves again, so a saved
  * copy lags a change only for the moment it takes to work the figures out again.
+ *
+ * Once figures stop being kept up to date, their last value in memory goes too: shown again, they
+ * start from the saved copy (if the data has not changed since) and the live figures, never from
+ * a value held from before (audit BUG-009). [clearAll] lets go of every range no screen shows, for
+ * a restored backup.
  */
 class FiguresCache(
     private val scope: CoroutineScope,
@@ -81,7 +86,9 @@ class FiguresCache(
     fun <T> figures(key: String, codec: SnapshotCodec<T>, source: () -> Flow<T>): Flow<T> = synchronized(live) {
         (live[key]?.flow as SharedFlow<T>?) ?: run {
             val job = SupervisorJob(scope.coroutineContext[Job])
-            val watching = Watching(SharingStarted.WhileSubscribed(KEEP_WARM_MS))
+            // Once the figures stop being kept up to date their last value is dropped with them, so
+            // a screen opened later never sees figures from before a change it did not watch (BUG-009)
+            val watching = Watching(SharingStarted.WhileSubscribed(KEEP_WARM_MS, replayExpirationMillis = 0))
             val shared = flow {
                 store?.read(key, codec)?.let { emit(it.value) }
                 // A source that fails is tried again a little later, as the rank's replay is, so
@@ -121,6 +128,24 @@ class FiguresCache(
         store?.delete { key -> key.startsWith(WEIGHT_KIND) }
     }
 
+    /**
+     * The data behind every figure was replaced (a restored backup): every range and month no
+     * screen shows is let go with its last value, so the next screen to ask works it out from the
+     * new data instead of showing the old figures first (audit BUG-009). One a screen shows stays:
+     * its source is watching the data and works it out again from the restore's own change, and
+     * letting it go would leave that screen waiting on figures that never come.
+     */
+    fun clearAll() = synchronized(live) {
+        val entries = live.entries.iterator()
+        while (entries.hasNext()) {
+            val entry = entries.next()
+            if (!entry.value.watching.isWatched) {
+                entry.value.job.cancel()
+                entries.remove()
+            }
+        }
+    }
+
     companion object {
         /** How long figures are kept up to date after the last screen showing them closes. */
         const val KEEP_WARM_MS = 10 * 60 * 1000L
@@ -138,6 +163,7 @@ class FiguresCache(
 
         fun consistencyKey(start: LocalDate, end: LocalDate) = "consistency_${start}_$end"
         fun averagesKey(start: LocalDate, end: LocalDate) = "averages_${start}_$end"
+        /** Stats reads every weigh-in under one key ([com.macrobase.app.feature.weight.WEIGHT_HISTORY_END]), whatever its range. */
         fun weightKey(start: LocalDate, end: LocalDate) = "$WEIGHT_KIND${start}_$end"
         fun calendarKey(year: Int, month: Int) = "calendar_${year}_$month"
     }

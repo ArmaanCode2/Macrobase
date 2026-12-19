@@ -58,6 +58,13 @@ private const val GOAL_REACHED_KG = 0.05
 /** The first day the weigh-ins behind the trend are read from; "All time" starts on it too. */
 internal val WEIGHT_HISTORY_START: LocalDate = LocalDate.of(2000, 1, 1)
 
+/**
+ * The last day Stats reads weigh-ins up to: every one there is, under one cache key whatever the
+ * range, which [weightSummary] then cuts at the range's end. A key per range end kept a full copy
+ * of the history in memory and on disk for each new day and each custom end date.
+ */
+internal val WEIGHT_HISTORY_END: LocalDate = LocalDate.of(9999, 12, 31)
+
 /** One weigh-in day: its weight in kilograms (the day's average if it has several) and the trend on it. */
 data class WeightTrendPoint(val date: LocalDate, val weightKg: Double, val trendKg: Double)
 
