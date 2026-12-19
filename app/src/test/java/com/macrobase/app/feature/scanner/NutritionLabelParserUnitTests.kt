@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.scanner
 
+import org.junit.Assert.assertFalse
 import android.graphics.Rect
 import com.macrobase.app.domain.model.ServingUnit
 import com.macrobase.app.domain.model.scanner.ConfidenceLevel
@@ -693,6 +694,51 @@ class NutritionLabelParserUnitTests {
         for ((line, grams) in cases) {
             assertEquals(line, grams, SpatialTableDetector().detectAndReconstruct(tableServedAs(line)).servingMassG ?: 0.0, 0.01)
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Review of 8d2c60b, item 17: the serving line is never also a nutrient's row
+    // ---------------------------------------------------------------------------------------
+
+    // "Serving Size: 1 Protein Bar (60g)" was also read as the protein row: 60 g of protein in a
+    // 60 g serving, 100 g per 100 g
+    @Test
+    fun theServingLineIsNeverAlsoTheNutrientsRow() {
+        val draft = parser.parseText(labelServedAs("Serving Size: 1 Protein Bar (60g)"))
+
+        // 20 g in a 60 g serving is 33.3 g per 100 g
+        assertEquals(33.3, draft.protein!!.value, 0.1)
+        assertEquals(20.0, draft.perServingValues.getValue("protein").value, 0.01)
+    }
+
+    @Test
+    fun aServingLineNamingANutrientGivesThatNutrientNoValueOfItsOwn() {
+        val cases = mapOf(
+            "Serving Size: 1 Protein Bar (60g)" to "protein",
+            "Serving size: 1 Sugar Free Bar (40 g)" to "sugar",
+            "Serving size: 3 Fat-free crackers (30g)" to "fat"
+        )
+        for ((line, nutrient) in cases) {
+            val draft = parser.parseText(
+                """
+                Nutrition Facts
+                $line
+                Energy 210 kcal
+                """.trimIndent()
+            )
+            assertTrue(line, draft.servingGrams != null)
+            assertFalse("$line: ${draft.perServingValues.keys}", draft.perServingValues.containsKey(nutrient))
+            assertFalse("$line: ${draft.per100gValues.keys}", draft.per100gValues.containsKey(nutrient))
+        }
+    }
+
+    // The camera path, with word boxes and its own table detector
+    @Test
+    fun theCameraPathNeverTakesTheServingLineForTheNutrientsRow() {
+        val draft = parser.parse(tableServedAs("Serving Size: 1 Protein Bar (60g)"))
+
+        assertEquals(60.0, draft.servingGrams ?: 0.0, 0.01)
+        assertEquals(33.3, draft.protein!!.value, 0.1)
     }
 
     @Test

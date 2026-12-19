@@ -209,6 +209,13 @@ class CustomFoodsViewModel(
     /** True when leaving now would lose something the user entered. */
     fun hasUnsavedChanges(): Boolean = form.value != (_existingFood.value?.let { CustomFoodForm.from(it) } ?: CustomFoodForm())
 
+    /**
+     * True when the food being edited was found deleted and nothing is typed in the form: the
+     * screen then says "This food was deleted." with Go back, never empty fields that would offer
+     * to save a blank food anew ([customFoodGoneBlank]), as the recipe editor does.
+     */
+    internal fun isGoneWithNothingTyped(): Boolean = customFoodGoneBlank(editState(), form.value)
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -618,6 +625,17 @@ internal fun customFoodSaveTarget(state: CustomFoodEditState, existing: CustomFo
 /** Said above an edit form whose food is no longer stored. */
 internal const val CUSTOM_FOOD_GONE_TEXT = "This food was deleted. Saving creates it again as a new food."
 
+/** Said in place of the fields of an edit form whose food is no longer stored, when nothing was typed. */
+internal const val CUSTOM_FOOD_GONE_BLANK_TEXT = "This food was deleted."
+
+/**
+ * Whether an edit form is for a food found deleted ([CustomFoodEditState.Gone]) with nothing typed
+ * in it ([form] as a new form is): there is nothing to save as a new food, so the screen shows
+ * [CUSTOM_FOOD_GONE_BLANK_TEXT] and Go back in place of its empty fields.
+ */
+internal fun customFoodGoneBlank(state: CustomFoodEditState, form: CustomFoodForm): Boolean =
+    state == CustomFoodEditState.Gone && form == CustomFoodForm()
+
 /** The line an edit form shows in place of its fields while its food could not be read, above "Try again". */
 internal const val CUSTOM_FOOD_LOAD_FAILED_LINE = "MacroBase couldn't open this food, so it can't be edited yet."
 
@@ -747,6 +765,8 @@ fun EditCustomFoodScreen(
         numberInputs.none { it.error != null } && isCustomUnitValid
     // An edit form brought back after the app was closed shows its fields before its food has loaded
     val writesAllowed = customFoodWritesAllowed(editState)
+    // Deleted, with nothing typed: what happened and Go back, in place of empty fields
+    val goneBlank = customFoodGoneBlank(editState, form)
 
     val scrollState = rememberScrollState()
     ReportContentScrolled(scrollState.rememberIsScrolled())
@@ -761,7 +781,7 @@ fun EditCustomFoodScreen(
         Text(text = customFoodFormTitle(foodId), style = AppTypography.Header1)
         Spacer(modifier = Modifier.height(AppSpacing.lg))
 
-        customFoodGoneLine(editState)?.let { line ->
+        if (!goneBlank) customFoodGoneLine(editState)?.let { line ->
             // Read out when it appears, as it changes what Save does
             Text(
                 text = line,
@@ -797,6 +817,22 @@ fun EditCustomFoodScreen(
                 text = "Try again",
                 onClick = { viewModel.openForEdit(foodId) },
                 icon = Ph.ArrowCounterClockwise.regular,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (goneBlank) {
+            // Deleted elsewhere, with nothing typed: empty fields would only offer to save a blank
+            // food anew. Read out when it appears
+            Text(
+                text = CUSTOM_FOOD_GONE_BLANK_TEXT,
+                style = AppTypography.Body2,
+                color = AppColors.TextSecondary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            MbButton(
+                text = "Go back",
+                onClick = onSaveSuccess,
+                icon = Ph.ArrowLeft.regular,
                 modifier = Modifier.fillMaxWidth()
             )
         } else if (!showsFields) {

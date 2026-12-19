@@ -173,6 +173,11 @@ class NutritionLabelParser {
             else -> rawBasis
         }
 
+        // The line read as the serving is never also a nutrient's row: "Serving Size: 1 Protein Bar
+        // (60g)" is a 60 g bar, not 60 g of protein (100 g per 100 g) (review of 8d2c60b, item 17)
+        val servingLines = setOfNotNull(servingInfo.servingDescription, spatialResult.servingDescription).map { it.trim() }.toSet()
+        fun isServingLine(row: SpatialRow): Boolean = row.text.trim() in servingLines
+
         // Filter sections: Amino Acid Profile or Ingredients end the table only once a nutrient row
         // with its number has been read. Above that they are text printed before the table (BUG-012)
         val filteredRows = mutableListOf<SpatialRow>()
@@ -181,7 +186,7 @@ class NutritionLabelParser {
         // A claim above the table ("High Protein Bar 20g Protein") is not the nutrient's row. Those
         // rows are only a last resort, for a label that prints its header below its values (BUG-013)
         val tableStart = tableStartIndex(spatialRows)
-        val rowsAboveTable = spatialRows.take(tableStart).filterNot { isIngredientText(it.text.lowercase(Locale.ROOT)) }
+        val rowsAboveTable = spatialRows.take(tableStart).filterNot { isIngredientText(it.text.lowercase(Locale.ROOT)) || isServingLine(it) }
         for (row in spatialRows.drop(tableStart)) {
             val lower = row.text.lowercase(Locale.ROOT)
             if (lower.contains("nutrition") || lower.contains("nutrients") || lower.contains("100g") || lower.contains("energy") || lower.contains("protein")) {
@@ -196,6 +201,7 @@ class NutritionLabelParser {
             if (foundTableOrNutrient && LabelRowFilters.isDailyValueFootnote(lower)) {
                 break
             }
+            if (isServingLine(row)) continue
             filteredRows.add(row)
             if (ALL_NUTRIENT_WORDS.containsMatchIn(lower) && row.elements.any(::holdsValue)) nutrientRowSeen = true
         }

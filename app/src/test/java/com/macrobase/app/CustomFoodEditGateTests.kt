@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_GONE_BLANK_TEXT
+import com.macrobase.app.feature.customfoods.customFoodGoneBlank
 import com.macrobase.app.feature.customfoods.customFoodLoadingLine
 import com.macrobase.app.feature.customfoods.customFoodLeavePrompt
 import com.macrobase.app.feature.customfoods.CustomFoodLeavePrompt
@@ -270,6 +272,52 @@ class CustomFoodEditGateTests {
         assertNotEquals(storedFood.uuid, foods.saved.single().uuid)
         assertNotEquals("a-new-uuid", foods.saved.single().uuid)
         assertEquals(emptyList<Long>(), foods.deleted)
+    }
+
+    // A food deleted elsewhere, opened with nothing typed, showed empty fields under "Saving creates it
+    // again": it now says only that it was deleted, with Go back, as the recipe editor does (review of
+    // 8d2c60b, item 18)
+    @Test
+    fun aDeletedFoodWithNothingTypedSaysSoInPlaceOfEmptyFields() {
+        val foods = Foods(stored = null)
+        val vm = CustomFoodsViewModel(foods, SavedStateHandle())
+        vm.openForEdit(storedFood.id)
+        assertFalse(vm.isGoneWithNothingTyped())
+        finishTheLoad(foods)
+
+        assertEquals(CustomFoodEditState.Gone, vm.state())
+        assertTrue(vm.isGoneWithNothingTyped())
+        assertTrue(customFoodGoneBlank(vm.state(), vm.form.value))
+        assertEquals("This food was deleted.", CUSTOM_FOOD_GONE_BLANK_TEXT)
+        // Nothing to lose on the way back
+        assertFalse(vm.hasUnsavedChanges())
+
+        // With something typed, the fields stay, under the line that says Save creates it again
+        val typed = restoredEditForm(Foods(stored = null).also { it.answer.complete(Unit) })
+        typed.openForEdit(storedFood.id)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(CustomFoodEditState.Gone, typed.state())
+        assertFalse(typed.isGoneWithNothingTyped())
+        assertEquals(CUSTOM_FOOD_GONE_TEXT, customFoodGoneLine(typed.state()))
+        // A food that is there, and a new form, are never "deleted"
+        assertFalse(customFoodGoneBlank(CustomFoodEditState.Found, CustomFoodForm()))
+        assertFalse(customFoodGoneBlank(CustomFoodEditState.New, CustomFoodForm()))
+    }
+
+    @Test
+    fun theDeletedFoodsGoBackStandsInPlaceOfTheFields() {
+        val screen = listOf(File("src/main/java/com/macrobase/app"), File("app/src/main/java/com/macrobase/app"))
+            .first { it.isDirectory }
+            .resolve("feature/customfoods/CustomFoodsScreen.kt")
+            .readText()
+            .replace("\r\n", "\n")
+        val gone = screen.substring(screen.indexOf("} else if (goneBlank) {"), screen.indexOf("} else if (!showsFields) {"))
+
+        assertTrue(gone.contains("text = CUSTOM_FOOD_GONE_BLANK_TEXT,"))
+        assertTrue(gone.contains("text = \"Go back\","))
+        assertTrue(gone.contains("onClick = onSaveSuccess,"))
+        assertFalse(gone.contains("MbTextField("))
+        assertTrue(screen.contains("if (!goneBlank) customFoodGoneLine(editState)?.let { line ->"))
     }
 
     // The app was closed while the form loaded its food: the ViewModel brought back has the same saved state
