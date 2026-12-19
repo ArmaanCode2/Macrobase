@@ -74,6 +74,13 @@ interface WaterRepository {
 interface GoalsRepository {
     suspend fun getGoals(): Goal
     fun observeGoals(): Flow<Goal>
+
+    /**
+     * The goal as stored, or a failure when it cannot be read: never the defaults [observeGoals]
+     * stands in for an unreadable file (BUG-053). For a reader that must not draw a made-up goal,
+     * such as the home-screen widget (audit of 13 Dec, BUG-008). Writes nothing.
+     */
+    suspend fun getGoalsStrict(): Goal = observeGoals().first()
     suspend fun updateGoals(goals: Goal)
     suspend fun getGoalForDate(date: LocalDate): Goal = getGoals()
 

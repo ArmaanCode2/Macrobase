@@ -187,6 +187,10 @@ class GoalsRepositoryImpl(
 
     override fun observeGoals(): Flow<Goal> = goalsFrom(data)
 
+    // Straight from the store, as a backup reads it: an unreadable file fails instead of reading as
+    // the default goals (audit of 13 Dec, BUG-008). No scheduled change is promoted: it is a read
+    override suspend fun getGoalsStrict(): Goal = goalFrom(store.data.first())
+
     /** The goals as [source]'s preferences hold them. */
     private fun goalsFrom(source: Flow<Preferences>): Flow<Goal> = source.map { goalFrom(it) }
 
