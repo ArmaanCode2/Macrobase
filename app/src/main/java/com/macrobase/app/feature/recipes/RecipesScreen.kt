@@ -294,13 +294,10 @@ class RecipesViewModel(
         loadRunning = true
         _editLoadFinished.value = false
         _editLoadFailed.value = false
-        // A failure (the database unreadable) is shown as a write's is, and never closes the app; it
-        // used to escape this coroutine (audit of 13 Dec, BUG-005). A later load that works takes
-        // that failure's message away; any other failure's message stays
-        writes.launch(
-            failedMessage = RECIPE_LOAD_FAILED_MESSAGE,
-            onSaved = { if (writes.error.value == RECIPE_LOAD_FAILED_MESSAGE) writes.dismiss() }
-        ) {
+        // A read, not a write: a failure (the database unreadable) shows in the form's own line with
+        // Try again, never as the "Not saved" dialog and vibration of a failed save, and never closes
+        // the app; it used to escape this coroutine (audit of 13 Dec, BUG-005)
+        viewModelScope.launch {
             var answered = false
             try {
                 val found = recipeRepository.getRecipeById(recipeId)
@@ -309,6 +306,10 @@ class RecipesViewModel(
                     if (!savedState.contains(FORM_NAME_KEY)) updateForm { found.toForm() }
                 }
                 answered = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("RecipesViewModel", "The recipe could not be read: ${e.message}", e)
             } finally {
                 // The failure is known before the load is finished, so a failed load never reads as a recipe that is gone
                 if (!answered) _editLoadFailed.value = true
@@ -320,6 +321,10 @@ class RecipesViewModel(
     }
 
     private fun Recipe.toForm() = RecipeForm(name, servingsProduced.toString(), ingredients)
+
+    /** What the edit screen shows now ([recipeEditView]); the screen draws it for its route's id from the first frame. */
+    internal fun editView(recipeId: Long = editRecipeId): RecipeEditView =
+        recipeEditView(recipeId, _editLoadFinished.value, recipeFound = _existingRecipe.value != null, loadFailed = _editLoadFailed.value, form = _form.value)
 
     /** True when leaving now would lose something the user entered. */
     fun hasUnsavedChanges(): Boolean = _form.value != (_existingRecipe.value?.toForm() ?: RecipeForm())
@@ -823,11 +828,12 @@ fun EditRecipeScreen(
     WriteFailedDialog(viewModel.writes)
 
     // Where the recipe stands, from the route's id: an edit says "Edit" before its recipe has loaded,
-    // waits for it, and says when it is gone or could not be read (audit of 13 Dec, BUG-005)
-    val editState = recipeEditState(recipeId, editLoadFinished, recipeFound = existingRecipe != null, loadFailed = editLoadFailed)
-    val showsFields = recipeFormShowsFields(recipeId, editLoadFinished, formHasContent = form != RecipeForm(), loadFailed = editLoadFailed)
+    // waits for it, and says when it is gone or could not be read (audit of 13 Dec, BUG-005). The
+    // view the ViewModel gives (editView), drawn as it is
+    val view = recipeEditView(recipeId, editLoadFinished, recipeFound = existingRecipe != null, loadFailed = editLoadFailed, form = form)
+    val editState = view.state
+    val showsFields = view.showsFields
     val isEditing = recipeFormIsEditing(recipeId, editLoadFinished, recipeFound = existingRecipe != null)
-    val writesAllowed = recipeWritesAllowed(editState)
 
     BackHandler(enabled = viewModel.hasUnsavedChanges()) { showDiscardPrompt = true }
     if (showDiscardPrompt) {
@@ -857,7 +863,6 @@ fun EditRecipeScreen(
 
     val totalNutr = tempRecipe.totalNutrition
     val perServingNutr = tempRecipe.nutritionPerServing
-    val isFormValid = form.canSave
 
     val scrollState = rememberScrollState()
     ReportContentScrolled(scrollState.rememberIsScrolled())
@@ -871,42 +876,33 @@ fun EditRecipeScreen(
         Text(text = if (recipeId > 0L) "Edit recipe" else "Create recipe", style = AppTypography.Header1)
         Spacer(modifier = Modifier.height(AppSpacing.lg))
 
-        recipeGoneLine(editState)?.let { line ->
-            // Read out when it appears, as it changes what Save does
+        view.line?.let { line ->
+            // Read out when it appears: it says what Save does, that Update waits for the stored
+            // recipe, or why there are no fields
             Text(
                 text = line,
                 style = AppTypography.Body2,
-                color = AppColors.TextSecondary,
+                color = if (view.lineIsError) AppColors.Error else AppColors.TextSecondary,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
             Spacer(modifier = Modifier.height(AppSpacing.lg))
         }
 
-        recipeLoadingLine(editState, showsFields)?.let { line ->
-            // Read out when it appears: Update waits for the stored recipe
-            Text(
-                text = line,
-                style = AppTypography.Body2,
-                color = AppColors.TextSecondary,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            )
-            Spacer(modifier = Modifier.height(AppSpacing.lg))
-        }
-
-        if (editState == RecipeEditState.Failed) {
+        if (view.offersTryAgain) {
             // The stored recipe could not be read: no fields to type into, only what happened and a
             // way to read it again. Save stays refused until it opens
-            Text(
-                text = RECIPE_LOAD_FAILED_LINE,
-                style = AppTypography.Body2,
-                color = AppColors.Error,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            )
-            Spacer(modifier = Modifier.height(AppSpacing.lg))
             MbButton(
                 text = "Try again",
                 onClick = { viewModel.openForEdit(recipeId) },
                 icon = Ph.ArrowCounterClockwise.regular,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (view.offersGoBack) {
+            // Deleted, with nothing typed: empty fields would only offer to save a blank recipe anew
+            MbButton(
+                text = "Go back",
+                onClick = onSaveSuccess,
+                icon = Ph.ArrowLeft.regular,
                 modifier = Modifier.fillMaxWidth()
             )
         } else if (!showsFields) {
@@ -1027,7 +1023,7 @@ fun EditRecipeScreen(
             // Not before an edit's recipe has loaded, nor after it could not be read (audit of 13 Dec, BUG-005)
             PrimaryButton(
                 text = if (isEditing) "Update recipe" else "Save recipe",
-                enabled = isFormValid && writesAllowed,
+                enabled = view.canSave,
                 onClick = {
                     viewModel.saveRecipe(tempRecipe, onComplete = onSaveSuccess)
                 }

@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -108,6 +110,47 @@ class BrandedCatalogRetryTests {
 
         assertEquals(parle.name, provider.getFoodById(parle.id)?.name)
         assertTrue(provider.getFoodServings(parle.id).isNotEmpty())
+    }
+
+    /**
+     * A branded file that installs, opens and passes its checks, but whose word table lacks the
+     * columns a search reads, and the id of one of its foods (looked up from the foods table, which works).
+     */
+    private fun unqueryableBranded(): Pair<BuiltInDatabaseManager, Long> {
+        val catalog = missingBranded.copy(dbName = "branded_unqueryable_test.db")
+        val file = installed(catalog.dbName)
+        asset(DatabaseConfig.BRANDED_FOODS_DB_NAME).copyTo(file, overwrite = true)
+        var foodId = 0L
+        val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            db.execSQL("ALTER TABLE food_search RENAME TO food_search_old")
+            db.execSQL("CREATE TABLE food_search (food_id INTEGER, names TEXT)")
+            db.rawQuery("SELECT id FROM foods LIMIT 1", null).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                foodId = cursor.getLong(0)
+            }
+        } finally {
+            db.close()
+        }
+        return BuiltInDatabaseManager(context, catalog) to foodId
+    }
+
+    // A query error was swallowed: the branded file counted as read, its foods quietly left every
+    // search, and nothing waited before the next try
+    @Test
+    fun aBrandedSearchThatFailsCountsAsAFailedRead() = runBlocking {
+        val (branded, foodId) = unqueryableBranded()
+        val provider = LocalFoodDatabaseProvider(main, branded, nowMs = { nowMs })
+
+        assertFalse(provider.findsBranded()) // first failure: the next read tries again
+        assertFalse(provider.findsBranded()) // second failure: two seconds before the next try
+        // The file's foods table still reads, so a lookup shows whether the wait holds
+        assertNull("tried the branded catalog again before its wait", provider.getFoodById(foodId))
+
+        nowMs += 2_000L
+        assertNotNull(provider.getFoodById(foodId))
+        // The built-in catalog is searched as before
+        assertTrue(provider.searchFoods("paneer", 30).isNotEmpty())
     }
 
     @Test

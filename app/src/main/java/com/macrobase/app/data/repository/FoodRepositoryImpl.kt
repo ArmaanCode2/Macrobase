@@ -13,6 +13,7 @@ import com.macrobase.app.domain.model.Recipe
 import com.macrobase.app.domain.model.Serving
 import com.macrobase.app.domain.model.ServingUnit
 import com.macrobase.app.domain.repository.FoodRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -51,12 +52,20 @@ class FoodRepositoryImpl(
     /**
      * Custom foods first, then the built-in and branded catalog. Custom matches never take the whole
      * list (audit of 13 Dec, BUG-001): they keep at most half of it while the catalog has matches
-     * for the rest, and any room the catalog leaves goes back to them.
+     * for the rest, and any room the catalog leaves goes back to them. A catalog that fails (one
+     * that cannot be installed or read) leaves the custom matches: it used to take them down too.
      */
     override suspend fun searchFoods(query: String, limit: Int): List<Food> {
         if (limit <= 0) return emptyList()
         val customMatches = customFoodDao.searchCustomFoods(query, limit)
-        val catalogMatches = localDatabaseProvider.searchFoods(query, limit - minOf(customMatches.size, customShare(limit)))
+        val catalogMatches = try {
+            localDatabaseProvider.searchFoods(query, limit - minOf(customMatches.size, customShare(limit)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("FoodRepository", "Catalog search failed; custom foods only", e)
+            emptyList()
+        }
         val customKept = customMatches.take(limit - catalogMatches.size).map { it.toDomainFood() }
         return customKept + catalogMatches.take(limit - customKept.size)
     }

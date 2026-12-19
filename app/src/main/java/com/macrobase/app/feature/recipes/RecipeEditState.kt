@@ -65,11 +65,11 @@ internal fun recipeFormShowsFields(recipeId: Long, loadFinished: Boolean, formHa
 internal fun recipeFormIsEditing(recipeId: Long, loadFinished: Boolean, recipeFound: Boolean): Boolean =
     recipeId > 0L && (!loadFinished || recipeFound)
 
-/** Said above an edit form whose recipe is no longer stored. */
+/** Said above an edit form whose recipe is no longer stored, over what was typed. */
 internal const val RECIPE_GONE_TEXT = "This recipe was deleted. Saving creates it again as a new recipe."
 
-/** Shown when the recipe an edit form opens for cannot be read, under the failure dialog's "Not saved". */
-internal const val RECIPE_LOAD_FAILED_MESSAGE = "MacroBase couldn't open this recipe, so nothing here can be saved. Tap Try again to open it again."
+/** Said in place of the fields of an edit form whose recipe is no longer stored, when nothing was typed. */
+internal const val RECIPE_GONE_BLANK_TEXT = "This recipe was deleted."
 
 /** The line an edit form shows in place of its fields while its recipe could not be read, above "Try again". */
 internal const val RECIPE_LOAD_FAILED_LINE = "MacroBase couldn't open this recipe, so it can't be edited yet."
@@ -83,6 +83,51 @@ internal fun recipeLoadingLine(state: RecipeEditState, showsFields: Boolean): St
 
 /** The line above the form: only for an edit whose recipe is gone, so the Save that follows is not a surprise. */
 internal fun recipeGoneLine(state: RecipeEditState): String? = if (state == RecipeEditState.Gone) RECIPE_GONE_TEXT else null
+
+/**
+ * What the edit screen shows for where its recipe stands (audit of 13 Dec, BUG-005), from the
+ * ViewModel's state, so the screen only draws it.
+ */
+internal data class RecipeEditView(
+    val state: RecipeEditState,
+    /** The form's fields are drawn. */
+    val showsFields: Boolean,
+    /** The line above the fields, or in their place: loading, deleted, or could not be read. */
+    val line: String?,
+    /** [line] says something failed. */
+    val lineIsError: Boolean,
+    /** "Try again" in place of the fields: the recipe could not be read. */
+    val offersTryAgain: Boolean,
+    /** "Go back" in place of the fields: the recipe is gone and nothing was typed, so there is nothing to save. */
+    val offersGoBack: Boolean,
+    /** Save may act: the fields are there, their values are valid, and [recipeWritesAllowed]. */
+    val canSave: Boolean
+)
+
+/**
+ * [RecipeEditView] for a form opened for [recipeId] holding [form]. A recipe found gone over a form
+ * with nothing typed has nothing to save as a new recipe: it says only that it was deleted, with a
+ * way back, instead of empty fields under "Saving creates it again".
+ */
+internal fun recipeEditView(recipeId: Long, loadFinished: Boolean, recipeFound: Boolean, loadFailed: Boolean, form: RecipeForm): RecipeEditView {
+    val state = recipeEditState(recipeId, loadFinished, recipeFound, loadFailed)
+    val goneBlank = state == RecipeEditState.Gone && form == RecipeForm()
+    val showsFields = !goneBlank && recipeFormShowsFields(recipeId, loadFinished, formHasContent = form != RecipeForm(), loadFailed = loadFailed)
+    val line = when {
+        state == RecipeEditState.Failed -> RECIPE_LOAD_FAILED_LINE
+        goneBlank -> RECIPE_GONE_BLANK_TEXT
+        else -> recipeGoneLine(state) ?: recipeLoadingLine(state, showsFields)
+    }
+    return RecipeEditView(
+        state = state,
+        showsFields = showsFields,
+        line = line,
+        lineIsError = state == RecipeEditState.Failed,
+        offersTryAgain = state == RecipeEditState.Failed,
+        offersGoBack = goneBlank,
+        canSave = showsFields && form.canSave && recipeWritesAllowed(state)
+    )
+}
 
 /** What Back asks before what was entered is thrown away. */
 internal data class RecipeLeavePrompt(val title: String, val text: String)

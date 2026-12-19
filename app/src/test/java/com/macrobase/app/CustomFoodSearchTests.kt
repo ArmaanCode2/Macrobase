@@ -1,16 +1,20 @@
 package com.macrobase.app
 
 import androidx.room.Room
+import com.macrobase.app.data.database.BuiltInDatabaseManager
 import com.macrobase.app.data.database.UserDatabase
 import com.macrobase.app.data.database.entity.CustomFoodEntity
 import com.macrobase.app.data.provider.FoodDataProvider
+import com.macrobase.app.data.provider.LocalFoodDatabaseProvider
 import com.macrobase.app.data.repository.FoodRepositoryImpl
 import com.macrobase.app.domain.model.Food
 import com.macrobase.app.domain.model.Nutrition
 import com.macrobase.app.domain.model.Serving
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -70,6 +74,47 @@ class CustomFoodSearchTests {
     }
 
     private fun foods(catalogSize: Int = 0) = FoodRepositoryImpl(Catalog(catalogSize), db.customFoodDao())
+
+    /** A catalog whose search fails with [error], as one that cannot be installed or read does. */
+    private class FailingCatalog(private val error: Exception) : FoodDataProvider {
+        override val providerId = "failing"
+        override val displayName = "failing"
+        override val isLocal = true
+        override suspend fun searchFoods(query: String, limit: Int): List<Food> = throw error
+        override suspend fun getFoodById(id: Long): Food? = null
+        override suspend fun getFoodByBarcode(barcode: String): Food? = null
+        override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
+    }
+
+    // Since every search asks the catalog, a catalog that failed took the custom matches down with it
+    @Test
+    fun aCatalogThatFailsStillLeavesTheCustomMatches() = runBlocking {
+        customFoods("Oat bar", "Oat milk")
+
+        val found = FoodRepositoryImpl(FailingCatalog(IllegalStateException("catalog unreadable")), db.customFoodDao()).searchFoods("oat", 30)
+
+        assertEquals(listOf("Oat bar", "Oat milk"), found.map { it.name })
+    }
+
+    // The report's case: the main catalog cannot be installed, so opening it throws in the provider
+    @Test
+    fun aMainCatalogThatCannotBeOpenedStillLeavesTheCustomMatches() = runBlocking {
+        customFoods("Paneer wrap")
+        val context = RuntimeEnvironment.getApplication()
+        val missing = BuiltInDatabaseManager.Catalog.MAIN.copy(dbName = "main_missing_test.db", assetPath = "databases/main_missing_test.db")
+        context.getDatabasePath(missing.dbName).delete()
+
+        val found = FoodRepositoryImpl(LocalFoodDatabaseProvider(BuiltInDatabaseManager(context, missing)), db.customFoodDao()).searchFoods("paneer", 30)
+
+        assertEquals(listOf("Paneer wrap"), found.map { it.name })
+    }
+
+    @Test
+    fun aCancelledCatalogSearchIsNotSwallowed() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking { FoodRepositoryImpl(FailingCatalog(CancellationException("search left")), db.customFoodDao()).searchFoods("oat", 30) }
+        }
+    }
 
     private suspend fun customNames(query: String, limit: Int = 50) =
         foods().searchFoods(query, limit).map { it.name }

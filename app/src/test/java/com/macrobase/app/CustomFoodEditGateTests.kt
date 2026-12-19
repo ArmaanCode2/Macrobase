@@ -12,7 +12,6 @@ import com.macrobase.app.domain.model.Serving
 import com.macrobase.app.domain.model.ServingUnit
 import com.macrobase.app.domain.repository.FoodRepository
 import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_GONE_TEXT
-import com.macrobase.app.feature.customfoods.CUSTOM_FOOD_LOAD_FAILED_MESSAGE
 import com.macrobase.app.feature.customfoods.CustomFoodEditState
 import com.macrobase.app.feature.customfoods.CustomFoodForm
 import com.macrobase.app.feature.customfoods.CustomFoodSaveTarget
@@ -24,9 +23,12 @@ import com.macrobase.app.feature.customfoods.customFoodGoneLine
 import com.macrobase.app.feature.customfoods.customFoodSaveTarget
 import com.macrobase.app.feature.customfoods.customFoodWritesAllowed
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -300,10 +302,11 @@ class CustomFoodEditGateTests {
         vm.openForEdit(storedFood.id)
         finishTheLoad(foods)
 
-        // No crash: the message the write failures use, and the form left as it was
+        // No crash, and the form left as it was. A read, so not the "Not saved" dialog a write gets:
+        // the form's own line says what happened
         assertTrue(vm.editLoadFinished.value)
         assertTrue(vm.editLoadFailed.value)
-        assertEquals(CUSTOM_FOOD_LOAD_FAILED_MESSAGE, vm.writes.error.value)
+        assertNull(vm.writes.error.value)
         assertEquals(CustomFoodEditState.Failed, vm.state())
         assertNull(customFoodGoneLine(vm.state()))
         vm.saveTheForm()
@@ -465,14 +468,18 @@ class CustomFoodEditGateTests {
         assertEquals(hidden, customFoodLeavePrompt(showsFields(vm)))
     }
 
-    // Opened again while the failure's dialog is still up (a rotation): once the food is in, the dialog has nothing left to say
+    // A failed load is a read: no "Not saved" dialog and no failed-save vibration, then or after a load that works
     @Test
-    fun aLoadThatWorksAfterAFailureTakesTheFailureOffTheDialog() {
+    fun aLoadThatFailsShowsNoSaveFailure() {
         val foods = Foods(storedFood).apply { failing = true }
         val vm = restoredEditForm(foods)
+        var felt = 0
+        val collector = CoroutineScope(dispatcher).launch { vm.writes.failures.collect { felt++ } }
         vm.openForEdit(storedFood.id)
         finishTheLoad(foods)
-        assertEquals(CUSTOM_FOOD_LOAD_FAILED_MESSAGE, vm.writes.error.value)
+        assertNull(vm.writes.error.value)
+        assertEquals(0, felt)
+        collector.cancel()
 
         foods.failing = false
         vm.openForEdit(storedFood.id)

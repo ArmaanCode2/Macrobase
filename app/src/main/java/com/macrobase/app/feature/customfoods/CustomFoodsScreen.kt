@@ -180,13 +180,10 @@ class CustomFoodsViewModel(
         loadRunning = true
         _editLoadFinished.value = false
         _editLoadFailed.value = false
-        // A failure (the database unreadable) is shown as a write's is, and never closes the app. A
-        // later load that works takes that failure's message away, so the dialog no longer says the
-        // food could not be opened; any other failure's message stays
-        writes.launch(
-            failedMessage = CUSTOM_FOOD_LOAD_FAILED_MESSAGE,
-            onSaved = { if (writes.error.value == CUSTOM_FOOD_LOAD_FAILED_MESSAGE) writes.dismiss() }
-        ) {
+        // A read, not a write: a failure (the database unreadable) shows in the form's own line with
+        // Try again, never as the "Not saved" dialog and vibration of a failed save, and never closes
+        // the app (audit of 13 Dec, BUG-005)
+        viewModelScope.launch {
             var answered = false
             try {
                 val found = foodRepository.getCustomFood(foodId)
@@ -195,6 +192,10 @@ class CustomFoodsViewModel(
                     if (form.value == CustomFoodForm()) savedState[FORM_KEY] = CustomFoodForm.from(found)
                 }
                 answered = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("CustomFoodsViewModel", "The custom food could not be read: ${e.message}", e)
             } finally {
                 // The failure is known before the load is finished, so a failed load never reads as a food that is gone
                 if (!answered) _editLoadFailed.value = true
@@ -616,9 +617,6 @@ internal fun customFoodSaveTarget(state: CustomFoodEditState, existing: CustomFo
 
 /** Said above an edit form whose food is no longer stored. */
 internal const val CUSTOM_FOOD_GONE_TEXT = "This food was deleted. Saving creates it again as a new food."
-
-/** Shown when the food an edit form opens for cannot be read, under the failure dialog's "Not saved". */
-internal const val CUSTOM_FOOD_LOAD_FAILED_MESSAGE = "MacroBase couldn't open this food, so nothing here can be saved. Tap Try again to open it again."
 
 /** The line an edit form shows in place of its fields while its food could not be read, above "Try again". */
 internal const val CUSTOM_FOOD_LOAD_FAILED_LINE = "MacroBase couldn't open this food, so it can't be edited yet."

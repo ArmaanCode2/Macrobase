@@ -18,9 +18,10 @@ import com.macrobase.app.domain.repository.RecipeRepository
 import com.macrobase.app.domain.usecase.basket.AddFoodToBasketUseCase
 import com.macrobase.app.domain.usecase.basket.CommitSingleBasketItemUseCase
 import com.macrobase.app.domain.usecase.basket.RemoveBasketItemUseCase
+import com.macrobase.app.feature.recipes.RECIPE_GONE_BLANK_TEXT
 import com.macrobase.app.feature.recipes.RECIPE_GONE_TEXT
 import com.macrobase.app.feature.recipes.RECIPE_LOADING_LINE
-import com.macrobase.app.feature.recipes.RECIPE_LOAD_FAILED_MESSAGE
+import com.macrobase.app.feature.recipes.RECIPE_LOAD_FAILED_LINE
 import com.macrobase.app.feature.recipes.RecipeEditState
 import com.macrobase.app.feature.recipes.RecipeForm
 import com.macrobase.app.feature.recipes.RecipesViewModel
@@ -31,9 +32,12 @@ import com.macrobase.app.feature.recipes.recipeLeavePrompt
 import com.macrobase.app.feature.recipes.recipeLoadingLine
 import com.macrobase.app.feature.recipes.recipeWritesAllowed
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -45,7 +49,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.File
 import java.time.LocalDate
 
 /**
@@ -172,6 +175,16 @@ class RecipeEditGateTests {
     private fun showsFields(vm: RecipesViewModel) =
         recipeFormShowsFields(storedRecipe.id, vm.editLoadFinished.value, formHasContent = vm.form.value != RecipeForm(), loadFailed = vm.editLoadFailed.value)
 
+    /** How many failure vibrations [vm]'s writes send while [block] runs. */
+    private fun failuresFelt(vm: RecipesViewModel, block: () -> Unit): Int {
+        var felt = 0
+        val collector = CoroutineScope(dispatcher).launch { vm.writes.failures.collect { felt++ } }
+        block()
+        dispatcher.scheduler.advanceUntilIdle()
+        collector.cancel()
+        return felt
+    }
+
     // The report's case: the form came back after the app was closed, and Save made a second recipe
     @Test
     fun aSaveBeforeTheStoredRecipeHasLoadedStoresNothing() {
@@ -273,12 +286,16 @@ class RecipeEditGateTests {
         val recipes = Recipes(storedRecipe).apply { failing = true }
         val vm = viewModel(recipes)
 
-        vm.openForEdit(storedRecipe.id)
-        finishTheLoad(recipes)
+        val felt = failuresFelt(vm) {
+            vm.openForEdit(storedRecipe.id)
+            finishTheLoad(recipes)
+        }
 
         assertTrue(vm.editLoadFinished.value)
         assertTrue(vm.editLoadFailed.value)
-        assertEquals(RECIPE_LOAD_FAILED_MESSAGE, vm.writes.error.value)
+        // A read, so not the "Not saved" dialog and the failed-save vibration a write gets
+        assertNull(vm.writes.error.value)
+        assertEquals(0, felt)
         assertEquals(RecipeEditState.Failed, vm.state())
         assertNull(recipeGoneLine(vm.state()))
         assertFalse(showsFields(vm))
@@ -339,19 +356,81 @@ class RecipeEditGateTests {
         assertEquals("Discard this recipe?", recipeLeavePrompt(showsFields = true).title)
     }
 
+    // What the edit screen shows comes from the ViewModel's state (RecipeEditView): a recipe that
+    // could not be read gets its line and Try again in place of the fields, and no Save
     @Test
-    fun theEditScreenShowsWhatHappenedAndTryAgainInPlaceOfItsFieldsAndFollowsTheViewModelsRule() {
-        val screen = listOf(File("src/main/java/com/macrobase/app"), File("app/src/main/java/com/macrobase/app"))
-            .first { it.isDirectory }.resolve("feature/recipes/RecipesScreen.kt").readText().replace("\r\n", "\n")
-        val edit = screen.substringAfter("fun EditRecipeScreen(")
-        val failed = edit.substring(edit.indexOf("if (editState == RecipeEditState.Failed) {"), edit.indexOf("} else if (!showsFields) {"))
+    fun aFailedLoadShowsItsLineAndTryAgainInPlaceOfTheFieldsThenTheRecipe() {
+        val recipes = Recipes(storedRecipe).apply { failing = true }
+        val vm = viewModel(recipes)
+        vm.openForEdit(storedRecipe.id)
+        finishTheLoad(recipes)
 
-        assertTrue(failed.contains("text = RECIPE_LOAD_FAILED_LINE,"))
-        assertTrue(failed.contains("text = \"Try again\","))
-        assertTrue(failed.contains("onClick = { viewModel.openForEdit(recipeId) },"))
-        assertFalse(failed.contains("MbTextField("))
-        assertTrue(edit.contains("enabled = isFormValid && writesAllowed,"))
-        // The ViewModel, not the screen, decides which stored recipe a save writes over
-        assertFalse(edit.contains("id = existingRecipe?.id ?: 0L"))
+        val failed = vm.editView()
+        assertEquals(RecipeEditState.Failed, failed.state)
+        assertEquals(RECIPE_LOAD_FAILED_LINE, failed.line)
+        assertTrue(failed.lineIsError)
+        assertTrue(failed.offersTryAgain)
+        assertFalse(failed.offersGoBack)
+        assertFalse(failed.showsFields)
+        assertFalse(failed.canSave)
+
+        recipes.failing = false
+        vm.openForEdit(storedRecipe.id)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val found = vm.editView()
+        assertEquals(RecipeEditState.Found, found.state)
+        assertNull(found.line)
+        assertFalse(found.offersTryAgain)
+        assertTrue(found.showsFields)
+        assertTrue(found.canSave)
+    }
+
+    // A recipe gone with nothing typed: no form to save as a new recipe, only the news and a way back
+    @Test
+    fun aGoneRecipeWithNothingTypedSaysItWasDeletedAndOffersToGoBack() {
+        val recipes = Recipes(stored = null)
+        val vm = viewModel(recipes)
+        vm.openForEdit(storedRecipe.id)
+        finishTheLoad(recipes)
+
+        val gone = vm.editView()
+        assertEquals(RecipeEditState.Gone, gone.state)
+        assertEquals(RECIPE_GONE_BLANK_TEXT, gone.line)
+        assertFalse(gone.lineIsError)
+        assertTrue(gone.offersGoBack)
+        assertFalse(gone.offersTryAgain)
+        assertFalse(gone.showsFields)
+        assertFalse(gone.canSave)
+        assertFalse(vm.hasUnsavedChanges())
+    }
+
+    // Gone with what was typed (a form brought back after the app was closed): the fields, and Save
+    // stores it anew
+    @Test
+    fun aGoneRecipeWithWhatWasTypedKeepsItsFieldsAndSaysSavingCreatesItAgain() {
+        val recipes = Recipes(stored = null)
+        val vm = viewModel(recipes, typedState())
+        vm.openForEdit(storedRecipe.id)
+        finishTheLoad(recipes)
+
+        val gone = vm.editView()
+        assertEquals(RECIPE_GONE_TEXT, gone.line)
+        assertFalse(gone.offersGoBack)
+        assertTrue(gone.showsFields)
+        assertTrue(gone.canSave)
+    }
+
+    // While it loads, a form brought back shows its fields and the loading line, and Save waits
+    @Test
+    fun aLoadingFormSaysSoAndCannotSave() {
+        val recipes = Recipes(storedRecipe)
+        val vm = viewModel(recipes, typedState())
+        vm.openForEdit(storedRecipe.id)
+
+        val loading = vm.editView()
+        assertEquals(RECIPE_LOADING_LINE, loading.line)
+        assertTrue(loading.showsFields)
+        assertFalse(loading.canSave)
     }
 }
