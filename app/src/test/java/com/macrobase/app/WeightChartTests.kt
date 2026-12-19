@@ -65,10 +65,19 @@ class WeightChartTests {
     fun aChangeUnderFiveHundredthsOfAKilogramHasNoArrow() {
         assertEquals("0.0 kg", formatWeightDelta(-0.04, isImperial = false))
         assertEquals("0.0 kg", formatWeightDelta(0.0, isImperial = false))
-        // 0.04 kg is 0.09 lb: still no change
-        assertEquals("0.1 lb", formatWeightDelta(0.04, isImperial = true))
+        // 0.04 kg is 0.09 lb, which shows as 0.1 lb: the arrow follows the number shown (it had none)
+        assertEquals("${Char(0x2191)} 0.1 lb", formatWeightDelta(0.04, isImperial = true))
         assertEquals("${Char(0x2193)} 0.1 kg", formatWeightDelta(-0.05, isImperial = false))
         assertEquals("${Char(0x2191)} 1.5 kg", formatWeightDelta(1.5, isImperial = false))
+    }
+
+    // Judged on the pounds shown, not on the kilograms: 0.1 lb gets its arrow either way, 0.0 lb none
+    @Test
+    fun anImperialChangeTakesItsArrowFromThePoundsShown() {
+        assertEquals("${Char(0x2193)} 0.1 lb", formatWeightDelta(-0.04, isImperial = true))
+        assertEquals("0.0 lb", formatWeightDelta(0.02, isImperial = true))
+        assertEquals("0.0 lb", formatWeightDelta(-0.02, isImperial = true))
+        assertEquals("${Char(0x2193)} 2.2 lb", formatWeightDelta(-1.0, isImperial = true))
     }
 
     @Test
@@ -97,8 +106,10 @@ class WeightChartTests {
         // "Steady" and no pace carry no note
         assertEquals("", weightPaceNote(0.04))
         assertEquals("", weightPaceNote(null))
-        // A pace within the weigh-ins' swing reads "Steady", with no note
         assertEquals("", weightPaceNote(-0.3, steady = true))
+        // A pace within the weigh-ins' swing reads "Not clear" over "yet"
+        assertEquals("yet", weightPaceNote(-0.3, unclear = true))
+        assertEquals("", weightPaceNote(0.04, unclear = true))
     }
 
     @Test

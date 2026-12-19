@@ -118,9 +118,15 @@ internal fun weightChartScale(lowest: Double, highest: Double, goal: Double?): W
 internal fun weightChangePercentText(percent: Double?): String =
     percent?.let { "${String.format(Locale.US, "%.1f", abs(it))}%" } ?: ""
 
-/** The Pace tile's note: "a week" under a pace in kg or lb; nothing under "Steady" or no pace. */
-internal fun weightPaceNote(paceKgPerWeek: Double?, steady: Boolean = false): String =
-    if (paceKgPerWeek == null || steady || abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG) "" else "a week"
+/**
+ * The Pace tile's note: "a week" under a pace in kg or lb; "yet" under "Not clear" ([unclear]), so
+ * the tile reads "Not clear yet"; nothing under "Steady" or no pace.
+ */
+internal fun weightPaceNote(paceKgPerWeek: Double?, steady: Boolean = false, unclear: Boolean = false): String = when {
+    paceKgPerWeek == null || steady || abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG -> ""
+    unclear -> "yet"
+    else -> "a week"
+}
 
 /**
  * The Trend tile's note: the last weigh-in up to the range's end, "Last 88.0 kg", so the scale's
@@ -163,7 +169,7 @@ internal fun weightChartDescription(summary: WeightSummary, isImperial: Boolean)
         parts += "Weight, ${trend.size} weigh-ins from ${AppDates.day(trend.first().date, summary.today)} " +
             "to ${AppDates.day(trend.last().date, summary.today)}"
         parts += "trend ${formatWeightValue(summary.currentKg, isImperial)}"
-        summary.pace?.let { parts += weightPaceText(it.kgPerWeek, isImperial, it.isSteady) }
+        summary.pace?.let { parts += weightPaceText(it.kgPerWeek, isImperial, it.isSteady, it.isUnclear) }
     }
     summary.goalKg?.let { parts += "goal ${formatWeightValue(it, isImperial)}" }
     return parts.joinToString(", ")
@@ -206,8 +212,8 @@ internal fun WeightSummaryTiles(summary: WeightSummary, isImperial: Boolean, mod
             )
             WeightSummaryTile(
                 label = "Pace",
-                value = pace?.let { weightPaceValue(it.kgPerWeek, isImperial, it.isSteady) } ?: "--",
-                note = weightPaceNote(pace?.kgPerWeek, pace?.isSteady == true),
+                value = pace?.let { weightPaceValue(it.kgPerWeek, isImperial, it.isSteady, it.isUnclear) } ?: "--",
+                note = weightPaceNote(pace?.kgPerWeek, pace?.isSteady == true, pace?.isUnclear == true),
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }

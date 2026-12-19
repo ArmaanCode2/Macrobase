@@ -232,8 +232,20 @@ class WeightViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = WeightUiState()
+        initialValue = firstState()
     )
+
+    /** The state before any figure has arrived, dated by the clock this ViewModel was given. */
+    private fun firstState(): WeightUiState {
+        val today = LocalDate.now(clock)
+        return WeightUiState(
+            selectedDate = today,
+            fromDate = windowStart(today, 30),
+            toDate = today,
+            today = today,
+            summary = WeightSummary(today = today)
+        )
+    }
 
     private data class DateRangeParams(
         val selectedDate: LocalDate,
@@ -968,8 +980,11 @@ internal fun formatWeightValue(kg: Double?, isImperial: Boolean): String {
     return "${String.format(Locale.US, "%.1f", v)} $unit"
 }
 
-/** A change in weight under this many kilograms prints as none, without an arrow, and reads as no change. */
+/** A change in weight under this many kilograms reads as no change against the goal ([weightChangeTone]). */
 internal const val WEIGHT_CHANGE_NONE_KG = 0.05
+
+/** How a change too small to show prints, in either unit: without an arrow. */
+private const val WEIGHT_CHANGE_NONE_TEXT = "0.0"
 
 /** How a change in weight reads against the goal weight. */
 internal enum class WeightChangeTone { TOWARD_GOAL, AWAY_FROM_GOAL, NEUTRAL }
@@ -982,8 +997,8 @@ internal enum class WeightChangeTone { TOWARD_GOAL, AWAY_FROM_GOAL, NEUTRAL }
  */
 internal fun weightChangeTone(startKg: Double?, currentKg: Double?, targetKg: Double?): WeightChangeTone {
     if (startKg == null || currentKg == null || targetKg == null || targetKg <= 0.0) return WeightChangeTone.NEUTRAL
-    // A change that prints as 0.0 is no change
-    if (abs(currentKg - startKg) < 0.05) return WeightChangeTone.NEUTRAL
+    // A change that prints as 0.0 kg is no change
+    if (abs(currentKg - startKg) < WEIGHT_CHANGE_NONE_KG) return WeightChangeTone.NEUTRAL
     val before = abs(startKg - targetKg)
     val after = abs(currentKg - targetKg)
     return when {
@@ -1001,15 +1016,17 @@ internal fun weightChangeColor(tone: WeightChangeTone): Color = when (tone) {
 }
 
 /**
- * A change in weight with an arrow for its direction (down for a loss, up for a gain); a change under 0.05 kg (judged
- * in kilograms in either unit) is no change and has no arrow, so it never reads as a loss of "0.0 kg".
+ * A change in weight with an arrow for its direction (down for a loss, up for a gain). The arrow
+ * follows the number shown, in the user's unit: a change that prints as "0.0" has none, so it never
+ * reads as a loss of "0.0 kg", and one that prints as "0.1 lb" has one, whichever way it went.
  */
 internal fun formatWeightDelta(deltaKg: Double?, isImperial: Boolean): String {
     if (deltaKg == null) return "--"
     val v = if (isImperial) UnitConversions.kgToLbs(deltaKg) else deltaKg
     val unit = if (isImperial) "lb" else "kg"
-    val arrow = if (abs(deltaKg) < WEIGHT_CHANGE_NONE_KG) "" else if (v < 0) "\u2193 " else if (v > 0) "\u2191 " else ""
-    return "$arrow${String.format(Locale.US, "%.1f", abs(v))} $unit"
+    val number = String.format(Locale.US, "%.1f", abs(v))
+    val arrow = if (number == WEIGHT_CHANGE_NONE_TEXT) "" else if (v < 0) "\u2193 " else "\u2191 "
+    return "$arrow$number $unit"
 }
 
 /** A weight for an editable field: always with "." (BUG-027), so [parseWeightInput] reads it back. */
