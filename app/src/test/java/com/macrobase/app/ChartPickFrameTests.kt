@@ -177,8 +177,11 @@ class ChartPickFrameTests {
     private var pickedWeighIn: Long? = null
 
     /**
-     * The Weight screen's arrangement: the pick kept by day above the list, keyed by the range,
-     * and the chart one item of a list of rows much taller than the window.
+     * The Weight screen's arrangement, rebuilt here rather than the screen itself (its text needs the
+     * app's font, which these tests cannot load): the pick kept by day above the list, keyed by the
+     * range, and the chart one item of a list of rows much taller than the window. That the Weight
+     * and Stats screens keep their picks this way is read from their source in ChartScrubTests
+     * (eachScreenKeepsItsPickAboveItsListByRange); what is proven here is the chart and the pattern.
      */
     private fun openWeightList() {
         activity.setContent(parent = recomposer) {

@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.statistics.caloriesChartTargetLabel
 import com.macrobase.app.core.config.CalendarPerformanceConfig
 import com.macrobase.app.core.config.CalendarPerformanceConfig.PerformanceCategory
 import com.macrobase.app.domain.model.HeatmapCellData
@@ -299,6 +300,69 @@ class CaloriesChartTests {
         assertFalse(calorieBarIsClipped(2000.0, chart.axis.max))
         // A 2,000 kcal day stands two thirds of the plot high, not a sixth
         assertEquals(2f / 3f, calorieBarHeight(2000.0, chart.axis.max, 1f), 0.001f)
+    }
+
+    // Over 19 bars or fewer the 95th percentile is the tallest bar: one 12,000 kcal day among ten
+    // 2,000 kcal days still set the axis at 15,000, a 2,000 kcal bar an eighth of the plot
+    @Test
+    fun oneMisLoggedDayAmongTenIsClippedToo() {
+        val kcal = DoubleArray(10) { 2000.0 } + 12000.0
+        val cells = days(today.minusDays(11), *kcal)
+        val chart = caloriesChart(cells, weekly = false, today = today)
+
+        assertEquals(12000.0, nearestRankPercentile(kcal.toList(), 0.95)!!, 0.0)
+        // The usual bars reach at most twice the larger of the goal and the median: 4,000, and 5,000 with room
+        assertEquals(5000.0, calorieAxisCap(kcal.toList(), goal = 2000.0)!!, 0.0)
+        assertEquals(CaloriesAxis(2000.0, 3), chart.axis)
+        assertTrue(calorieBarIsClipped(12000.0, chart.axis.max))
+        assertFalse(calorieBarIsClipped(2000.0, chart.axis.max))
+        assertEquals(1f / 3f, calorieBarHeight(2000.0, chart.axis.max, 1f), 0.001f)
+    }
+
+    @Test
+    fun howManyBarsThereAreNeverLetsOneDaySetTheAxis() {
+        // From 3 bars up, where the median is a usual day (of two bars, neither is the odd one out)
+        for (count in listOf(3, 5, 11, 19, 20, 30, 90)) {
+            val kcal = List(count - 1) { 2000.0 } + 12000.0
+            val cap = calorieAxisCap(kcal, goal = 2000.0)!!
+            assertTrue("$count bars: $cap", cap <= 5000.0)
+            // Never under the goal with its room
+            assertTrue("$count bars: $cap", cap >= 2500.0)
+        }
+        // With no goal, the median stands in for it
+        assertEquals(5000.0, calorieAxisCap(List(10) { 2000.0 } + 12000.0, goal = null)!!, 0.0)
+    }
+
+    // A week whose goal changed drew "Target 1,900", a number that was never a goal, while the screen
+    // reader said "of 1,800"
+    @Test
+    fun theWeeklyTargetLabelNamesTheCurrentGoalAsTheScreenReaderDoes() {
+        val week = (0L..2L).map { cell(LocalDate.of(2026, 12, 6).plusDays(it), 1900.0, goal = 2000.0) } +
+            (3L..5L).map { cell(LocalDate.of(2026, 12, 6).plusDays(it), 1900.0, goal = 1800.0) } +
+            cell(today, 500.0, goal = 1800.0)
+        val chart = caloriesChart(week, weekly = true, today = today)
+
+        // The week's piece of the line stays at the goal its bar is judged against
+        assertEquals(1900.0, chart.targetSteps.last().goal, 1e-9)
+        assertEquals("Target 1,800", caloriesChartTargetLabel(chart))
+        assertTrue(caloriesChartDescription(chart, "1 year").endsWith("of 1,800"))
+        assertNull(caloriesChartTargetLabel(chart.copy(target = null)))
+    }
+
+    // On target, the average line's dark edge hid the dashed target line: the target is drawn over it,
+    // and both labels over both lines. Drawing order is read from the source: Robolectric draws nothing
+    @Test
+    fun theTargetLineIsDrawnOverTheAverageAndTheLabelsOverBoth() {
+        val chart = listOf(File("src/main/java/com/macrobase/app/feature/statistics/CaloriesChart.kt"), File("app/src/main/java/com/macrobase/app/feature/statistics/CaloriesChart.kt"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+        val average = chart.indexOf("drawLine(AppColors.ChartLine, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth)")
+        val target = chart.indexOf("drawPath(path, AppColors.TextSecondary, style = Stroke(width = lineWidth, pathEffect = dashes))")
+        val averageLabel = chart.indexOf("drawLineLabel(label, rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = yOf(average))")
+        val targetLabel = chart.indexOf("drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(lastStep.goal))")
+
+        assertTrue(average in 0 until target)
+        assertTrue(target < averageLabel)
+        assertTrue(target < targetLabel)
     }
 
     @Test

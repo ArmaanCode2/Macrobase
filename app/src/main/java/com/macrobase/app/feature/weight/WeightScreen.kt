@@ -610,7 +610,8 @@ fun WeightScreen(
                         onPickDay = { pickedWeighIn = it?.toEpochDay() },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(WeightGraphHeight)
+                            .height(WeightGraphHeight),
+                        namesYears = weightChartNamesYears(page.selectedInterval, page.summary.trend)
                     )
                     WeightGraphPanel.NEEDS_MORE -> Text(
                         text = WEIGHT_GRAPH_EMPTY_TEXT,

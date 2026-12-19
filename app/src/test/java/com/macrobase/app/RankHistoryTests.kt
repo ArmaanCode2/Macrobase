@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.statistics.rankLonePoints
+import com.macrobase.app.feature.statistics.rankResetLabelX
 import com.macrobase.app.data.repository.rank.RankRepositoryImpl
 import com.macrobase.app.domain.model.FitnessGoal
 import com.macrobase.app.domain.model.Goal
@@ -160,6 +162,26 @@ class RankHistoryTests {
     // ---------------------------------------------------------------------------------------
 
     /** A day eaten exactly to plan on every day from [from] to the day before [until]. */
+    // Audit BUG-015: a reset near the chart's last day had its "Reset" cut off at the right
+    @Test
+    fun aResetNearTheLastDayIsLabelledLeftOfItsLine() {
+        assertEquals(103f, rankResetLabelX(lineX = 100f, labelWidth = 30f, gap = 3f, rightLimit = 300f), 0f)
+        assertEquals(267f, rankResetLabelX(lineX = 300f, labelWidth = 30f, gap = 3f, rightLimit = 310f), 0f)
+        // Never off the canvas at the left
+        assertEquals(0f, rankResetLabelX(lineX = 10f, labelWidth = 30f, gap = 3f, rightLimit = 20f), 0f)
+    }
+
+    // Audit BUG-015: a past season with one day in range drew nothing, a line with no length
+    @Test
+    fun aSeasonWithOneDayInRangeGetsADot() {
+        fun point(day: Long, season: Int) = RatingPoint(firstLogged.plusDays(day), 100 + day.toInt(), season)
+
+        assertEquals(listOf(0), rankLonePoints(listOf(point(0, 1), point(1, 2), point(2, 2))))
+        assertEquals(listOf(0, 1), rankLonePoints(listOf(point(0, 1), point(1, 2))))
+        assertEquals(emptyList<Int>(), rankLonePoints(listOf(point(0, 1), point(1, 1))))
+        assertEquals(listOf(2), rankLonePoints(listOf(point(0, 1), point(1, 1), point(2, 2), point(3, 3), point(4, 3))))
+    }
+
     private fun goodDays(from: LocalDate, until: LocalDate): List<DailyMacroAggregation> =
         generateSequence(from) { it.plusDays(1) }.takeWhile { it.isBefore(until) }.map { date ->
             DailyMacroAggregation(

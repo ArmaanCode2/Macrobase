@@ -267,6 +267,13 @@ internal const val CALORIE_AXIS_PERCENTILE = 0.95
 /** How far above the usual bars and the goal the axis may reach. */
 internal const val CALORIE_AXIS_HEADROOM = 1.25
 
+/**
+ * How many times the larger of the goal and the median bar the usual bars may reach before one is
+ * taken for a mis-logged day: over 19 bars or fewer the 95th percentile is the tallest bar itself,
+ * so it alone cannot keep one wrong day from setting the axis.
+ */
+internal const val CALORIE_AXIS_MEDIAN_REACH = 2.0
+
 /** The [percentile] of [values] by nearest rank (0.95: the value 95% of them are at or under); null for none. */
 internal fun nearestRankPercentile(values: List<Double>, percentile: Double): Double? {
     if (values.isEmpty()) return null
@@ -276,12 +283,19 @@ internal fun nearestRankPercentile(values: List<Double>, percentile: Double): Do
 }
 
 /**
- * The most kcal the axis is sized for: the larger of [goal] and the [CALORIE_AXIS_PERCENTILE] of
- * [barCalories], with [CALORIE_AXIS_HEADROOM] above it, so one mis-logged day does not flatten
- * every other bar. Bars above the axis are drawn clipped ([calorieBarIsClipped]). Null without bars.
+ * The most kcal the axis is sized for, so one mis-logged day does not flatten every other bar,
+ * however many bars there are: the usual bars reach the [CALORIE_AXIS_PERCENTILE] of
+ * [barCalories], but never more than [CALORIE_AXIS_MEDIAN_REACH] times the larger of [goal] and
+ * the median bar; the larger of that and [goal], with [CALORIE_AXIS_HEADROOM] above it (so never
+ * under 1.25 x [goal]). Bars above the axis are drawn clipped ([calorieBarIsClipped]). Null
+ * without bars.
  */
 internal fun calorieAxisCap(barCalories: List<Double>, goal: Double?): Double? {
-    val usual = nearestRankPercentile(barCalories, CALORIE_AXIS_PERCENTILE) ?: return null
+    val percentile = nearestRankPercentile(barCalories, CALORIE_AXIS_PERCENTILE) ?: return null
+    val median = barCalories.sorted().let { sorted ->
+        if (sorted.size % 2 == 1) sorted[sorted.size / 2] else (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
+    }
+    val usual = minOf(percentile, CALORIE_AXIS_MEDIAN_REACH * maxOf(goal ?: 0.0, median))
     return maxOf(usual, goal ?: 0.0) * CALORIE_AXIS_HEADROOM
 }
 
@@ -394,6 +408,13 @@ internal fun caloriesChartTitle(weekly: Boolean): String =
 
 /** The target line's label: "Target 2,000". */
 internal fun calorieTargetLabel(target: Double): String = "Target ${statsWholeNumber(target)}"
+
+/**
+ * The target line's label on [chart]: the current goal ([CaloriesChart.target]), the number a
+ * screen reader hears too ([caloriesChartDescription]); never a week's average of two goals, which
+ * was never anyone's goal. Null without a target.
+ */
+internal fun caloriesChartTargetLabel(chart: CaloriesChart): String? = chart.target?.let(::calorieTargetLabel)
 
 /** The average line's label: "Avg 1,850". */
 internal fun calorieAverageLabel(average: Double): String = "Avg ${statsWholeNumber(average)}"
@@ -609,10 +630,18 @@ internal fun CaloriesPerDayChart(
             if (calorieBarIsClipped(bar.calories, chart.axis.max)) drawClippedBarMarker(x, top, width, color)
         }
 
-        // 3. The target, dashed and named at the right end, in steps where the goal changed; the
-        // average, solid and named at the left. Each over a dark edge, so it shows across the bars
+        // 3. The average, solid, then the target, dashed and in steps where the goal changed, on top:
+        // each over a dark edge, so it shows across the bars, and the average's edge never hides
+        // the target where the two meet. Then their labels over both lines: the average's at the
+        // left, the target's (the current goal) at the right
         val halo = 1.dp.toPx()
         val lineWidth = 1.dp.toPx()
+        val average = chart.average
+        if (average != null) {
+            val y = yOf(average)
+            drawLine(AppColors.Background, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth + 2 * halo)
+            drawLine(AppColors.ChartLine, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth)
+        }
         val lastStep = chart.targetSteps.lastOrNull()
         if (lastStep != null) {
             val path = Path()
@@ -626,15 +655,15 @@ internal fun CaloriesPerDayChart(
             val dashes = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
             drawPath(path, AppColors.Background, style = Stroke(width = lineWidth + 2 * halo, pathEffect = dashes))
             drawPath(path, AppColors.TextSecondary, style = Stroke(width = lineWidth, pathEffect = dashes))
-            val label = textMeasurer.measure(calorieTargetLabel(lastStep.goal), ChartLabelStyle.copy(color = AppColors.TextSecondary))
-            drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(lastStep.goal))
         }
-        chart.average?.let { average ->
-            val y = yOf(average)
-            drawLine(AppColors.Background, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth + 2 * halo)
-            drawLine(AppColors.ChartLine, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = lineWidth)
+        if (average != null) {
             val label = textMeasurer.measure(calorieAverageLabel(average), ChartLabelStyle.copy(color = AppColors.ChartLine))
-            drawLineLabel(label, rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = y)
+            drawLineLabel(label, rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = yOf(average))
+        }
+        val targetLabel = caloriesChartTargetLabel(chart)
+        if (lastStep != null && targetLabel != null) {
+            val label = textMeasurer.measure(targetLabel, ChartLabelStyle.copy(color = AppColors.TextSecondary))
+            drawLineLabel(label, rightX = plotRight, leftX = null, lineY = yOf(lastStep.goal))
         }
 
         // 4. The range's first and last days under its ends, with the year where it is needed
@@ -683,10 +712,11 @@ private fun DrawScope.drawClippedBarMarker(x: Float, top: Float, barWidth: Float
 }
 
 /**
- * A line's label just above it, on a backing of the canvas colour so a bar under it does not hide
- * it; below the line when there is no room above. Placed from [leftX], or ending at [rightX].
+ * A line's label just above it, on a backing of the canvas colour at 70% so a bar or a line under
+ * it does not hide it; below the line when there is no room above. Placed from [leftX], or ending
+ * at [rightX]. The calories chart's target and average and the weight chart's goal use it.
  */
-private fun DrawScope.drawLineLabel(label: TextLayoutResult, rightX: Float?, leftX: Float?, lineY: Float) {
+internal fun DrawScope.drawLineLabel(label: TextLayoutResult, rightX: Float?, leftX: Float?, lineY: Float) {
     val gap = 2.dp.toPx()
     val pad = 2.dp.toPx()
     val x = leftX ?: ((rightX ?: 0f) - label.size.width - pad)

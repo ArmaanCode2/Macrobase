@@ -90,7 +90,12 @@ data class CalendarDayCellModel(
     /** A day drawn before its month has loaded: its number and place are known, how it went is not. */
     val isPlaceholder: Boolean = false,
     /** Marked "Done logging" on Home: a small mark in its corner. Joined in the ViewModel, not saved with the month. */
-    val isFinished: Boolean = false
+    val isFinished: Boolean = false,
+    /**
+     * A day of the month before the first diary entry ever: there was nothing to miss yet, so it is
+     * neither counted nor drawn as missed. Worked out in the ViewModel, not saved with the month.
+     */
+    val isBeforeFirstLog: Boolean = false
 )
 
 data class CalendarUiState(
@@ -159,6 +164,25 @@ fun onTargetRuleText(): String {
     return "On target means over $low% and up to $high% of the day's calorie target."
 }
 
+/**
+ * The day the calendar starts counting from: the first diary entry ever ([firstEntry]), or an
+ * earlier day of [month] with calories logged, which the two reads can show for a moment while a
+ * new entry lands. Null when nothing was ever logged.
+ */
+internal fun calendarFirstLogDay(firstEntry: LocalDate?, month: List<CalendarDaySummary>): LocalDate? =
+    (listOfNotNull(firstEntry) + month.filter { it.loggedCalories > 0.0 }.map { it.date }).minOrNull()
+
+/**
+ * Whether [day] counts in the month's summary, as a missed or a logged day: a day before [today],
+ * or today once [calories] are logged (BUG-032), and never a day before [firstLog], the first
+ * diary entry ever; with nothing ever logged ([firstLog] null) no day counts. The Consistency view
+ * counts the same days.
+ */
+internal fun calendarDayCounts(day: LocalDate, today: LocalDate, calories: Double, firstLog: LocalDate?): Boolean {
+    if (firstLog == null || day.isBefore(firstLog)) return false
+    return day.isBefore(today) || (day == today && calories > 0.0)
+}
+
 /** The cells with each day marked "Done logging" on Home flagged, as [finishedDays] holds them. */
 internal fun withFinishedDays(cells: List<CalendarDayCellModel>, finishedDays: Set<LocalDate>): List<CalendarDayCellModel> =
     if (finishedDays.isEmpty() && cells.none { it.isFinished }) cells else cells.map { it.copy(isFinished = it.date in finishedDays) }
@@ -180,10 +204,14 @@ class CalendarViewModel(
     // Today as of the last time the screen was shown, so a calendar kept open overnight moves on (BUG-029)
     private val today = MutableStateFlow(LocalDate.now(clock))
 
-    // Each summary carries the goal in force on its day, so a goal change never recolours history (BUG-049)
+    // Each summary carries the goal in force on its day, so a goal change never recolours history (BUG-049).
+    // The first entry ever joins the month here, so the saved month means what it did
     val uiState: StateFlow<CalendarUiState> = combine(
         combine(_displayedYearMonth, today) { ym, day -> ym to day }.flatMapLatest { (ym, day) ->
-            getCalendarAdherenceUseCase.observe(ym.year, ym.monthValue).map { summaries -> calculateMonthState(ym, summaries, day) }
+            combine(
+                getCalendarAdherenceUseCase.observe(ym.year, ym.monthValue),
+                getCalendarAdherenceUseCase.observeFirstLogDate()
+            ) { summaries, firstEntry -> calculateMonthState(ym, summaries, day, calendarFirstLogDay(firstEntry, summaries)) }
         },
         // The finished days join the month here, so marking one neither reloads it nor changes what is saved
         (preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet())).distinctUntilChanged()
@@ -230,7 +258,8 @@ class CalendarViewModel(
     private fun calculateMonthState(
         yearMonth: YearMonth,
         summaries: List<CalendarDaySummary>,
-        today: LocalDate
+        today: LocalDate,
+        firstLog: LocalDate?
     ): CalendarUiState {
         val summariesMap = summaries.associateBy { it.date.dayOfMonth }
         // Days outside the month are padding and are never judged; they show the nearest day's goal
@@ -273,16 +302,19 @@ class CalendarViewModel(
                     isFuture = isFuture,
                     loggedCalories = loggedCal,
                     calorieGoal = dayGoal,
-                    performanceCategory = category
+                    performanceCategory = category,
+                    // Before the first entry ever: not a missed day, so not drawn as one
+                    isBeforeFirstLog = date.isBefore(today) && (firstLog == null || date.isBefore(firstLog))
                 )
             }
         }
 
         // Metrics Calculation:
         // Eligible days: past days of the displayed month, and today once something is logged.
-        // Until then today is not a missed day, as in the rank and the heatmap (BUG-032, D7).
+        // Until then today is not a missed day, as in the rank and the heatmap (BUG-032, D7). Nor is
+        // a day before the first entry ever, as in the Consistency view
         val currentMonthCells = cellModels.filter { it.isCurrentMonth }
-        val eligiblePastOrTodayDays = currentMonthCells.filter { it.date.isBefore(today) || (it.isToday && it.loggedCalories > 0.0) }
+        val eligiblePastOrTodayDays = currentMonthCells.filter { calendarDayCounts(it.date, today, it.loggedCalories, firstLog) }
 
         val daysMissed = eligiblePastOrTodayDays.count { it.loggedCalories <= 0.0 }
         val loggedDays = eligiblePastOrTodayDays.filter { it.loggedCalories > 0.0 }
@@ -526,11 +558,13 @@ fun CalendarWeekHeader(modifier: Modifier = Modifier) {
  * A day's fill and number colour (design.txt section 2, calendar cells). Days of the next or
  * previous month are padding and show their number faintly with no fill; an upcoming day with
  * nothing logged has no fill yet; every other day takes its performance colour. A day whose month
- * has not loaded has no fill either: the "Missed" fill would say something not known yet.
+ * has not loaded has no fill either: the "Missed" fill would say something not known yet; nor
+ * does a day before the first entry ever, which was not missed.
  */
 internal fun calendarCellColors(cell: CalendarDayCellModel): Pair<Color, Color> = when {
     !cell.isCurrentMonth -> Color.Transparent to AppColors.TextMuted.copy(alpha = 0.35f)
     cell.isPlaceholder -> Color.Transparent to AppColors.TextMuted
+    cell.isBeforeFirstLog -> Color.Transparent to AppColors.TextMuted
     cell.isFuture && cell.performanceCategory == CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED ->
         Color.Transparent to AppColors.TextMuted
     else -> CalendarPerformanceConfig.getColorForCategory(cell.performanceCategory) to

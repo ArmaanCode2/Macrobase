@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.feature.weight.weightChartNamesYears
+import androidx.compose.ui.text.style.TextOverflow
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_END
 import com.macrobase.app.core.util.onLane
 import kotlinx.coroutines.CoroutineDispatcher
@@ -517,12 +519,14 @@ class StatisticsViewModel(
 
     /**
      * The Rank History tab. Building the rank replays the whole diary, so it runs only while the
-     * tab collects this.
+     * tab collects this. Shown again after midnight ([refreshDay]), its ranges count back from the
+     * new day, as the other views do (audit BUG-010).
      */
     val rankHistory: StateFlow<RankHistoryUiState> = combine(
         getRankProfileUseCase?.invoke() ?: flowOf<RankProfile?>(null),
-        _rankInterval
-    ) { profile, interval ->
+        _rankInterval,
+        _shownDay
+    ) { profile, interval, _ ->
         if (profile == null) {
             RankHistoryUiState(interval = interval, isLoading = false, currentYear = LocalDate.now(clock).year)
         } else {
@@ -572,14 +576,17 @@ class StatisticsViewModel(
 
     /**
      * The Patterns view: the 28 days up to yesterday, every logged day or the finished ones as the
-     * Averages switch says. Worked out only while the view collects this.
+     * Averages switch says. Worked out only while the view collects this; shown again after
+     * midnight ([refreshDay]), the 28 days end on the new yesterday (audit BUG-010).
      */
     val patterns: StateFlow<PatternsUiState> = run {
         val chosen = preferencesRepository.observeStatsFinishedDaysOnly()
             .distinctUntilChanged()
             .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
-        val loadedPatterns: Flow<PatternsUiState?> = chosen.flatMapLatest { finishedOnly ->
-            val to = LocalDate.now(clock).minusDays(1)
+        val loadedPatterns: Flow<PatternsUiState?> = combine(chosen, _shownDay) { finishedOnly, _ ->
+            // The day read from the clock each time, as for every other view
+            finishedOnly to LocalDate.now(clock).minusDays(1)
+        }.distinctUntilChanged().flatMapLatest { (finishedOnly, to) ->
             val from = windowStart(to, PatternsConfig.WINDOW_DAYS)
             val countedDays: Flow<Set<LocalDate>?> = if (finishedOnly) finishedDaysIn(from, to) else flowOf(null)
             countedDays.flatMapLatest { days ->
@@ -654,7 +661,9 @@ fun StatisticsScreen(
     /** An empty view's "Log food": the food search for the meal of the time of day, today. */
     onLogFood: () -> Unit = {},
     /** The Weight view's empty "Log weight": the Weight screen with its log dialog open. */
-    onLogWeight: () -> Unit = {}
+    onLogWeight: () -> Unit = {},
+    /** "Go to Home" under an empty view counting finished days only: today's Home, where days are marked done. */
+    onGoHome: () -> Unit = {}
 ) {
     // Collected only while visible, so coming back after midnight reads the new day (BUG-033)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -692,7 +701,8 @@ fun StatisticsScreen(
     // The empty states' buttons, kept the same object while the callbacks behind them change
     val logFood by rememberUpdatedState(onLogFood)
     val logWeight by rememberUpdatedState(onLogWeight)
-    val actions = remember { StatsActions(onLogFood = { logFood() }, onLogWeight = { logWeight() }) }
+    val goHome by rememberUpdatedState(onGoHome)
+    val actions = remember { StatsActions(onLogFood = { logFood() }, onLogWeight = { logWeight() }, onGoHome = { goHome() }) }
     Box(modifier = modifier.fillMaxSize()) {
         if (choicesRestored) CompositionLocalProvider(LocalStatsActions provides actions) {
         AnimatedContent(
@@ -833,13 +843,16 @@ private fun WeightStatsTab(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
+            // Dated by the ViewModel's day, not the phone's clock (audit BUG-014)
             StatsDateButton(
-                text = "From ${AppDates.day(uiState.weightFromDate)}",
+                text = "From ${AppDates.day(uiState.weightFromDate, uiState.today)}",
+                highlighted = uiState.chosenWeightInterval == WeightTimeInterval.CUSTOM,
                 onClick = { pickingFromDate = true },
                 modifier = Modifier.weight(1f)
             )
             StatsDateButton(
-                text = "To ${AppDates.day(uiState.weightToDate)}",
+                text = "To ${AppDates.day(uiState.weightToDate, uiState.today)}",
+                highlighted = uiState.chosenWeightInterval == WeightTimeInterval.CUSTOM,
                 onClick = { pickingFromDate = false },
                 modifier = Modifier.weight(1f)
             )
@@ -867,7 +880,8 @@ private fun WeightStatsTab(
                     onPickDay = { pickedWeighIn = it?.toEpochDay() },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
+                        .height(200.dp),
+                    namesYears = weightChartNamesYears(uiState.weightInterval, summary.trend)
                 )
             } else {
                 // No weigh-in in the range: the way to add one
@@ -898,9 +912,13 @@ private fun WeightStatsTab(
     }
 }
 
-/** A From / To date of the weight range: a rounded field-like button with a calendar icon. */
+/**
+ * A From / To date of the weight range: a rounded field-like button with a calendar icon, its
+ * border lit while the range is a custom one ([highlighted]), as on the Weight screen. A date too
+ * long for its half of the row (a large font, a narrow phone) ends in an ellipsis (audit BUG-014).
+ */
 @Composable
-private fun StatsDateButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun StatsDateButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, highlighted: Boolean = false) {
     val shape = AppShapes.InputBox
     Row(
         modifier = modifier
@@ -908,7 +926,7 @@ private fun StatsDateButton(text: String, onClick: () -> Unit, modifier: Modifie
             .mbClickable(pressedScale = 0.97f, onClick = onClick)
             .clip(shape)
             .background(AppColors.FieldFill)
-            .border(1.dp, AppColors.FieldBorder, shape)
+            .border(1.dp, if (highlighted) AppColors.ChipOnBorder else AppColors.FieldBorder, shape)
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -918,7 +936,8 @@ private fun StatsDateButton(text: String, onClick: () -> Unit, modifier: Modifie
             text = text,
             style = AppTypography.Body2.copy(fontSize = 13.5.sp),
             color = AppColors.TextPrimary,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1117,16 +1136,20 @@ internal fun heatmapDoneMarkRadius(cellPx: Float, minRadius: Float): Float = max
  * before the first entry and not counted; then whether it was marked done.
  */
 internal fun heatmapCellLabel(cell: HeatmapCellData, today: LocalDate, finished: Boolean = false): String {
+    // Its date by the ViewModel's day, not the phone's clock: a day in another year names its year
     val label = if (heatmapCellLook(cell, today) == HeatmapCellLook.BEFORE_FIRST_LOG) {
-        "${AppDates.fullWeekdayAndDay(cell.date)}: before your first logged day, not counted"
+        "${AppDates.fullWeekdayAndDay(cell.date, today)}: before your first logged day, not counted"
     } else {
-        heatmapCellLabel(cell)
+        heatmapCellStatusLabel(cell, today)
     }
     return if (finished) "$label, marked done" else label
 }
 
 /** What a screen reader says for a heatmap day: its date, then what was logged. */
-internal fun heatmapCellLabel(cell: HeatmapCellData): String {
+internal fun heatmapCellLabel(cell: HeatmapCellData): String = heatmapCellStatusLabel(cell, LocalDate.now())
+
+/** A heatmap day's date, named as on [today], then what was logged. */
+private fun heatmapCellStatusLabel(cell: HeatmapCellData, today: LocalDate): String {
     val status = when {
         cell.isFuture -> "still to come"
         // Today, nothing logged yet: not counted as a missed day (BUG-032)
@@ -1134,7 +1157,7 @@ internal fun heatmapCellLabel(cell: HeatmapCellData): String {
         cell.caloriesLogged <= 0.0 -> "no food logged"
         else -> "${wholeNumber(cell.caloriesLogged)} kcal, ${cell.percentageOfGoal}% of target"
     }
-    return "${AppDates.fullWeekdayAndDay(cell.date)}: $status"
+    return "${AppDates.fullWeekdayAndDay(cell.date, today)}: $status"
 }
 
 /**
@@ -1331,7 +1354,7 @@ private fun ConsistencyDaySheet(cell: HeatmapCellData, today: LocalDate, onOpenD
 
     MbSheet(
         onDismiss = onDismiss,
-        title = AppDates.fullWeekdayAndDay(cell.date),
+        title = AppDates.fullWeekdayAndDay(cell.date, today),
         sheetState = sheetState,
         footer = {
             MbButton(
@@ -1448,13 +1471,15 @@ private fun MacroAveragesTab(
             if (uiState.isLoading) {
                 StatsFirstLoad()
             } else if (stats == null || !stats.hasSufficientData) {
+                // Finished days only: the sentence asks to mark days done on Home, and the button goes there
+                val action = statsEmptyAction(uiState.finishedDaysOnly)
                 MbEmptyState(
                     icon = Ph.ChartPieSlice.light,
                     title = AVERAGES_EMPTY_TITLE,
                     text = averagesEmptyMessage(uiState.finishedDaysOnly),
-                    actionText = STATS_LOG_FOOD,
-                    onAction = LocalStatsActions.current.onLogFood,
-                    actionIcon = Ph.Plus.regular
+                    actionText = action.text,
+                    onAction = LocalStatsActions.current.forEmptyState(action),
+                    actionIcon = action.icon.regular
                 )
             } else {
                 val dayKind = if (uiState.finishedDaysOnly) "finished" else "logged"

@@ -75,8 +75,9 @@ private fun mainSource(path: String): String =
     listOf(File("src/main/java/com/macrobase/app/$path"), File("app/src/main/java/com/macrobase/app/$path"))
         .first { it.isFile }.readText()
 
-/** A diary with nothing logged, for the calendar and Food Detail. */
-private class NoDiary : DiaryRepository {
+/** A diary with nothing logged, for the calendar and Food Detail; [firstLog] is its first entry ever, if any. */
+private class NoDiary(private val firstLog: LocalDate? = null) : DiaryRepository {
+    override fun observeFirstLogDate() = flowOf(firstLog)
     override suspend fun addEntries(entries: List<DiaryEntry>) {}
     override suspend fun addEntry(entry: DiaryEntry) = 0L
     override suspend fun getDiaryForDate(date: LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
@@ -285,7 +286,8 @@ class CalendarTodayTests {
         Dispatchers.resetMain()
     }
 
-    private fun calendar(clock: MutableTestClock) = CalendarViewModel(GetCalendarAdherenceUseCase(NoDiary()), clock)
+    // A first entry the month before, so this month's empty past days are missed ones
+    private fun calendar(clock: MutableTestClock) = CalendarViewModel(GetCalendarAdherenceUseCase(NoDiary(firstLog = LocalDate.of(2026, 10, 1))), clock)
 
     @Test
     fun leftOpenOvernightTheCalendarMovesToTheNewDay() = runBlocking {

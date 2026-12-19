@@ -54,10 +54,12 @@ class StatsEmptyStateTests {
         assertTrue(averages.contains("icon = Ph.ChartPieSlice.light,"))
         // The Averages sentence stays word for word, as the empty state's text
         assertTrue(averages.contains("text = averagesEmptyMessage(uiState.finishedDaysOnly),"))
-        for (state in listOf(consistency, averages)) {
-            assertTrue(state.contains("actionText = STATS_LOG_FOOD,"))
-            assertTrue(state.contains("onAction = LocalStatsActions.current.onLogFood,"))
-        }
+        assertTrue(consistency.contains("actionText = STATS_LOG_FOOD,"))
+        assertTrue(consistency.contains("onAction = LocalStatsActions.current.onLogFood,"))
+        // Averages: "Log food" counting logged days, "Go to Home" counting finished days (statsEmptyAction)
+        assertTrue(stats.contains("val action = statsEmptyAction(uiState.finishedDaysOnly)"))
+        assertTrue(averages.contains("actionText = action.text,"))
+        assertTrue(averages.contains("onAction = LocalStatsActions.current.forEmptyState(action),"))
         assertEquals("Log food", STATS_LOG_FOOD)
         assertFalse(stats.contains("StatsMessagePanel(text = averagesEmptyMessage"))
     }
@@ -72,10 +74,12 @@ class StatsEmptyStateTests {
         assertTrue(noRank.contains("text = RANK_EMPTY_TEXT,"))
         assertTrue(noRank.contains("icon = Ph.Trophy.light,"))
         assertEquals("Log 7 days to get your first rank.", RANK_EMPTY_TEXT)
-        for (state in listOf(needMore, noRank)) {
-            assertTrue(state.contains("onAction = LocalStatsActions.current.onLogFood,"))
-            assertTrue(state.contains("actionIcon = Ph.Plus.regular"))
-        }
+        assertTrue(noRank.contains("onAction = LocalStatsActions.current.onLogFood,"))
+        assertTrue(noRank.contains("actionIcon = Ph.Plus.regular"))
+        // Patterns: "Log food" counting logged days, "Go to Home" counting finished days (statsEmptyAction)
+        assertTrue(patterns.contains("report.daysNeeded > 0 -> statsEmptyAction(state.finishedDaysOnly).let { action ->"))
+        assertTrue(needMore.contains("onAction = LocalStatsActions.current.forEmptyState(action),"))
+        assertTrue(needMore.contains("actionIcon = action.icon.regular"))
     }
 
     // The buttons take their routes from LogContext, as every way of starting a log does (BUG-003)

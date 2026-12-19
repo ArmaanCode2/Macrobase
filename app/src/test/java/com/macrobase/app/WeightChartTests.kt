@@ -1,5 +1,12 @@
 package com.macrobase.app
 
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
+import com.macrobase.app.feature.weight.weightPointXs
+import com.macrobase.app.feature.weight.weightChartDate
+import com.macrobase.app.feature.weight.weightChartNamesYears
+import com.macrobase.app.feature.weight.WeightPointXsMemo
+import com.macrobase.app.feature.weight.WeightTimeInterval
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.feature.weight.WEIGHT_GOAL_AXIS_REACH
 import com.macrobase.app.feature.weight.WeightChangeTone
@@ -181,6 +188,48 @@ class WeightChartTests {
 
         assertEquals(listOf("3 Nov", "80.0 kg", "Trend 79.9 kg"), weightTooltipLines(point, isImperial = false))
         assertEquals("Trend 176.1 lb", weightTooltipLines(point, isImperial = true)[2])
+    }
+
+    // A year's range across New Year read "20 Dec" and "1 Mar" with no year to tell them apart
+    @Test
+    fun aLongRangeAcrossNewYearNamesTheYearOfItsDates() {
+        val trend = listOf(WeightTrendPoint(LocalDate.of(2025, 12, 20), 80.0, 80.0), WeightTrendPoint(LocalDate.of(2026, 3, 1), 79.0, 79.5))
+
+        assertTrue(weightChartNamesYears(WeightTimeInterval.ONE_YEAR, trend))
+        assertTrue(weightChartNamesYears(WeightTimeInterval.ALL_TIME, trend))
+        assertFalse(weightChartNamesYears(WeightTimeInterval.LAST_30_DAYS, trend))
+        // Within one year, no year
+        assertFalse(weightChartNamesYears(WeightTimeInterval.ONE_YEAR, trend.drop(1)))
+        assertEquals("20 Dec 2025", weightChartDate(LocalDate.of(2025, 12, 20), namesYears = true, today = today))
+        assertEquals("1 Mar", weightChartDate(LocalDate.of(2026, 3, 1), namesYears = true, today = today))
+        assertEquals("20 Dec", weightChartDate(LocalDate.of(2025, 12, 20), namesYears = false, today = today))
+        assertEquals("20 Dec 2025", weightTooltipLines(trend.first(), isImperial = false, yearsBy = today).first())
+        assertEquals("20 Dec", weightTooltipLines(trend.first(), isImperial = false).first())
+    }
+
+    // A finger's every move worked the places of every weigh-in out again
+    @Test
+    fun theWeighInsPlacesAreWorkedOutOncePerDaysAndWidth() {
+        val days = listOf(day0, day0.plusDays(7), day0.plusDays(14))
+        val memo = WeightPointXsMemo(paddingLeft = 40f, paddingRight = 16f)
+        val first = memo.at(days, 320f)
+
+        assertEquals(weightPointXs(days, 320f, 40f, 16f), first)
+        assertSame(first, memo.at(days, 320f))
+        assertNotSame(first, memo.at(days, 400f))
+        assertEquals(weightPointXs(days, 400f, 40f, 16f), memo.at(days, 400f))
+    }
+
+    // "Goal" had no backing and was drawn before the trend, which could run over it
+    @Test
+    fun theGoalIsNamedOverABackingOnceTheLinesAreDrawn() {
+        val chart = listOf(File("src/main/java/com/macrobase/app/feature/weight/WeightChart.kt"), File("app/src/main/java/com/macrobase/app/feature/weight/WeightChart.kt"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+        val label = chart.indexOf("drawLineLabel(textMeasurer.measure(\"Goal\", ChartLabelStyle), rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = goalY)")
+
+        assertTrue(label >= 0)
+        assertTrue(chart.indexOf("drawGoalLabel()", chart.indexOf("drawChartEndDot(trendDots.last())")) > 0)
+        assertFalse(chart.contains("drawText(label, topLeft = Offset(paddingLeft + 2.dp.toPx(), if (above >= 0f) above else y + 2.dp.toPx()))"))
     }
 
     @Test

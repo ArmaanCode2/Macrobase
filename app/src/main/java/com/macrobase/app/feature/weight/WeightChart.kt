@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.feature.statistics.drawLineLabel
 import com.macrobase.app.core.designsystem.components.scrubReachedNewPoint
 import com.macrobase.app.core.designsystem.components.ScrubTickTravel
 import com.macrobase.app.core.designsystem.components.ScrubTicks
@@ -82,6 +83,42 @@ internal fun weightPointXs(days: List<LocalDate>, width: Float, paddingLeft: Flo
     return days.map { paddingLeft + WeightGraphHelper.dateFraction(it, days.first(), days.last()) * plotWidth }
 }
 
+/**
+ * [weightPointXs] for the days and width last asked for, worked out again only when either
+ * changes: a finger asks on every move, and a year of daily weigh-ins is 365 positions each time.
+ */
+internal class WeightPointXsMemo(private val paddingLeft: Float, private val paddingRight: Float) {
+    private var days: List<LocalDate>? = null
+    private var width = Float.NaN
+    private var xs: List<Float> = emptyList()
+
+    /** Where each of [days] sits along a chart [width] wide; the same list while neither changes. */
+    fun at(days: List<LocalDate>, width: Float): List<Float> {
+        if (days !== this.days || width != this.width) {
+            this.days = days
+            this.width = width
+            xs = weightPointXs(days, width, paddingLeft, paddingRight)
+        }
+        return xs
+    }
+}
+
+/**
+ * Whether the weight chart's dates name their year: on "1 year", "All time" and a custom range,
+ * when the weigh-ins drawn reach into another year than the last one's ([trend], oldest first).
+ * A month either side of New Year on the shorter ranges reads clearly without it.
+ */
+internal fun weightChartNamesYears(interval: WeightTimeInterval, trend: List<WeightTrendPoint>): Boolean =
+    (interval == WeightTimeInterval.ONE_YEAR || interval == WeightTimeInterval.ALL_TIME || interval == WeightTimeInterval.CUSTOM) &&
+        trend.isNotEmpty() && trend.first().date.year != trend.last().date.year
+
+/**
+ * A date under the weight chart or in its tooltip: "13 Dec", or with [namesYears] "13 Dec 2025"
+ * for a day in another year than [today]'s ([weightChartNamesYears]).
+ */
+internal fun weightChartDate(date: LocalDate, namesYears: Boolean, today: LocalDate): String =
+    if (namesYears) AppDates.day(date, today) else AppDates.dayOnly(date)
+
 /** How far along the chart a tap reaches: half a weigh-in's share of the plot, never under [minReach]. */
 internal fun weightTapReach(points: Int, plotWidth: Float, minReach: Float): Float =
     maxOf(plotWidth / points.coerceAtLeast(1) / 2f, minReach)
@@ -147,9 +184,12 @@ internal fun weightGoalLine(summary: WeightSummary, isImperial: Boolean): String
     return "$goalText \u2022 ${weightProjectionText(projection, summary.today)}"
 }
 
-/** A picked weigh-in's tooltip, a line each: the day, the weight, the trend on that day. */
-internal fun weightTooltipLines(point: WeightTrendPoint, isImperial: Boolean): List<String> = listOf(
-    AppDates.dayOnly(point.date),
+/**
+ * A picked weigh-in's tooltip, a line each: the day, the weight, the trend on that day. With
+ * [yearsBy], a day in another year than that day names its year ([weightChartNamesYears]).
+ */
+internal fun weightTooltipLines(point: WeightTrendPoint, isImperial: Boolean, yearsBy: LocalDate? = null): List<String> = listOf(
+    if (yearsBy != null) AppDates.day(point.date, yearsBy) else AppDates.dayOnly(point.date),
     formatWeightValue(point.weightKg, isImperial),
     "Trend ${formatWeightValue(point.trendKg, isImperial)}"
 )
@@ -274,7 +314,8 @@ private class ShownWeights(summary: WeightSummary, private val isImperial: Boole
  *
  * [pickedDay] is the weigh-in shown in a tooltip (its day, weight and trend), with a dashed guide
  * and a hollow dot. The caller keeps it, keyed by the range, so it outlives the chart scrolling out
- * of view. A finger picks with [chartScrub]:
+ * of view. With [namesYears] ([weightChartNamesYears]) the dates under the chart and in the tooltip
+ * name another year than the summary's today. A finger picks with [chartScrub]:
  * - a tap picks the nearest weigh-in along the chart, by x, within half a weigh-in's share of the
  *   plot and at least 16 dp ([weightTapPick]), and keeps it; a tap away from every weigh-in clears
  *   it ([onPickDay] with null);
@@ -289,9 +330,11 @@ internal fun WeightTrendChart(
     isImperial: Boolean,
     pickedDay: LocalDate?,
     onPickDay: (LocalDate?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    namesYears: Boolean = false
 ) {
     val shown = remember(summary, isImperial) { ShownWeights(summary, isImperial) }
+    val yearsBy = if (namesYears) summary.today else null
     val axis = shown.scale.axis
     val textMeasurer = rememberTextMeasurer()
     val smallStyle = remember { ChartLabelStyle.copy(color = AppColors.TextSecondary) }
@@ -299,18 +342,21 @@ internal fun WeightTrendChart(
     val pick by rememberUpdatedState(onPickDay)
     val pickedNow by rememberUpdatedState(pickedDay)
     val haptics = rememberMbHaptics()
-    val picked = summary.trend.indexOfFirst { it.date == pickedDay }.takeIf { it >= 0 }
-    val tooltip = picked?.let { weightTooltipLines(summary.trend[it], isImperial).joinToString(", ") }
+    // Worked out once per summary and pick, not on every recomposition
+    val picked = remember(summary.trend, pickedDay) { summary.trend.indexOfFirst { it.date == pickedDay }.takeIf { it >= 0 } }
+    val tooltip = picked?.let { weightTooltipLines(summary.trend[it], isImperial, yearsBy).joinToString(", ") }
     val density = LocalDensity.current
     val paddingLeftPx = with(density) { WeightChartPaddingLeft.toPx() }
     val paddingRightPx = with(density) { WeightChartPaddingRight.toPx() }
     val minTapReach = with(density) { 16.dp.toPx() }
     val ticks = remember(density) { ScrubTicks(with(density) { ScrubTickTravel.toPx() }) }
     // The chart's width as last laid out, and so where its weigh-ins are along it; not state, so
-    // a new width does not recompose
+    // a new width does not recompose. The days are listed once per summary, and their places once
+    // per days and width, however often a finger asks
     val chartWidth = remember { floatArrayOf(0f) }
-    val days by rememberUpdatedState(summary.trend.map { it.date })
-    fun pointXs() = weightPointXs(days, chartWidth[0], paddingLeftPx, paddingRightPx)
+    val days by rememberUpdatedState(remember(summary.trend) { summary.trend.map { it.date } })
+    val xs = remember(paddingLeftPx, paddingRightPx) { WeightPointXsMemo(paddingLeftPx, paddingRightPx) }
+    fun pointXs() = xs.at(days, chartWidth[0])
 
     Canvas(
         modifier = modifier
@@ -324,9 +370,9 @@ internal fun WeightTrendChart(
                 pointXs = { pointXs() },
                 onScrubEnd = { ticks.reset() },
                 onTap = { tap ->
-                    val xs = pointXs()
-                    val reach = weightTapReach(xs.size, chartWidth[0] - paddingLeftPx - paddingRightPx, minTapReach)
-                    pick(weightTapPick(tap.x, xs, reach)?.let { summary.trend.getOrNull(it)?.date })
+                    val placed = pointXs()
+                    val reach = weightTapReach(placed.size, chartWidth[0] - paddingLeftPx - paddingRightPx, minTapReach)
+                    pick(weightTapPick(tap.x, placed, reach)?.let { summary.trend.getOrNull(it)?.date })
                 }
             ) { index ->
                 val day = summary.trend.getOrNull(index)?.date
@@ -366,23 +412,34 @@ internal fun WeightTrendChart(
             drawText(textLayoutResult = label, topLeft = Offset(paddingLeft - 8.dp.toPx() - label.size.width, yPos - label.size.height / 2f))
         }
 
-        // 2. The goal weight, dashed, named at its left end (the trend's end dot is at the right)
+        // 2. The goal weight, dashed; it is named at its left end once the lines are drawn (the
+        // trend's end dot is at the right)
         val goal = shown.goal
-        if (shown.scale.showsGoal && goal != null) {
-            val y = paddingTop + plotHeight - ((goal - axis.min) / axis.range).toFloat() * plotHeight
+        val goalY = if (shown.scale.showsGoal && goal != null) {
+            paddingTop + plotHeight - ((goal - axis.min) / axis.range).toFloat() * plotHeight
+        } else {
+            null
+        }
+        if (goalY != null) {
             drawLine(
                 color = AppColors.TextSecondary,
-                start = Offset(paddingLeft, y),
-                end = Offset(width - paddingRight, y),
+                start = Offset(paddingLeft, goalY),
+                end = Offset(width - paddingRight, goalY),
                 strokeWidth = 1.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
             )
-            val label = textMeasurer.measure("Goal", ChartLabelStyle)
-            val above = y - 2.dp.toPx() - label.size.height
-            drawText(label, topLeft = Offset(paddingLeft + 2.dp.toPx(), if (above >= 0f) above else y + 2.dp.toPx()))
+        }
+        // "Goal" over a backing of the canvas colour, as the calories chart's labels are, so the
+        // trend line, its area or a weigh-in under it never hides it
+        fun drawGoalLabel() {
+            if (goalY == null) return
+            drawLineLabel(textMeasurer.measure("Goal", ChartLabelStyle), rightX = null, leftX = paddingLeft + 2.dp.toPx(), lineY = goalY)
         }
 
-        if (shown.days.isEmpty()) return@Canvas
+        if (shown.days.isEmpty()) {
+            drawGoalLabel()
+            return@Canvas
+        }
         fun offsets(values: List<Double>) = WeightGraphHelper.calculatePointOffsets(
             entries = shown.days,
             weights = values,
@@ -436,13 +493,15 @@ internal fun WeightTrendChart(
             )
             drawChartEndDot(trendDots.last())
         }
+        drawGoalLabel()
 
-        // 4. The dates: up to 5, evenly spaced over the days shown, kept inside the canvas
+        // 4. The dates: up to 5, evenly spaced over the days shown, kept inside the canvas; with
+        // their year where the range reaches into another one
         val firstDay = shown.days.first().date
         val lastDay = shown.days.last().date
         val plotWidth = width - paddingLeft - paddingRight
         weightAxisDates(firstDay, lastDay).forEach { day ->
-            val label = textMeasurer.measure(AppDates.dayOnly(day), ChartLabelStyle)
+            val label = textMeasurer.measure(weightChartDate(day, namesYears, summary.today), ChartLabelStyle)
             val x = paddingLeft + WeightGraphHelper.dateFraction(day, firstDay, lastDay) * plotWidth
             val maxLeft = (width - label.size.width).coerceAtLeast(0f)
             drawText(textLayoutResult = label, topLeft = Offset((x - label.size.width / 2f).coerceIn(0f, maxLeft), height - label.size.height))
@@ -452,7 +511,7 @@ internal fun WeightTrendChart(
         if (selected != null) {
             val at = dots[selected]
             if (dots.size > 1) drawChartHollowDot(at)
-            val lines = weightTooltipLines(summary.trend[selected], isImperial)
+            val lines = weightTooltipLines(summary.trend[selected], isImperial, yearsBy)
             val layouts = listOf(
                 textMeasurer.measure(lines[0], smallStyle),
                 textMeasurer.measure(lines[1], ChartTooltipStyle),

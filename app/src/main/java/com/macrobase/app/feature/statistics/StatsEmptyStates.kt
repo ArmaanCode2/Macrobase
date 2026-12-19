@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.designsystem.Ph
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.macrobase.app.domain.model.ConsistencyStatistics
@@ -7,11 +8,17 @@ import com.macrobase.app.domain.model.ConsistencyStatistics
 /**
  * Where a Stats empty state's button leads: [onLogFood] opens the food search for the meal of the
  * time of day and today, as the "+" sheet's search does; [onLogWeight] opens the Weight screen with
- * its log dialog. Given once around the views, so a view's own call (such as the two that only take
- * the ViewModel) needs no new argument.
+ * its log dialog; [onGoHome] opens today's Home, where a day is marked done. Given once around the
+ * views, so a view's own call (such as the two that only take the ViewModel) needs no new argument.
  */
 @Immutable
-internal class StatsActions(val onLogFood: () -> Unit, val onLogWeight: () -> Unit)
+internal class StatsActions(val onLogFood: () -> Unit, val onLogWeight: () -> Unit, val onGoHome: () -> Unit = {}) {
+    /** What [action]'s button does. */
+    fun forEmptyState(action: StatsEmptyAction): () -> Unit = when (action) {
+        StatsEmptyAction.LOG_FOOD -> onLogFood
+        StatsEmptyAction.GO_HOME -> onGoHome
+    }
+}
 
 /** The empty states' actions; none outside the Stats screen. */
 internal val LocalStatsActions = staticCompositionLocalOf { StatsActions(onLogFood = {}, onLogWeight = {}) }
@@ -19,6 +26,23 @@ internal val LocalStatsActions = staticCompositionLocalOf { StatsActions(onLogFo
 /** The empty states' button words. */
 internal const val STATS_LOG_FOOD = "Log food"
 internal const val STATS_LOG_WEIGHT = "Log weight"
+internal const val STATS_GO_HOME = "Go to Home"
+
+/** The button under the Averages and Patterns empty states, with its words and icon. */
+internal enum class StatsEmptyAction(val text: String, val icon: Ph) {
+    /** Logged days: "Log food", to the food search. */
+    LOG_FOOD(STATS_LOG_FOOD, Ph.Plus),
+
+    /** Finished days: "Go to Home", where the sentence above it says days are marked done. */
+    GO_HOME(STATS_GO_HOME, Ph.House)
+}
+
+/**
+ * The Averages and Patterns empty states' button: counting finished days only, they ask for days
+ * marked done on Home, so the button goes to Home (today); counting every logged day, "Log food".
+ */
+internal fun statsEmptyAction(finishedDaysOnly: Boolean): StatsEmptyAction =
+    if (finishedDaysOnly) StatsEmptyAction.GO_HOME else StatsEmptyAction.LOG_FOOD
 
 /** Weight, for a range with no weigh-in. */
 internal const val WEIGHT_EMPTY_TITLE = "No weigh-ins in this range"

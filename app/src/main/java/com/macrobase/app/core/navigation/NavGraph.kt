@@ -392,7 +392,9 @@ fun NavGraph(
                 // An empty view's button: today and the meal of the time of day, as the "+" sheet's
                 // search and Log weight do away from Home (BUG-003: the route comes from LogContext)
                 onLogFood = { navController.navigate(LogContext(date = null, meal = homeViewModel.currentMeal()).searchRoute) },
-                onLogWeight = { navController.navigate(LogContext(date = null, meal = homeViewModel.currentMeal()).weightLogRoute) }
+                onLogWeight = { navController.navigate(LogContext(date = null, meal = homeViewModel.currentMeal()).weightLogRoute) },
+                // An empty view counting finished days: today's Home, where a day is marked done, as the Home tab opens it
+                onGoHome = { navController.navigateToTodayDashboard(homeViewModel, keepTabLeft = true) }
             )
         }
 

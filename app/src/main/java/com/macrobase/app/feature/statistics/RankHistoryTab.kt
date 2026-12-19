@@ -113,6 +113,23 @@ internal fun rankAxisRange(points: List<RatingPoint>): IntRange {
     return low..high.coerceAtMost(perRank * RankScoringConfig.TOTAL_RANKS)
 }
 
+/**
+ * Where the "Reset" label starts for a reset line at [lineX]: [gap] right of the line, or [gap]
+ * left of it when it would run past [rightLimit] (a reset near the chart's last day), never left
+ * of the canvas.
+ */
+internal fun rankResetLabelX(lineX: Float, labelWidth: Float, gap: Float, rightLimit: Float): Float =
+    if (lineX + gap + labelWidth <= rightLimit) lineX + gap else (lineX - gap - labelWidth).coerceAtLeast(0f)
+
+/**
+ * The indexes of [points] that stand alone in their season on the graph: no day of the same season
+ * just before or after them, so the season's line has no length there and needs a dot to show.
+ */
+internal fun rankLonePoints(points: List<RatingPoint>): List<Int> = points.indices.filter { i ->
+    val season = points[i].seasonNumber
+    points.getOrNull(i - 1)?.seasonNumber != season && points.getOrNull(i + 1)?.seasonNumber != season
+}
+
 /** "12 Oct \u2022 Fat Bear I \u2022 83 RR", as the rank screen names a day; another year's day names its year. */
 internal fun rankPointLabel(point: RatingPoint, currentYear: Int): String =
     "${graphDate(point.date, currentYear)} \u2022 " +
@@ -304,7 +321,10 @@ private fun RankHistoryGraph(points: List<RatingPoint>, resetDates: List<LocalDa
                     strokeWidth = 1.dp.toPx(),
                     pathEffect = dashes
                 )
-                drawText(textMeasurer.measure("Reset", ChartLabelStyle), topLeft = Offset(x + 3.dp.toPx(), paddingTop))
+                // Left of the line when a reset near the last day would cut it off at the right (audit BUG-015)
+                val label = textMeasurer.measure("Reset", ChartLabelStyle)
+                val labelX = rankResetLabelX(x, label.size.width.toFloat(), gap = 3.dp.toPx(), rightLimit = size.width - paddingRight)
+                drawText(label, topLeft = Offset(labelX, paddingTop))
             }
         }
 
@@ -319,6 +339,10 @@ private fun RankHistoryGraph(points: List<RatingPoint>, resetDates: List<LocalDa
             if (i == 0 || point.seasonNumber != points[i - 1].seasonNumber) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
         }
         drawPath(path, AppColors.ChartLine, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // A season with one day in range has no line: a dot of the line's colour shows it (BUG-015)
+        for (i in rankLonePoints(points)) {
+            if (i != offsets.lastIndex) drawCircle(AppColors.ChartLine, radius = 3.dp.toPx(), center = offsets[i])
+        }
         drawChartEndDot(offsets.last())
 
         // 5. The first and last dates

@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertSame
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.filter
@@ -174,6 +175,51 @@ class StatsChartDayTests {
         val loaded = withTimeout(5_000) { vm.uiState.first { it.weightLoaded } }
         // Only a range known to hold no weigh-in says so
         assertEquals(WeightGraphPanel.NEEDS_MORE, weightGraphPanel(loaded.weightLoaded, loaded.weightSummary.trend.size))
+    }
+
+    /** Records each window the patterns are asked for. */
+    private class PatternReads(private val inner: StatisticsRepository) : StatisticsRepository by inner {
+        val windows = mutableListOf<Pair<LocalDate, LocalDate>>()
+
+        override fun observePatterns(startDate: LocalDate, endDate: LocalDate, finishedDays: Set<LocalDate>?) =
+            inner.observePatterns(startDate, endDate, finishedDays).also { windows += startDate to endDate }
+    }
+
+    // Audit BUG-010: after midnight Patterns kept the 28 days up to the old yesterday
+    @Test
+    fun patternsMoveToTheNewDayWhenStatsIsShownAgain() = runTest {
+        val repository = PatternReads(StatisticsRepositoryImpl(P2PhaseFourRankReplayTests.Diary(emptyList()), Goals, P2PhaseFourRankReplayTests.Weights(emptyList()), clock))
+        val vm = StatisticsViewModel(GetStatisticsUseCase(repository), P2PhaseFourRankReplayTests.Prefs(), clock)
+        backgroundScope.launch { vm.patterns.collect {} }
+        withTimeout(5_000) { vm.patterns.first { !it.isLoading } }
+        assertEquals(listOf(today.minusDays(28) to today.minusDays(1)), repository.windows)
+
+        clock.advanceBy(Duration.ofHours(16))
+        vm.refreshDay()
+        withTimeout(5_000) { vm.patterns.first { !it.isLoading } }
+
+        assertEquals(listOf(today.minusDays(28) to today.minusDays(1), today.minusDays(27) to today), repository.windows)
+        // The same day again asks for nothing
+        vm.refreshDay()
+        assertEquals(2, repository.windows.size)
+    }
+
+    // Audit BUG-010 (review): Rank history worked out its day only when the rank changed
+    @Test
+    fun rankHistoryMovesToTheNewDayWhenStatsIsShownAgain() = runTest {
+        val newYearsEve = MutableTestClock(LocalDate.of(2026, 12, 31), LocalTime.of(23, 0))
+        val vm = StatisticsViewModel(
+            GetStatisticsUseCase(StatisticsRepositoryImpl(P2PhaseFourRankReplayTests.Diary(emptyList()), Goals, P2PhaseFourRankReplayTests.Weights(emptyList()), newYearsEve)),
+            P2PhaseFourRankReplayTests.Prefs(),
+            newYearsEve
+        )
+        backgroundScope.launch { vm.rankHistory.collect {} }
+        assertEquals(2026, withTimeout(5_000) { vm.rankHistory.first { !it.isLoading } }.currentYear)
+
+        newYearsEve.advanceBy(Duration.ofHours(2))
+        vm.refreshDay()
+
+        assertEquals(2027, withTimeout(5_000) { vm.rankHistory.first { it.currentYear == 2027 } }.currentYear)
     }
 
     @Test

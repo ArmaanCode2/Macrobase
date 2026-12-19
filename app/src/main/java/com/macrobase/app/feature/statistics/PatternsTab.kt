@@ -155,14 +155,17 @@ internal fun PatternsTab(state: PatternsUiState, onSetFinishedDaysOnly: (Boolean
         val report = state.report
         when {
             state.isLoading || report == null -> StatsFirstLoad()
-            report.daysNeeded > 0 -> MbEmptyState(
-                icon = Ph.ChartBar.light,
-                title = PATTERNS_EMPTY_TITLE,
-                text = patternsNeedMoreText(report.daysNeeded, state.finishedDaysOnly),
-                actionText = STATS_LOG_FOOD,
-                onAction = LocalStatsActions.current.onLogFood,
-                actionIcon = Ph.Plus.regular
-            )
+            // Finished days only: the sentence asks to mark days done on Home, and the button goes there
+            report.daysNeeded > 0 -> statsEmptyAction(state.finishedDaysOnly).let { action ->
+                MbEmptyState(
+                    icon = Ph.ChartBar.light,
+                    title = PATTERNS_EMPTY_TITLE,
+                    text = patternsNeedMoreText(report.daysNeeded, state.finishedDaysOnly),
+                    actionText = action.text,
+                    onAction = LocalStatsActions.current.forEmptyState(action),
+                    actionIcon = action.icon.regular
+                )
+            }
             report.findings.isEmpty() -> {
                 StatsMessagePanel(text = "Nothing stands out in the last ${PatternsConfig.WINDOW_DAYS} days.")
                 PatternsWeekdaysSection(weekdays = state.weekdays)
