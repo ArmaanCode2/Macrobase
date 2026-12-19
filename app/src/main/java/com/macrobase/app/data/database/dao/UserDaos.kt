@@ -135,7 +135,21 @@ interface CustomFoodDao {
     @Query("SELECT * FROM custom_foods ORDER BY name ASC")
     suspend fun getAllCustomFoods(): List<CustomFoodEntity>
 
-    @Query("SELECT * FROM custom_foods WHERE name LIKE '%' || :query || '%' LIMIT :limit")
+    /**
+     * Custom foods whose name holds [query] as typed (audit of 13 Dec, BUG-001). The query is
+     * escaped here, "/" first and then "%" and "_", so "100% whey" or "_" match only that text, as
+     * in the catalog search. Names that start with the query come first, then shorter names, then
+     * by name; the row id settles the rest, so the same search always lists the same foods.
+     */
+    @Query(
+        """
+        SELECT * FROM custom_foods
+        WHERE name LIKE '%' || REPLACE(REPLACE(REPLACE(:query, '/', '//'), '%', '/%'), '_', '/_') || '%' ESCAPE '/'
+        ORDER BY CASE WHEN name LIKE REPLACE(REPLACE(REPLACE(:query, '/', '//'), '%', '/%'), '_', '/_') || '%' ESCAPE '/' THEN 0 ELSE 1 END,
+                 LENGTH(name), name COLLATE NOCASE, id
+        LIMIT :limit
+        """
+    )
     suspend fun searchCustomFoods(query: String, limit: Int): List<CustomFoodEntity>
 
     @Query("SELECT * FROM custom_foods WHERE id = :id")

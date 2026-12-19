@@ -48,15 +48,21 @@ class FoodRepositoryImpl(
             } else null
     }
 
+    /**
+     * Custom foods first, then the built-in and branded catalog. Custom matches never take the whole
+     * list (audit of 13 Dec, BUG-001): they keep at most half of it while the catalog has matches
+     * for the rest, and any room the catalog leaves goes back to them.
+     */
     override suspend fun searchFoods(query: String, limit: Int): List<Food> {
-        val customMatches = customFoodDao.searchCustomFoods(query, limit).map { it.toDomainFood() }
-        val remainingLimit = limit - customMatches.size
-        val builtInMatches = if (remainingLimit > 0) {
-            localDatabaseProvider.searchFoods(query, remainingLimit)
-        } else emptyList()
-
-        return customMatches + builtInMatches
+        if (limit <= 0) return emptyList()
+        val customMatches = customFoodDao.searchCustomFoods(query, limit)
+        val catalogMatches = localDatabaseProvider.searchFoods(query, limit - minOf(customMatches.size, customShare(limit)))
+        val customKept = customMatches.take(limit - catalogMatches.size).map { it.toDomainFood() }
+        return customKept + catalogMatches.take(limit - customKept.size)
     }
+
+    /** The custom matches a list of [limit] always keeps room for: half, rounded up. */
+    private fun customShare(limit: Int): Int = (limit + 1) / 2
 
     override suspend fun getFoodById(id: Long): Food? {
         val builtInFood = localDatabaseProvider.getFoodById(id)
