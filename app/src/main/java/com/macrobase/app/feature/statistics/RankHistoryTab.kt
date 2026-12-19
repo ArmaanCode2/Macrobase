@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.designsystem.Ph
+import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -153,7 +155,14 @@ internal fun RankHistoryTab(state: RankHistoryUiState, onSelectInterval: (RankHi
     ) {
         when {
             state.isLoading -> StatsFirstLoad()
-            !state.hasRank -> StatsMessagePanel(text = "Log 7 days to get your first rank.")
+            !state.hasRank -> MbEmptyState(
+                icon = Ph.Trophy.light,
+                title = RANK_EMPTY_TITLE,
+                text = RANK_EMPTY_TEXT,
+                actionText = STATS_LOG_FOOD,
+                onAction = LocalStatsActions.current.onLogFood,
+                actionIcon = Ph.Plus.regular
+            )
             else -> RankHistoryContent(state)
         }
     }

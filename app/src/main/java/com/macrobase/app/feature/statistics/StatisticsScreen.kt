@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.statistics
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
 import androidx.compose.animation.AnimatedContent
 import kotlinx.coroutines.flow.onStart
@@ -8,7 +10,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.macrobase.app.feature.weight.weightSummary
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
-import com.macrobase.app.feature.weight.WEIGHT_GRAPH_EMPTY_TEXT
 import com.macrobase.app.feature.weight.WeightGraphPanel
 import com.macrobase.app.feature.weight.weightGraphPanel
 import com.macrobase.app.feature.weight.WeightTrendChart
@@ -473,7 +474,11 @@ fun StatisticsScreen(
     viewModel: StatisticsViewModel,
     calendarViewModel: CalendarViewModel = koinViewModel(),
     onDateClick: (LocalDate) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** An empty view's "Log food": the food search for the meal of the time of day, today. */
+    onLogFood: () -> Unit = {},
+    /** The Weight view's empty "Log weight": the Weight screen with its log dialog open. */
+    onLogWeight: () -> Unit = {}
 ) {
     // Collected only while visible, so coming back after midnight reads the new day (BUG-033)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -503,7 +508,12 @@ fun StatisticsScreen(
 
     // Each view scrolls on its own, under the header and behind the dock, and ends clear of the dock.
     // Switching views cross-fades; each view shows its own figures loading in one look (StatsLoading.kt)
+    // The empty states' buttons, kept the same object while the callbacks behind them change
+    val logFood by rememberUpdatedState(onLogFood)
+    val logWeight by rememberUpdatedState(onLogWeight)
+    val actions = remember { StatsActions(onLogFood = { logFood() }, onLogWeight = { logWeight() }) }
     Box(modifier = modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalStatsActions provides actions) {
         AnimatedContent(
             targetState = uiState.selectedTab,
             transitionSpec = statsViewTransition(reducedMotion),
@@ -524,6 +534,7 @@ fun StatisticsScreen(
                 4 -> PatternsTabRoute(viewModel = viewModel)
                 5 -> RankHistoryTabRoute(viewModel = viewModel)
             }
+        }
         }
     }
 
@@ -680,19 +691,15 @@ private fun WeightStatsTab(
                         .fillMaxWidth()
                         .height(200.dp)
                 )
-                WeightGraphPanel.NEEDS_MORE -> Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = WEIGHT_GRAPH_EMPTY_TEXT,
-                        style = AppTypography.Body2,
-                        color = AppColors.TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                // No weigh-in in the range: the way to add one
+                WeightGraphPanel.NEEDS_MORE -> MbEmptyState(
+                    icon = Ph.Scales.light,
+                    title = WEIGHT_EMPTY_TITLE,
+                    text = WEIGHT_EMPTY_TEXT,
+                    actionText = STATS_LOG_WEIGHT,
+                    onAction = LocalStatsActions.current.onLogWeight,
+                    actionIcon = Ph.Plus.regular
+                )
             }
         }
     }
@@ -778,6 +785,19 @@ private fun NutritionConsistencyTab(
         }
         StatsSectionHeading(text = "Days logged")
         Spacer(modifier = Modifier.height(10.dp))
+
+        // No day of the range logged: the way to start, not a grid with nothing in it
+        if (consistencyIsEmpty(stats)) {
+            MbEmptyState(
+                icon = Ph.CalendarCheck.light,
+                title = CONSISTENCY_EMPTY_TITLE,
+                text = CONSISTENCY_EMPTY_TEXT,
+                actionText = STATS_LOG_FOOD,
+                onAction = LocalStatsActions.current.onLogFood,
+                actionIcon = Ph.Plus.regular
+            )
+            return@StatsPage
+        }
 
         MbPanel(modifier = Modifier.fillMaxWidth()) {
             // The score first: the share of days with food logged, then the count behind it
@@ -1175,7 +1195,14 @@ private fun MacroAveragesTab(
             if (uiState.isLoading) {
                 StatsFirstLoad()
             } else if (stats == null || !stats.hasSufficientData) {
-                StatsMessagePanel(text = averagesEmptyMessage(uiState.finishedDaysOnly))
+                MbEmptyState(
+                    icon = Ph.ChartPieSlice.light,
+                    title = AVERAGES_EMPTY_TITLE,
+                    text = averagesEmptyMessage(uiState.finishedDaysOnly),
+                    actionText = STATS_LOG_FOOD,
+                    onAction = LocalStatsActions.current.onLogFood,
+                    actionIcon = Ph.Plus.regular
+                )
             } else {
                 val dayKind = if (uiState.finishedDaysOnly) "finished" else "logged"
                 // 1. Average daily intake

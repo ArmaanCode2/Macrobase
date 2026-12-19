@@ -1,0 +1,46 @@
+package com.macrobase.app.feature.statistics
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.macrobase.app.domain.model.ConsistencyStatistics
+
+/**
+ * Where a Stats empty state's button leads: [onLogFood] opens the food search for the meal of the
+ * time of day and today, as the "+" sheet's search does; [onLogWeight] opens the Weight screen with
+ * its log dialog. Given once around the views, so a view's own call (such as the two that only take
+ * the ViewModel) needs no new argument.
+ */
+@Immutable
+internal class StatsActions(val onLogFood: () -> Unit, val onLogWeight: () -> Unit)
+
+/** The empty states' actions; none outside the Stats screen. */
+internal val LocalStatsActions = staticCompositionLocalOf { StatsActions(onLogFood = {}, onLogWeight = {}) }
+
+/** The empty states' button words. */
+internal const val STATS_LOG_FOOD = "Log food"
+internal const val STATS_LOG_WEIGHT = "Log weight"
+
+/** Weight, for a range with no weigh-in. */
+internal const val WEIGHT_EMPTY_TITLE = "No weigh-ins in this range"
+internal const val WEIGHT_EMPTY_TEXT = "Log your weight to see its trend and weekly pace here."
+
+/** Consistency, for a range with no day logged. */
+internal const val CONSISTENCY_EMPTY_TITLE = "No days logged in this range"
+internal const val CONSISTENCY_EMPTY_TEXT = "Each day you log food shows here, coloured by its calories against your target."
+
+/** Averages, when no day counts; the sentence under it is [averagesEmptyMessage]. */
+internal const val AVERAGES_EMPTY_TITLE = "No averages yet"
+
+/** Patterns, below the days they need; the sentence under it is [patternsNeedMoreText]. */
+internal const val PATTERNS_EMPTY_TITLE = "Not enough days yet"
+
+/** Rank history, before a first rank. */
+internal const val RANK_EMPTY_TITLE = "No rank yet"
+internal const val RANK_EMPTY_TEXT = "Log 7 days to get your first rank."
+
+/**
+ * Whether the Consistency view shows its empty state: its figures have arrived and no day of the
+ * range has food logged, today included. Days before the first log and an empty today count as
+ * none, so a new user sees the way to start instead of a grid with nothing in it.
+ */
+internal fun consistencyIsEmpty(stats: ConsistencyStatistics?): Boolean = stats != null && stats.loggedDaysCount == 0
