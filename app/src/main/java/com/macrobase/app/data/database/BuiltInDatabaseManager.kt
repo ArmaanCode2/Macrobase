@@ -272,12 +272,17 @@ class BuiltInDatabaseManager(
     }
 
     /**
-     * Closes the open database connection.
+     * Closes the open database connection, under the lock [getDatabase] opens it under (audit of 13
+     * Dec, BUG-006): a close never runs while a handle is being opened and checked, so it never
+     * drops one that is about to be handed out and leaves it open with nothing to close it. The
+     * next [getDatabase] opens the file again.
      */
-    fun close() {
-        try {
-            database?.close()
-        } catch (ignored: Exception) {}
-        database = null
+    suspend fun close() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            try {
+                database?.close()
+            } catch (ignored: Exception) {}
+            database = null
+        }
     }
 }
