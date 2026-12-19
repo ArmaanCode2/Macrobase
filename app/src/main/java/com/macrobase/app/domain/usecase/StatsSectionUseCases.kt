@@ -3,6 +3,7 @@ package com.macrobase.app.domain.usecase
 import com.macrobase.app.domain.model.MealCalories
 import com.macrobase.app.domain.model.MealCaloriesBreakdown
 import com.macrobase.app.domain.model.MealGroup
+import com.macrobase.app.domain.model.SecondaryNutrientHistory
 import com.macrobase.app.domain.model.statsCountedDays
 import com.macrobase.app.domain.model.wholePercents
 import com.macrobase.app.domain.repository.DiaryRepository
@@ -42,4 +43,16 @@ fun mealCaloriesBreakdown(entries: List<LoggedMealNutrients>, finishedDays: Set<
     }
     val percents = wholePercents(averages)
     return MealCaloriesBreakdown(days, MealGroup.entries.mapIndexed { i, group -> MealCalories(group, averages[i], percents[i]) })
+}
+
+/** Section 2: the secondary nutrients of every counted day, for their averages and their chart. */
+class GetNutrientHistoryUseCase(
+    private val diaryRepository: DiaryRepository
+) {
+    /** The counted days from [startDate] to [endDate] with their secondary nutrients, oldest first. */
+    operator fun invoke(startDate: LocalDate, endDate: LocalDate, finishedDays: Set<LocalDate>?): Flow<SecondaryNutrientHistory> =
+        diaryRepository.observeDailySecondaryNutrients(startDate, endDate).map { days ->
+            val counted = statsCountedDays(days.associate { it.date to it.calories }, finishedDays)
+            SecondaryNutrientHistory(days.filter { it.date in counted }.sortedBy { it.date })
+        }
 }

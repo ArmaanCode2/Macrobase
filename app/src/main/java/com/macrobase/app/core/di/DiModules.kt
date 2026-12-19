@@ -1,6 +1,7 @@
 package com.macrobase.app.core.di
 
 import com.macrobase.app.feature.statistics.AveragesSectionUseCases
+import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
 import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_END
 import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
@@ -253,6 +254,7 @@ val useCaseModule = module {
     singleOf(::CancelScheduledGoalUseCase)
     singleOf(::GetStatisticsUseCase)
     singleOf(::GetCaloriesByMealUseCase)
+    singleOf(::GetNutrientHistoryUseCase)
     singleOf(::ExportUserDataUseCase)
     singleOf(::ValidateBackupUseCase)
     singleOf(::ImportUserDataUseCase)
@@ -292,7 +294,7 @@ val viewModelModule = module {
         StatisticsViewModel(
             get(), get(), get(), get(),
             calculationDispatcher = CalculationLane.dispatcher,
-            averagesSectionUseCases = AveragesSectionUseCases(get())
+            averagesSectionUseCases = AveragesSectionUseCases(get(), get())
         )
     }
     viewModelOf(::CustomFoodsViewModel)

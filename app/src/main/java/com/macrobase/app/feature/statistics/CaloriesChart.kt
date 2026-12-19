@@ -700,9 +700,9 @@ internal fun CaloriesPerDayChart(
 
 /**
  * The marker over a bar drawn clipped at the axis' top: a small triangle in the bar's [color]
- * pointing up, just over the bar ([top]), at least 6 dp wide.
+ * pointing up, just over the bar ([top]), at least 6 dp wide. The section charts use it too.
  */
-private fun DrawScope.drawClippedBarMarker(x: Float, top: Float, barWidth: Float, color: Color) {
+internal fun DrawScope.drawClippedBarMarker(x: Float, top: Float, barWidth: Float, color: Color) {
     val half = maxOf(barWidth / 2f, 3.dp.toPx())
     val base = top - 1.5.dp.toPx()
     val marker = Path().apply {

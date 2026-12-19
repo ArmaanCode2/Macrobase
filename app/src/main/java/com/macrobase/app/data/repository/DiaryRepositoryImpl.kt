@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.repository.DailySecondaryNutrients
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.macrobase.app.core.util.settledOnLane
 import kotlinx.coroutines.CoroutineDispatcher
@@ -234,6 +235,22 @@ class DiaryRepositoryImpl(
             }
         }
     }
+
+    override fun observeDailySecondaryNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<DailySecondaryNutrients>> =
+        userDatabase.diaryDao().observeDaySecondaryNutrients(startDate.toEpochDay(), endDate.toEpochDay()).map { rows ->
+            rows.map {
+                DailySecondaryNutrients(
+                    date = LocalDate.ofEpochDay(it.dateEpochDay),
+                    calories = it.calories,
+                    fiberGrams = it.fiber,
+                    sugarGrams = it.sugar,
+                    sodiumMg = it.sodium,
+                    saturatedFatGrams = it.saturatedFat,
+                    transFatGrams = it.transFat,
+                    cholesterolMg = it.cholesterol
+                )
+            }
+        }
 
     override fun observeFirstLogDate(): Flow<LocalDate?> =
         userDatabase.diaryDao().observeFirstEntryEpochDay()

@@ -1,5 +1,6 @@
 package com.macrobase.app.domain.model
 
+import com.macrobase.app.domain.repository.DailySecondaryNutrients
 import java.time.LocalDate
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -47,4 +48,42 @@ data class MealCalories(val group: MealGroup, val averageCalories: Double, val p
 data class MealCaloriesBreakdown(val countedDays: Int, val meals: List<MealCalories>) {
     /** The average kcal per counted day of every meal together. */
     val averageTotal: Double get() = meals.sumOf { it.averageCalories }
+}
+
+/** The secondary nutrients the diary stores per entry, with the unit each is stored in. */
+enum class SecondaryNutrient(val unit: String) {
+    FIBER("g"),
+    SUGAR("g"),
+    SODIUM("mg"),
+    SATURATED_FAT("g"),
+    TRANS_FAT("g"),
+    CHOLESTEROL("mg");
+
+    /** This nutrient on [day]: null when no entry of the day stated it. */
+    fun of(day: DailySecondaryNutrients): Double? = when (this) {
+        FIBER -> day.fiberGrams
+        SUGAR -> day.sugarGrams
+        SODIUM -> day.sodiumMg
+        SATURATED_FAT -> day.saturatedFatGrams
+        TRANS_FAT -> day.transFatGrams
+        CHOLESTEROL -> day.cholesterolMg
+    }
+}
+
+/**
+ * A nutrient's average per counted day: over the [statedDays] of the [countedDays] on which some
+ * entry stated it, or null when none did. A stated 0.0 counts as a real zero.
+ */
+data class NutrientAverage(val average: Double?, val statedDays: Int, val countedDays: Int) {
+    /** Some counted days stated it and some did not: the average is over the ones that did. */
+    val isPartial: Boolean get() = average != null && statedDays < countedDays
+}
+
+/** The secondary nutrients of a range's counted days, oldest first. */
+data class SecondaryNutrientHistory(val days: List<DailySecondaryNutrients> = emptyList()) {
+    /** [nutrient]'s average per counted day that stated it ([NutrientAverage]). */
+    fun average(nutrient: SecondaryNutrient): NutrientAverage {
+        val stated = days.mapNotNull { nutrient.of(it) }
+        return NutrientAverage(stated.takeIf { it.isNotEmpty() }?.average(), stated.size, days.size)
+    }
 }

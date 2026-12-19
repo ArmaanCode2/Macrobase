@@ -91,7 +91,30 @@ interface DiaryDao {
     // patterns start at the first day with calories
     @Query("SELECT MIN(dateEpochDay) FROM diary_entries WHERE loggedCalories > 0")
     fun observeFirstEntryEpochDay(): Flow<Long?>
+
+    // Each day's calories and secondary nutrients, for Stats' Averages view. SUM() over a column is
+    // NULL only when every entry of the day left it NULL (not stated), and otherwise adds the stated
+    // values, as addNullable does (AGENTS.md 2.4). Read from the logged snapshot columns only
+    @Query(
+        "SELECT dateEpochDay, SUM(loggedCalories) AS calories, SUM(loggedFiber) AS fiber, SUM(loggedSugar) AS sugar, " +
+            "SUM(loggedSodium) AS sodium, SUM(loggedSaturatedFat) AS saturatedFat, SUM(loggedTransFat) AS transFat, " +
+            "SUM(loggedCholesterol) AS cholesterol FROM diary_entries " +
+            "WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay GROUP BY dateEpochDay"
+    )
+    fun observeDaySecondaryNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<DaySecondaryNutrientsRow>>
 }
+
+/** One day's calories and secondary nutrients, as [DiaryDao.observeDaySecondaryNutrients] sums them; null is "not stated". */
+data class DaySecondaryNutrientsRow(
+    val dateEpochDay: Long,
+    val calories: Double,
+    val fiber: Double?,
+    val sugar: Double?,
+    val sodium: Double?,
+    val saturatedFat: Double?,
+    val transFat: Double?,
+    val cholesterol: Double?
+)
 
 data class EntryNutrientRow(
     val dateEpochDay: Long,

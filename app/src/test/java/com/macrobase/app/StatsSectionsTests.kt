@@ -1,5 +1,12 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.CoroutineScope
+import com.macrobase.app.data.cache.FiguresCache
+import com.macrobase.app.data.cache.CachedDiaryRepository
+import androidx.room.Room
+import com.macrobase.app.data.database.UserDatabase
+import com.macrobase.app.data.database.entity.DiaryEntryEntity
+import com.macrobase.app.data.repository.DiaryRepositoryImpl
 import com.macrobase.app.data.repository.StatisticsRepositoryImpl
 import com.macrobase.app.domain.model.CalendarDaySummary
 import com.macrobase.app.domain.model.DailyNutritionSummary
@@ -7,14 +14,19 @@ import com.macrobase.app.domain.model.DiaryEntry
 import com.macrobase.app.domain.model.Goal
 import com.macrobase.app.domain.model.MealGroup
 import com.macrobase.app.domain.model.MealType
+import com.macrobase.app.domain.model.NutrientAverage
+import com.macrobase.app.domain.model.SecondaryNutrient
+import com.macrobase.app.domain.model.SecondaryNutrientHistory
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.domain.model.wholePercents
 import com.macrobase.app.domain.repository.DailyMacroAggregation
+import com.macrobase.app.domain.repository.DailySecondaryNutrients
 import com.macrobase.app.domain.repository.DiaryRepository
 import com.macrobase.app.domain.repository.GoalsRepository
 import com.macrobase.app.domain.repository.LoggedMealNutrients
 import com.macrobase.app.domain.repository.WeightRepository
 import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
+import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
 import com.macrobase.app.domain.usecase.GetStatisticsUseCase
 import com.macrobase.app.domain.usecase.mealCaloriesBreakdown
 import com.macrobase.app.feature.statistics.AveragesSectionUseCases
@@ -25,6 +37,15 @@ import com.macrobase.app.feature.statistics.StatisticsViewModel
 import com.macrobase.app.feature.statistics.averagesSectionsState
 import com.macrobase.app.feature.statistics.mealCaloriesNote
 import com.macrobase.app.feature.statistics.mealGroupLabel
+import com.macrobase.app.feature.statistics.nutrientAmountNumber
+import com.macrobase.app.feature.statistics.nutrientAverageNote
+import com.macrobase.app.feature.statistics.nutrientAverageNumber
+import com.macrobase.app.feature.statistics.nutrientChart
+import com.macrobase.app.feature.statistics.secondaryNutrientTarget
+import com.macrobase.app.feature.statistics.statsAxisNumber
+import com.macrobase.app.feature.statistics.statsBarAxis
+import com.macrobase.app.feature.statistics.statsBars
+import com.macrobase.app.feature.statistics.statsBarsChart
 import com.macrobase.app.testutil.MutableTestClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -46,6 +67,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.io.File
 import java.time.LocalDate
 
@@ -79,6 +104,14 @@ private class SectionsDiary(entries: List<Logged>) : DiaryRepository {
 
     override fun observeMealNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedMealNutrients>> =
         inRange(startDate, endDate).map { list -> list.map { LoggedMealNutrients(it.date, it.meal, it.kcal, 0.0, it.sugar, it.sodium) } }
+
+    override fun observeDailySecondaryNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<DailySecondaryNutrients>> =
+        inRange(startDate, endDate).map { list ->
+            list.groupBy { it.date }.map { (day, logs) ->
+                fun sum(of: (Logged) -> Double?): Double? = logs.mapNotNull(of).takeIf { it.isNotEmpty() }?.sum()
+                DailySecondaryNutrients(day, logs.sumOf { it.kcal }, fiberGrams = sum { it.fiber }, sugarGrams = sum { it.sugar }, sodiumMg = sum { it.sodium })
+            }
+        }
 
     override fun observeNutritionAggregations(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyMacroAggregation>> =
         inRange(startDate, endDate).map { list ->
@@ -195,11 +228,158 @@ class CaloriesByMealTests {
     }
 }
 
+/** Section 2: other nutrients over time. */
+class NutrientHistoryTests {
+
+    @Test
+    fun anUnstatedNutrientHasNoAverageAndAPartialOneSaysOfHowManyDays() = runBlocking {
+        val diary = SectionsDiary(
+            listOf(
+                Logged(DAY1, fiber = 10.0, sodium = null),
+                Logged(DAY1, fiber = null, sodium = null),
+                Logged(DAY2, fiber = null, sodium = null),
+                Logged(DAY3, fiber = 20.0, sodium = null)
+            )
+        )
+
+        val history = GetNutrientHistoryUseCase(diary)(DAY1, DAY3, finishedDays = null).first()
+
+        assertEquals(listOf(DAY1, DAY2, DAY3), history.days.map { it.date })
+        val fiber = history.average(SecondaryNutrient.FIBER)
+        assertEquals(NutrientAverage(15.0, statedDays = 2, countedDays = 3), fiber)
+        assertTrue(fiber.isPartial)
+        assertEquals("from 2 of 3 days", nutrientAverageNote(fiber, SecondaryNutrient.FIBER))
+
+        val sodium = history.average(SecondaryNutrient.SODIUM)
+        assertNull(sodium.average)
+        assertFalse(sodium.isPartial)
+        assertEquals("-", nutrientAverageNumber(sodium, SecondaryNutrient.SODIUM))
+        assertEquals("No food on these days stated its sodium.", nutrientAverageNote(sodium, SecondaryNutrient.SODIUM))
+    }
+
+    @Test
+    fun aStatedZeroIsARealZero() {
+        val history = SecondaryNutrientHistory(
+            listOf(DailySecondaryNutrients(DAY1, 500.0, transFatGrams = 0.0), DailySecondaryNutrients(DAY2, 500.0, transFatGrams = 0.0))
+        )
+
+        val trans = history.average(SecondaryNutrient.TRANS_FAT)
+        assertEquals(0.0, trans.average!!, 0.0)
+        assertFalse(trans.isPartial)
+        assertNull(nutrientAverageNote(trans, SecondaryNutrient.TRANS_FAT))
+        assertEquals("0.0", nutrientAverageNumber(trans, SecondaryNutrient.TRANS_FAT))
+    }
+
+    @Test
+    fun onlyTheCountedDaysAreRead() = runBlocking {
+        val diary = SectionsDiary(
+            listOf(
+                Logged(DAY1, kcal = 400.0, sugar = 30.0),
+                Logged(DAY2, kcal = 0.0, sugar = 90.0),
+                Logged(DAY3, kcal = 400.0, sugar = 10.0)
+            )
+        )
+        val useCase = GetNutrientHistoryUseCase(diary)
+
+        // A day with no calories does not count, as for the averages
+        assertEquals(20.0, useCase(DAY1, DAY3, finishedDays = null).first().average(SecondaryNutrient.SUGAR).average!!, 1e-9)
+        // Finished days only
+        val finished = useCase(DAY1, DAY3, finishedDays = setOf(DAY3)).first()
+        assertEquals(listOf(DAY3), finished.days.map { it.date })
+        assertEquals(10.0, finished.average(SecondaryNutrient.SUGAR).average!!, 1e-9)
+        // An empty range
+        assertTrue(useCase(DAY3.plusDays(1), DAY3.plusDays(7), finishedDays = null).first().days.isEmpty())
+    }
+
+    @Test
+    fun amountsAreRoundedNeverCut() {
+        assertEquals("0.4", nutrientAmountNumber(0.44, SecondaryNutrient.FIBER))
+        assertEquals("9.9", nutrientAmountNumber(9.94, SecondaryNutrient.SUGAR))
+        assertEquals("18", nutrientAmountNumber(17.6, SecondaryNutrient.FIBER))
+        assertEquals("2,300", nutrientAmountNumber(2299.6, SecondaryNutrient.SODIUM))
+        assertEquals("1", nutrientAmountNumber(0.6, SecondaryNutrient.CHOLESTEROL))
+    }
+
+    @Test
+    fun noTargetLineIsMadeUp() {
+        // The app keeps no user target for these nutrients, so the chart draws no line
+        SecondaryNutrient.entries.forEach { assertNull(secondaryNutrientTarget(it)) }
+        val history = SecondaryNutrientHistory(listOf(DailySecondaryNutrients(DAY1, 500.0, sodiumMg = 2400.0)))
+        val request = AveragesSectionsRequest(MacroInterval.DAYS_7, DAY1, DAY1.plusDays(6), finishedOnly = false, generation = 0L)
+        assertNull(nutrientChart(history, SecondaryNutrient.SODIUM, request).target)
+    }
+
+    @Test
+    fun sevenDaysDrawADayEachAndLongerRangesAWeekEach() {
+        val history = SecondaryNutrientHistory(
+            listOf(
+                DailySecondaryNutrients(DAY1, 500.0, fiberGrams = 10.0),
+                DailySecondaryNutrients(DAY2, 500.0, fiberGrams = null),
+                DailySecondaryNutrients(DAY3, 500.0, fiberGrams = 20.0)
+            )
+        )
+        val week = AveragesSectionsRequest(MacroInterval.DAYS_7, DAY1, DAY1.plusDays(6), finishedOnly = false, generation = 0L)
+        val daily = nutrientChart(history, SecondaryNutrient.FIBER, week)
+        assertFalse(daily.weekly)
+        assertEquals(7, daily.slots)
+        // A day that did not state it has no bar, and keeps its place
+        assertEquals(listOf(0, 2), daily.bars.map { it.slot })
+
+        // 2 Nov 2026 is a Monday: its week runs Sunday 1 Nov to Saturday 7 Nov
+        val month = AveragesSectionsRequest(MacroInterval.DAYS_30, DAY1, DAY1.plusDays(29), finishedOnly = false, generation = 0L)
+        val weekly = nutrientChart(history, SecondaryNutrient.FIBER, month)
+        assertTrue(weekly.weekly)
+        assertEquals(5, weekly.slots)
+        assertEquals(1, weekly.bars.size)
+        assertEquals(15.0, weekly.bars.single().value, 1e-9)
+        assertEquals(2, weekly.bars.single().days)
+        assertEquals(DAY1, weekly.bars.single().start)
+    }
+}
+
+/** The bar chart the nutrient and water sections share. */
+class StatsBarChartTests {
+
+    @Test
+    fun theAxisIsRoundAndReachesTheTallest() {
+        assertEquals(listOf(10.0, 3), statsBarAxis(25.0).let { listOf(it.step, it.lines) })
+        // As the calories axis does: 2,500 reaches 3,000 in 3 lines of 1,000
+        assertEquals(3000.0, statsBarAxis(2500.0).max, 1e-9)
+        assertEquals(0.2, statsBarAxis(0.6).step, 1e-9)
+        assertEquals(0.25, statsBarAxis(0.7).step, 1e-9)
+        assertEquals(2, statsBarAxis(0.0).lines)
+        assertTrue(statsBarAxis(3100.0).max >= 3100.0)
+        assertEquals("2,500", statsAxisNumber(2500.0))
+        assertEquals("0.25", statsAxisNumber(0.25))
+        assertEquals("0.5", statsAxisNumber(0.5))
+    }
+
+    @Test
+    fun oneDayFarOverTheRestDoesNotFlattenThem() {
+        val values = (0 until 7).associate { DAY1.plusDays(it.toLong()) to if (it == 3) 40_000.0 else 2000.0 }
+        val chart = statsBarsChart(DAY1, DAY1.plusDays(6), values, weekly = false, target = null)
+        assertTrue(chart.axis.max < 40_000.0)
+        assertTrue(chart.axis.max >= 2000.0)
+
+        // Most days with no water do not shrink the axis under the one that has some
+        val mostlyEmpty = (0 until 7).associate { DAY1.plusDays(it.toLong()) to if (it == 5) 1500.0 else 0.0 }
+        assertTrue(statsBarsChart(DAY1, DAY1.plusDays(6), mostlyEmpty, weekly = false, target = null).axis.max >= 1500.0)
+        assertTrue(statsBarsChart(DAY1, DAY1.plusDays(6), mostlyEmpty, weekly = false, target = 2500.0).axis.max >= 2500.0)
+    }
+
+    @Test
+    fun aWeekWithNothingKeepsItsPlace() {
+        val (bars, slots) = statsBars(DAY1, DAY1.plusDays(20), mapOf(DAY1.plusDays(20) to 5.0), weekly = true)
+        assertEquals(4, slots)
+        assertEquals(listOf(3), bars.map { it.slot })
+    }
+}
+
 /** The sections dim while another range's or switch's figures load, as the averages do. */
 class AveragesSectionsStateTests {
 
     private val request = AveragesSectionsRequest(MacroInterval.DAYS_30, DAY1, DAY1.plusDays(29), finishedOnly = false, generation = 3L)
-    private val sections = AveragesSections(request, null)
+    private val sections = AveragesSections(request, null, null)
 
     @Test
     fun figuresOfAnotherRangeSwitchOrCountShowAsReloading() {
@@ -254,7 +434,8 @@ class AveragesSectionsViewModelTests {
         prefs,
         MutableTestClock(SECTIONS_TODAY),
         averagesSectionUseCases = AveragesSectionUseCases(
-            GetCaloriesByMealUseCase(diary)
+            GetCaloriesByMealUseCase(diary),
+            GetNutrientHistoryUseCase(diary)
         )
     )
 
@@ -263,7 +444,7 @@ class AveragesSectionsViewModelTests {
         val yesterday = SECTIONS_TODAY.minusDays(1)
         val diary = SectionsDiary(
             listOf(
-                Logged(yesterday, MealType.BREAKFAST, 400.0),
+                Logged(yesterday, MealType.BREAKFAST, 400.0, fiber = 8.0),
                 Logged(yesterday.minusDays(1), MealType.DINNER, 800.0),
                 Logged(yesterday.minusDays(2), MealType.DINNER, 600.0, foodId = 2L, name = "Rice"),
                 // Today is not in the averages' range, which ends yesterday
@@ -285,6 +466,8 @@ class AveragesSectionsViewModelTests {
         val finished = withTimeout(5_000) { vm.averagesSections.first { it.sections?.request?.finishedOnly == true && !it.isReloading } }
         assertEquals(1, finished.sections!!.meals!!.countedDays)
         assertEquals(400.0, finished.sections!!.meals!!.averageTotal, 1e-9)
+        assertEquals(1, finished.sections!!.nutrients!!.days.size)
+        assertEquals(8.0, finished.sections!!.nutrients!!.average(SecondaryNutrient.FIBER).average!!, 1e-9)
 
         // Another range, still counting the finished day only
         vm.onSelectMacroInterval(MacroInterval.DAYS_7)
@@ -301,6 +484,70 @@ class AveragesSectionsViewModelTests {
             MutableTestClock(SECTIONS_TODAY)
         )
         assertNull(vm.averagesSections.value.sections)
+    }
+}
+
+/** The two new reads, on a real Room database: SUM keeps "not stated" apart from 0. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class StatsSectionsQueryTests {
+
+    private lateinit var db: UserDatabase
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), UserDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private fun entity(
+        uuid: String,
+        date: LocalDate,
+        foodId: Long = 1L,
+        name: String = "Oats",
+        kcal: Double = 250.0,
+        fiber: Double? = null,
+        sodium: Double? = null,
+        cholesterol: Double? = null
+    ) = DiaryEntryEntity(
+        uuid = uuid, dateEpochDay = date.toEpochDay(), mealType = MealType.LUNCH.name, foodId = foodId, foodName = name,
+        userQuantity = 1.0, servingDescription = "100 g", gramWeight = 100.0,
+        loggedCalories = kcal, loggedProtein = 1.0, loggedCarbs = 1.0, loggedFat = 1.0,
+        loggedFiber = fiber, loggedSodium = sodium, loggedCholesterol = cholesterol
+    )
+
+    @Test
+    fun aDaysNutrientIsNullOnlyWhenNoEntryStatedIt() = runBlocking {
+        db.diaryDao().insertEntries(
+            listOf(
+                entity("a", DAY1, fiber = 4.0, sodium = null, cholesterol = 0.0),
+                entity("b", DAY1, fiber = null, sodium = null, cholesterol = null),
+                entity("c", DAY2, fiber = null, sodium = 120.0),
+                entity("d", DAY3.plusDays(3), fiber = 99.0)
+            )
+        )
+        // Read through the cached diary the app binds, which hands the read to the database
+        val diary = CachedDiaryRepository(DiaryRepositoryImpl(db, SectionsGoals()), FiguresCache(CoroutineScope(Dispatchers.Unconfined), null))
+
+        val days = diary.observeDailySecondaryNutrients(DAY1, DAY3).first().associateBy { it.date }
+
+        assertEquals(setOf(DAY1, DAY2), days.keys)
+        val first = days.getValue(DAY1)
+        assertEquals(500.0, first.calories, 1e-9)
+        assertEquals(4.0, first.fiberGrams!!, 1e-9)
+        assertNull(first.sodiumMg)
+        assertEquals(0.0, first.cholesterolMg!!, 0.0)
+        assertNull(first.sugarGrams)
+        assertNull(days.getValue(DAY2).fiberGrams)
+        assertEquals(120.0, days.getValue(DAY2).sodiumMg!!, 1e-9)
     }
 }
 
@@ -325,7 +572,8 @@ class AveragesSectionsSourceTests {
         assertTrue(sections > split)
         // Each section is its own composable in its own file
         listOf(
-            "MealCaloriesSection.kt" to "internal fun MealCaloriesSection("
+            "MealCaloriesSection.kt" to "internal fun MealCaloriesSection(",
+            "NutrientHistorySection.kt" to "internal fun NutrientHistorySection("
         ).forEach { (file, function) -> assertTrue(file, source("feature/statistics/$file").contains(function)) }
         assertTrue(source("core/di/DiModules.kt").contains("averagesSectionUseCases = AveragesSectionUseCases("))
     }

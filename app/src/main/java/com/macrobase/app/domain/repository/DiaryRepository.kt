@@ -50,6 +50,21 @@ data class LoggedMealNutrients(
 )
 
 /**
+ * One day's calories and the secondary nutrients its entries stated, summed: each is null when no
+ * entry of the day stated it, and 0.0 only when what was stated adds up to none (AGENTS.md 2.4).
+ */
+data class DailySecondaryNutrients(
+    val date: LocalDate,
+    val calories: Double,
+    val fiberGrams: Double? = null,
+    val sugarGrams: Double? = null,
+    val sodiumMg: Double? = null,
+    val saturatedFatGrams: Double? = null,
+    val transFatGrams: Double? = null,
+    val cholesterolMg: Double? = null
+)
+
+/**
  * Repository contract for managing user meal diary logs and calendar adherence data.
  */
 interface DiaryRepository {
@@ -105,6 +120,12 @@ interface DiaryRepository {
      * figures answers a count that never moves.
      */
     fun observeDataGeneration(): Flow<Long> = flowOf(0L)
+
+    /**
+     * Each day from [startDate] to [endDate] with entries: its calories and secondary nutrients,
+     * from the logged snapshots. A store without that detail has none.
+     */
+    fun observeDailySecondaryNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<DailySecondaryNutrients>> = flowOf(emptyList())
 
     fun observeLoggedFoodNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedFoodNutrients>> =
         observeNutritionAggregations(startDate, endDate).map { days ->
