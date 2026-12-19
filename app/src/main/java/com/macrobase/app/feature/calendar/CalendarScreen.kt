@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.calendar
 
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
+import com.macrobase.app.core.util.stateKeptWhileAway
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
@@ -114,7 +118,12 @@ data class CalendarUiState(
     val isLoading: Boolean = false,
     /** True once the month's days have arrived; the first state is drawn before they do. */
     val isLoaded: Boolean = false,
-    val today: LocalDate = LocalDate.now()
+    val today: LocalDate = LocalDate.now(),
+    /**
+     * The month shown is the one asked for, but worked out from the data as it was before a change
+     * since (a restored backup, food logged elsewhere): it shows dimmed until the new one arrives.
+     */
+    val isReloading: Boolean = false
 )
 
 /**
@@ -228,22 +237,51 @@ class CalendarViewModel(
     // Today as of the last time the screen was shown, so a calendar kept open overnight moves on (BUG-029)
     private val today = MutableStateFlow(LocalDate.now(clock))
 
+    /** How many times the data behind the months has changed: a month kept from an older count dims until the new one arrives. */
+    private val dataGeneration: Flow<Long> = getCalendarAdherenceUseCase.observeDataGeneration().distinctUntilChanged()
+
+    /**
+     * The day of the first diary entry with calories, read once for every month: a month change
+     * no longer reads it again. Shared with its last value, never a made-up null at first, as null
+     * would draw every past day as before the first log for a moment.
+     */
+    private val firstLogDate: SharedFlow<LocalDate?> = getCalendarAdherenceUseCase.observeFirstLogDate()
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+
+    /** A month worked out, with the data's count it was asked for at. */
+    private class KeptMonth(val generation: Long, val state: CalendarUiState)
+
     // Each summary carries the goal in force on its day, so a goal change never recolours history (BUG-049).
-    // The first entry ever joins the month here, so the saved month means what it did
-    val uiState: StateFlow<CalendarUiState> = combine(
-        combine(_displayedYearMonth, today) { ym, day -> ym to day }.flatMapLatest { (ym, day) ->
+    // The first entry with calories joins the month here, so the saved month means what it did
+    private val month: Flow<KeptMonth> = combine(_displayedYearMonth, today, dataGeneration) { ym, day, generation -> Triple(ym, day, generation) }
+        .distinctUntilChanged()
+        .flatMapLatest { (ym, day, generation) ->
             combine(
                 getCalendarAdherenceUseCase.observe(ym.year, ym.monthValue),
-                getCalendarAdherenceUseCase.observeFirstLogDate()
-            ) { summaries, firstEntry -> calculateMonthState(ym, summaries, day, calendarFirstLogDay(firstEntry, summaries)) }
-        },
+                firstLogDate
+            ) { summaries, firstEntry -> KeptMonth(generation, calculateMonthState(ym, summaries, day, calendarFirstLogDay(firstEntry, summaries))) }
+        }
+
+    val uiState: StateFlow<CalendarUiState> = combine(
+        month,
         // The finished days join the month here, so marking one neither reloads it nor changes what is saved
-        (preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet())).distinctUntilChanged()
-    ) { month, finishedDays -> month.copy(dayCells = withFinishedDays(month.dayCells, finishedDays)) }.stateIn(
+        (preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet())).distinctUntilChanged(),
+        dataGeneration,
+        _displayedYearMonth
+    ) { kept, finishedDays, generation, chosen ->
+        kept.state.copy(
+            dayCells = withFinishedDays(kept.state.dayCells, finishedDays),
+            // Only for the month asked for: the month before's days already dim while the new month loads
+            isReloading = kept.generation != generation && kept.state.displayedYearMonth == chosen
+        )
+    }.stateKeptWhileAway(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        stopTimeoutMs = 5000,
         // The month and today are known before any day is: the grid is drawn for them at once
-        initialValue = CalendarUiState(displayedYearMonth = YearMonth.now(clock), today = LocalDate.now(clock))
+        initialValue = CalendarUiState(displayedYearMonth = YearMonth.now(clock), today = LocalDate.now(clock)),
+        generation = dataGeneration,
+        // A change while away dims the kept month from the first frame back
+        markStale = { state -> if (state.isLoaded && state.displayedYearMonth == _displayedYearMonth.value) state.copy(isReloading = true) else state }
     )
 
     fun onPreviousMonth() {
@@ -444,6 +482,8 @@ fun FoodLoggingCalendar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statsReloading(chosenMonth != null && chosenMonth != uiState.displayedYearMonth)
+                // The month asked for, worked out before a change to the data: dimmed until the new one arrives
+                .statsReloading(uiState.isReloading)
                 .pointerInput(uiState.displayedYearMonth) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragOffsetX = 0f },
@@ -509,7 +549,7 @@ fun FoodLoggingCalendar(
             daysMissed = uiState.daysMissed,
             greenPercentage = uiState.greenPercentage,
             loaded = uiState.isLoaded,
-            modifier = Modifier.statsReloading(!monthMatches)
+            modifier = Modifier.statsReloading(!monthMatches).statsReloading(uiState.isReloading)
         )
 
         // 5. The hint

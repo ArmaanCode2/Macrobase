@@ -99,6 +99,13 @@ interface DiaryRepository {
      */
     fun observeFirstLogDate(): Flow<LocalDate?>
 
+    /**
+     * How many times the data behind the calendar months has changed: a month the calendar kept
+     * from an older count shows as reloading until the new one arrives. A store that keeps no
+     * figures answers a count that never moves.
+     */
+    fun observeDataGeneration(): Flow<Long> = flowOf(0L)
+
     fun observeLoggedFoodNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedFoodNutrients>> =
         observeNutritionAggregations(startDate, endDate).map { days ->
             days.map { LoggedFoodNutrients(it.date, 0L, "", it.calories, it.proteinGrams, it.carbsGrams, it.fatGrams) }

@@ -94,14 +94,36 @@ class WeightScreenDayTests {
             all.value.filter { !it.date.isBefore(startDate) && !it.date.isAfter(endDate) }
     }
 
-    private fun weightScreen(weights: WeightRepository) = WeightViewModel(
+    private fun weightScreen(weights: WeightRepository, calculationDispatcher: kotlinx.coroutines.CoroutineDispatcher? = null) = WeightViewModel(
         GetWeightHistoryUseCase(weights),
         GetWeightForDateUseCase(weights),
         AddWeightEntryUseCase(weights),
         DeleteWeightEntryUseCase(weights),
         P2PhaseFourRankReplayTests.Prefs(),
-        clock
+        clock,
+        calculationDispatcher = calculationDispatcher
     )
+
+    // Just after midnight the shown day was the new one while "today" was still the range's old
+    // day, as the range's figures were being worked out on the calculation lane: "Edit tomorrow".
+    // Worked out on a real (test) lane here, not where collected (review of 8d2c60b, items 6, 15)
+    @Test
+    fun theShownDayAndTodayNeverDisagreeWhileTheRangeIsWorkedOut() = runTest {
+        val lane = StandardTestDispatcher(testScheduler)
+        val vm = weightScreen(Weights(weighIns), calculationDispatcher = lane)
+        val seen = mutableListOf<WeightUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect { seen += it } }
+        withTimeout(5_000) { vm.uiState.first { it.isLoaded } }
+
+        clock.advanceBy(Duration.ofHours(16))
+        vm.refreshDay()
+        val after = withTimeout(5_000) { vm.uiState.first { it.selectedDate == today.plusDays(1) && it.toDate == today.plusDays(1) } }
+
+        assertEquals(today.plusDays(1), after.today)
+        for (state in seen.filter { it.isLoaded }) {
+            assertTrue("${state.selectedDate} on ${state.today}", !state.selectedDate.isAfter(state.today))
+        }
+    }
 
     @Before
     fun setUp() {
@@ -143,10 +165,11 @@ class WeightScreenDayTests {
         assertSame(loaded.summary, custom.summary)
         assertEquals(1, weights.historyReads)
 
+        // Another range works its figures out from the weigh-ins already read (review of 8d2c60b, item 4)
         vm.onSelectInterval(WeightTimeInterval.ALL_TIME)
         val allTime = withTimeout(5_000) { vm.uiState.first { it.entries.size == weighIns.size } }
         assertEquals(weighIns, allTime.entries)
-        assertEquals(2, weights.historyReads)
+        assertEquals(1, weights.historyReads)
     }
 
     // A weigh-in logged or deleted still reaches the figures

@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.util.defaultAfter
+import com.macrobase.app.core.util.stateKeptWhileAway
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.withTimeoutOrNull
 import com.macrobase.app.feature.weight.weightChartNamesYears
@@ -241,6 +243,16 @@ internal val STATS_NO_DAY: LocalDate = WEIGHT_HISTORY_START
 /** How long Stats waits for the view and ranges it was left on before it opens on the defaults. */
 internal const val STATS_CHOICES_WAIT_MS = 2_000L
 
+/**
+ * The state with every view's kept figures marked as reloading: shown dimmed until figures of the
+ * data as it is now arrive. A view still on its first load stays as it is.
+ */
+internal fun StatisticsUiState.withKeptFiguresReloading(): StatisticsUiState = copy(
+    weightReloading = weightLoaded,
+    consistencyReloading = !isLoading,
+    macroReloading = !isLoading
+)
+
 /** The Averages view's text when no day counts. */
 internal fun averagesEmptyMessage(finishedDaysOnly: Boolean): String =
     if (finishedDaysOnly) {
@@ -295,6 +307,26 @@ class StatisticsViewModel(
 
     /** A choice made before the remembered ones were read: they then do not overwrite it. */
     private var choseBeforeRestore = false
+
+    /**
+     * The Logged days / Finished days switch as saved; "Logged days" when the store has not answered
+     * within [STATS_CHOICES_WAIT_MS], so a store that never answers leaves no spinner for good.
+     */
+    private val statsFinishedDaysOnly: Flow<Boolean> = preferencesRepository.observeStatsFinishedDaysOnly()
+        .defaultAfter(STATS_CHOICES_WAIT_MS, false)
+        .distinctUntilChanged()
+
+    /** The days marked "Done logging" on Home; none when the store has not answered within [STATS_CHOICES_WAIT_MS]. */
+    private val markedFinishedDays: Flow<Set<LocalDate>> = preferencesRepository.observeFinishedDays()
+        .defaultAfter(STATS_CHOICES_WAIT_MS, emptySet())
+        .distinctUntilChanged()
+
+    /**
+     * How many times the data behind the figures has changed (a diary, weight or goals change, a
+     * restored backup). Each figure carries the count it was asked for at, and figures kept from an
+     * older count show as reloading, dimmed, until the new ones arrive (audit of 8d2c60b, item 1).
+     */
+    private val dataGeneration: Flow<Long> = getStatisticsUseCase.observeDataGeneration().distinctUntilChanged()
 
     init {
         restoreChoices()
@@ -351,9 +383,10 @@ class StatisticsViewModel(
     private val requested: SharedFlow<StatsParams> = _choicesRestored.filter { it }.take(1).flatMapLatest { combine(
         combine(_weightInterval, _weightCustomFrom, _weightCustomTo) { wInt, wFrom, wTo -> Triple(wInt, wFrom, wTo) },
         combine(_consistencyInterval, _macroInterval) { cInt, mInt -> cInt to mInt },
-        preferencesRepository.observeStatsFinishedDaysOnly().distinctUntilChanged(),
-        _shownDay
-    ) { (wInt, wFrom, wTo), (cInt, mInt), finishedOnly, _ ->
+        statsFinishedDaysOnly,
+        _shownDay,
+        dataGeneration
+    ) { (wInt, wFrom, wTo), (cInt, mInt), finishedOnly, _, generation ->
         // One day for every window, read from the clock each time they are worked out
         val today = LocalDate.now(clock)
         val (weightFrom, weightTo) = wInt.dateRange(today, wFrom, wTo)
@@ -364,7 +397,7 @@ class StatisticsViewModel(
         val lastEndedDay = today.minusDays(1)
         val mFrom = windowStart(lastEndedDay, mInt.days)
 
-        StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly, today)
+        StatsParams(wInt, weightFrom, weightTo, cInt, cFrom, today, mInt, mFrom, lastEndedDay, finishedOnly, today, generation)
     } }.distinctUntilChanged().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     /** The goal weight and the unit: the only preferences the Weight view reads, so no other one works it out again. */
@@ -423,16 +456,25 @@ class StatisticsViewModel(
         loadedWeight,
         _selectedTab,
         // Joined here, not into the figures: marking a day done neither reloads them nor changes
-        // what is saved; nor does the first log's day, which is not part of the saved figures
-        combine(preferencesRepository.observeFinishedDays().distinctUntilChanged(), firstLogDate.onStart { emit(null) }) { days, first -> days to first }
-    ) { p, figures, weight, tab, (finishedDays, firstLog) ->
-        shownStats(p, figures, weight, tab).copy(finishedDays = finishedDays, firstLogDate = firstLog)
+        // what is saved; nor does the first log's day, which is not part of the saved figures. The
+        // data's count as it is now, so figures of an older count dim at once
+        combine(markedFinishedDays, firstLogDate.onStart { emit(null) }, dataGeneration) { days, first, generation ->
+            JoinedState(days, first, generation)
+        }
+    ) { p, figures, weight, tab, joined ->
+        shownStats(p, figures, weight, tab, joined.generation).copy(finishedDays = joined.finishedDays, firstLogDate = joined.firstLog)
     }
-        .stateIn(
+        // Kept while away, as stateIn would; a data change meanwhile dims the kept figures from the first frame back
+        .stateKeptWhileAway(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = firstState()
+            stopTimeoutMs = 5000,
+            initialValue = firstState(),
+            generation = dataGeneration,
+            markStale = { it.withKeptFiguresReloading() }
         )
+
+    /** What [uiState] joins to the figures without reloading them. */
+    private class JoinedState(val finishedDays: Set<LocalDate>, val firstLog: LocalDate?, val generation: Long)
 
     /** The state before any figure has arrived, dated by the clock this ViewModel was given. */
     private fun firstState(): StatisticsUiState {
@@ -459,7 +501,7 @@ class StatisticsViewModel(
      * first-load look until it has its own), the chips as [p] chose them, and which views' figures
      * answer another request than [p].
      */
-    private fun shownStats(p: StatsParams, figures: LoadedStats?, weight: LoadedWeight?, tab: Int): StatisticsUiState {
+    private fun shownStats(p: StatsParams, figures: LoadedStats?, weight: LoadedWeight?, tab: Int, generation: Long): StatisticsUiState {
         val first = firstState()
         val w = weight?.params
         val f = figures?.params
@@ -483,14 +525,17 @@ class StatisticsViewModel(
             chosenConsistencyInterval = p.cInt,
             chosenMacroInterval = p.mInt,
             chosenFinishedDaysOnly = p.finishedOnly,
-            weightReloading = w != null && w != p.weight,
-            consistencyReloading = f != null && f.consistencyRange != p.figures.consistencyRange,
-            macroReloading = f != null && f.macroRange != p.figures.macroRange
+            // Of another range or switch, or of the data as it was before a change since
+            weightReloading = w != null && (w.range != p.weight.range || w.generation != generation),
+            consistencyReloading = f != null && (f.consistencyRange != p.figures.consistencyRange || f.generation != generation),
+            macroReloading = f != null && (f.macroRange != p.figures.macroRange || f.generation != generation)
         )
     }
 
-    /** What the Weight view's figures are worked out for. */
-    private data class WeightParams(val wInt: WeightTimeInterval, val from: LocalDate, val to: LocalDate, val today: LocalDate)
+    /** What the Weight view's figures are worked out for, and the data's count they were asked for at. */
+    private data class WeightParams(val wInt: WeightTimeInterval, val from: LocalDate, val to: LocalDate, val today: LocalDate, val generation: Long) {
+        val range get() = listOf(wInt, from, to, today)
+    }
 
     /** What the Consistency and Averages figures are worked out for. */
     private data class FiguresParams(
@@ -501,7 +546,8 @@ class StatisticsViewModel(
         val mFrom: LocalDate,
         val mTo: LocalDate,
         val finishedOnly: Boolean,
-        val today: LocalDate
+        val today: LocalDate,
+        val generation: Long
     ) {
         val consistencyRange get() = listOf(cInt, cFrom, cTo)
         val macroRange get() = listOf(mInt, mFrom, mTo, finishedOnly)
@@ -518,10 +564,11 @@ class StatisticsViewModel(
         val mFrom: LocalDate,
         val mTo: LocalDate,
         val finishedOnly: Boolean,
-        val today: LocalDate
+        val today: LocalDate,
+        val generation: Long
     ) {
-        val weight get() = WeightParams(wInt, weightFrom, weightTo, today)
-        val figures get() = FiguresParams(cInt, cFrom, cTo, mInt, mFrom, mTo, finishedOnly, today)
+        val weight get() = WeightParams(wInt, weightFrom, weightTo, today, generation)
+        val figures get() = FiguresParams(cInt, cFrom, cTo, mInt, mFrom, mTo, finishedOnly, today, generation)
     }
 
     /**
@@ -537,7 +584,7 @@ class StatisticsViewModel(
 
     /** The finished days from [from] to [to]; a mark outside them does not change this. */
     private fun finishedDaysIn(from: LocalDate, to: LocalDate): Flow<Set<LocalDate>> =
-        preferencesRepository.observeFinishedDays()
+        markedFinishedDays
             .map { days -> days.filterTo(HashSet()) { !it.isBefore(from) && !it.isAfter(to) } }
             .distinctUntilChanged()
 
@@ -606,47 +653,61 @@ class StatisticsViewModel(
      * midnight ([refreshDay]), the 28 days end on the new yesterday (audit BUG-010).
      */
     val patterns: StateFlow<PatternsUiState> = run {
-        val chosen = preferencesRepository.observeStatsFinishedDaysOnly()
-            .distinctUntilChanged()
+        val chosen = statsFinishedDaysOnly
             .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
-        val loadedPatterns: Flow<PatternsUiState?> = combine(chosen, _shownDay) { finishedOnly, _ ->
+        // The last weekday strip shown: kept while a new report's strip is on its way, so it never
+        // blinks out and back when the window is read again (audit of 8d2c60b, item 5)
+        var lastWeekdays: List<WeekdayCalories> = emptyList()
+        val loadedPatterns: Flow<KeptPatterns?> = combine(chosen, _shownDay, dataGeneration) { finishedOnly, _, generation ->
             // The day read from the clock each time, as for every other view
-            finishedOnly to LocalDate.now(clock).minusDays(1)
-        }.distinctUntilChanged().flatMapLatest { (finishedOnly, to) ->
+            Triple(finishedOnly, LocalDate.now(clock).minusDays(1), generation)
+        }.distinctUntilChanged().flatMapLatest { (finishedOnly, to, generation) ->
             val from = windowStart(to, PatternsConfig.WINDOW_DAYS)
             val countedDays: Flow<Set<LocalDate>?> = if (finishedOnly) finishedDaysIn(from, to) else flowOf(null)
             countedDays.flatMapLatest { days ->
                 // The weekday strip: the same window's day totals and targets, the same days counted.
-                // It joins the report when it comes; the report never waits for it, nor stops for it
-                val window: Flow<ConsistencyStatistics?> = getStatisticsUseCase.observeNutritionConsistency(from, to)
-                    .map<ConsistencyStatistics, ConsistencyStatistics?> { it }
+                // It joins the report when it comes; the report never waits for it, nor stops for it.
+                // Null while it is on its way; none when the window cannot be read
+                val window: Flow<List<WeekdayCalories>?> = getStatisticsUseCase.observeNutritionConsistency(from, to)
+                    .map<ConsistencyStatistics, List<WeekdayCalories>?> { weekdayCalorieAverages(it.allCells, days) }
                     .onStart { emit(null) }
-                    .catch { emit(null) }
-                combine(getStatisticsUseCase.observePatterns(from, to, days), window) { report, consistency ->
-                    PatternsUiState(
-                        finishedDaysOnly = finishedOnly,
-                        report = report,
-                        isLoading = false,
-                        weekdays = consistency?.let { weekdayCalorieAverages(it.allCells, days) }.orEmpty()
+                    .catch { emit(emptyList()) }
+                combine(getStatisticsUseCase.observePatterns(from, to, days), window) { report, weekdays ->
+                    val strip = weekdays ?: lastWeekdays
+                    lastWeekdays = strip
+                    KeptPatterns(
+                        generation,
+                        PatternsUiState(
+                            finishedDaysOnly = finishedOnly,
+                            report = report,
+                            isLoading = false,
+                            weekdays = strip
+                        )
                     )
                 }
             }
         }
             // Kept while the view is away, as Stats' other figures are: coming back shows them, not the first-load look
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-        // The switch lights as set; the report of the other setting stays, dimmed, until the new one arrives
-        combine(chosen, loadedPatterns) { finishedOnly, shown ->
-            (shown ?: PatternsUiState()).copy(
+        // The switch lights as set; the report of the other setting, or of the data before a change,
+        // stays, dimmed, until the new one arrives
+        combine(chosen, loadedPatterns, dataGeneration) { finishedOnly, shown, generation ->
+            (shown?.state ?: PatternsUiState()).copy(
                 chosenFinishedDaysOnly = finishedOnly,
-                isReloading = shown != null && shown.finishedDaysOnly != finishedOnly
+                isReloading = shown != null && (shown.state.finishedDaysOnly != finishedOnly || shown.generation != generation)
             )
         }
     }
-        .stateIn(
+        .stateKeptWhileAway(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = PatternsUiState()
+            stopTimeoutMs = 5000,
+            initialValue = PatternsUiState(),
+            generation = dataGeneration,
+            markStale = { if (it.isLoading) it else it.copy(isReloading = true) }
         )
+
+    /** A Patterns report with the data's count it was asked for at. */
+    private class KeptPatterns(val generation: Long, val state: PatternsUiState)
 
     /** Saves the Logged days / Finished days switch of Averages and Patterns: true counts finished days only. */
     fun onSetFinishedDaysOnly(finishedOnly: Boolean) {
@@ -876,15 +937,16 @@ private fun WeightStatsTab(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
-            // Dated by the ViewModel's day, not the phone's clock (audit BUG-014)
+            // Dated by the ViewModel's day, not the phone's clock (audit BUG-014): the day the weight
+            // figures were worked out on, not the other views' day
             StatsDateButton(
-                text = "From ${AppDates.day(uiState.weightFromDate, uiState.today)}",
+                text = "From ${AppDates.day(uiState.weightFromDate, uiState.weightSummary.today)}",
                 highlighted = uiState.chosenWeightInterval == WeightTimeInterval.CUSTOM,
                 onClick = { pickingFromDate = true },
                 modifier = Modifier.weight(1f)
             )
             StatsDateButton(
-                text = "To ${AppDates.day(uiState.weightToDate, uiState.today)}",
+                text = "To ${AppDates.day(uiState.weightToDate, uiState.weightSummary.today)}",
                 highlighted = uiState.chosenWeightInterval == WeightTimeInterval.CUSTOM,
                 onClick = { pickingFromDate = false },
                 modifier = Modifier.weight(1f)

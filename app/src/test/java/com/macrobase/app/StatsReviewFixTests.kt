@@ -194,8 +194,9 @@ class StatsReviewFixTests {
         val stats = source("feature/statistics/StatisticsScreen.kt")
         val button = stats.substring(stats.indexOf("private fun StatsDateButton("), stats.indexOf("/** The heatmap's cell size for a range"))
 
-        assertTrue(stats.contains("text = \"From \${AppDates.day(uiState.weightFromDate, uiState.today)}\","))
-        assertTrue(stats.contains("text = \"To \${AppDates.day(uiState.weightToDate, uiState.today)}\","))
+        // The weight figures' own day, not the other views' (review of 8d2c60b, item 6)
+        assertTrue(stats.contains("text = \"From \${AppDates.day(uiState.weightFromDate, uiState.weightSummary.today)}\","))
+        assertTrue(stats.contains("text = \"To \${AppDates.day(uiState.weightToDate, uiState.weightSummary.today)}\","))
         assertFalse(stats.contains("AppDates.day(uiState.weightFromDate)}"))
         assertTrue(button.contains("maxLines = 1,"))
         assertTrue(button.contains("overflow = TextOverflow.Ellipsis"))

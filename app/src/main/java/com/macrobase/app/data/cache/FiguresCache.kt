@@ -1,7 +1,9 @@
 package com.macrobase.app.data.cache
 
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.SharingCommand
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import com.macrobase.app.domain.model.CalendarDaySummary
 import com.macrobase.app.domain.model.ConsistencyStatistics
 import com.macrobase.app.domain.model.MacroAveragesStatistics
@@ -41,6 +43,9 @@ import java.time.LocalDate
  * start from the saved copy (if the data has not changed since) and the live figures, never from
  * a value held from before (audit BUG-009). [clearAll] lets go of every range no screen shows, for
  * a restored backup.
+ *
+ * [generation] counts the changes to the data behind the figures: a screen that kept figures while
+ * away shows them as reloading when the count has moved since, until the new ones arrive.
  */
 class FiguresCache(
     private val scope: CoroutineScope,
@@ -48,47 +53,64 @@ class FiguresCache(
     /** How many ranges and months are kept at once; the least recently asked for one is let go. */
     private val maxLive: Int = 24
 ) {
-    private class Live(val flow: SharedFlow<*>, val job: Job, val watching: Watching)
-
-    /** WhileSubscribed, remembering how many screens watch the figures, so watched ones are never let go. */
-    private class Watching(private val delegate: SharingStarted) : SharingStarted {
-        @Volatile
-        var count: StateFlow<Int>? = null
-
-        override fun command(subscriptionCount: StateFlow<Int>): Flow<SharingCommand> {
-            count = subscriptionCount
-            return delegate.command(subscriptionCount)
-        }
-
-        val isWatched: Boolean get() = (count?.value ?: 0) > 0
+    /**
+     * One range or month: its shared figures, the job they run in, and [handed], the flow
+     * [figures] hands out for it. [users] counts the collectors that hold it, from the moment one
+     * asks for it (under the lock), so it is never let go between being asked for and its sharing
+     * starting, which the shared flow's own count only shows later (audit of 8d2c60b, item 2).
+     */
+    private class Live(val flow: SharedFlow<*>, val job: Job) {
+        var handed: Flow<*> = flow
+        var users = 0
+        val isWatched: Boolean get() = users > 0
     }
+
+    private val _generation = MutableStateFlow(0L)
+
+    /**
+     * How many times the data behind the figures has changed: a diary, weight or goals change, or a
+     * restored backup ([clearAll]). Figures kept from an older count show as reloading.
+     */
+    val generation: StateFlow<Long> = _generation.asStateFlow()
+
+    private fun nextGeneration() = _generation.update { it + 1 }
 
     // Access order, so the least recently asked for range or month comes first
     private val live = LinkedHashMap<String, Live>(16, 0.75f, true)
 
     /**
      * Lets go of the least recently asked for figures no screen watches, until at most [maxLive]
-     * are kept. Watched ones are kept even past the limit, until no screen watches them.
+     * are kept. Watched ones are kept even past the limit, until no screen watches them, and so is
+     * [keep], the one just asked for.
      */
-    private fun trim() {
+    private fun trim(keep: String) {
         val entries = live.entries.iterator()
         while (live.size > maxLive && entries.hasNext()) {
             val entry = entries.next()
-            if (!entry.value.watching.isWatched) {
+            if (!entry.value.isWatched && entry.key != keep) {
                 entry.value.job.cancel()
                 entries.remove()
             }
         }
     }
 
-    /** The figures under [key]: the saved copy first, if any, then the live figures from [source]. */
+    /**
+     * The figures under [key]: the saved copy first, if any, then the live figures from [source].
+     * The flow finds its range again when it is collected, so figures asked for just before a
+     * restore let them go ([clearAll]) are worked out again, never waited on forever.
+     */
     @Suppress("UNCHECKED_CAST")
     fun <T> figures(key: String, codec: SnapshotCodec<T>, source: () -> Flow<T>): Flow<T> = synchronized(live) {
-        (live[key]?.flow as SharedFlow<T>?) ?: run {
+        liveEntry(key, codec, source).handed as Flow<T>
+    }
+
+    /** The range under [key], made when there is none. Call with the lock held. */
+    private fun <T> liveEntry(key: String, codec: SnapshotCodec<T>, source: () -> Flow<T>): Live =
+        live[key] ?: run {
             val job = SupervisorJob(scope.coroutineContext[Job])
             // Once the figures stop being kept up to date their last value is dropped with them, so
             // a screen opened later never sees figures from before a change it did not watch (BUG-009)
-            val watching = Watching(SharingStarted.WhileSubscribed(KEEP_WARM_MS, replayExpirationMillis = 0))
+            val sharing = SharingStarted.WhileSubscribed(KEEP_WARM_MS, replayExpirationMillis = 0)
             val shared = flow {
                 store?.read(key, codec)?.let { emit(it.value) }
                 // A source that fails is tried again a little later, as the rank's replay is, so
@@ -104,12 +126,23 @@ class FiguresCache(
                 )
             }
                 .distinctUntilChanged()
-                .shareIn(CoroutineScope(scope.coroutineContext + job), watching, replay = 1)
-            live[key] = Live(shared, job, watching)
-            trim()
-            shared
+                .shareIn(CoroutineScope(scope.coroutineContext + job), sharing, replay = 1)
+            val entry = Live(shared, job)
+            entry.handed = flow {
+                // Held from the moment it is asked for, so a clearAll() cannot let it go before its
+                // sharing starts; the range found now, which may be a new one since a restore
+                val held = synchronized(live) { liveEntry(key, codec, source).also { it.users++ } }
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    emitAll(held.flow as SharedFlow<T>)
+                } finally {
+                    synchronized(live) { held.users-- }
+                }
+            }
+            live[key] = entry
+            trim(keep = key)
+            entry
         }
-    }
 
     /**
      * The diary changed: the saved calendar months, consistency and averages are dropped. Figures
@@ -118,6 +151,7 @@ class FiguresCache(
      */
     fun onDiaryChanged() {
         store?.delete { key -> DIARY_KINDS.any { key.startsWith(it) } }
+        nextGeneration()
     }
 
     /** The goals changed: everything scored against them is dropped, as for a diary change. */
@@ -126,6 +160,7 @@ class FiguresCache(
     /** The weight log changed: the saved weight figures are dropped. */
     fun onWeightChanged() {
         store?.delete { key -> key.startsWith(WEIGHT_KIND) }
+        nextGeneration()
     }
 
     /**
@@ -135,15 +170,18 @@ class FiguresCache(
      * its source is watching the data and works it out again from the restore's own change, and
      * letting it go would leave that screen waiting on figures that never come.
      */
-    fun clearAll() = synchronized(live) {
-        val entries = live.entries.iterator()
-        while (entries.hasNext()) {
-            val entry = entries.next()
-            if (!entry.value.watching.isWatched) {
-                entry.value.job.cancel()
-                entries.remove()
+    fun clearAll() {
+        synchronized(live) {
+            val entries = live.entries.iterator()
+            while (entries.hasNext()) {
+                val entry = entries.next()
+                if (!entry.value.isWatched) {
+                    entry.value.job.cancel()
+                    entries.remove()
+                }
             }
         }
+        nextGeneration()
     }
 
     companion object {
@@ -189,6 +227,8 @@ class CachedStatisticsRepository(
         cache.figures(FiguresCache.weightKey(startDate, endDate), WeightStatisticsCodec) {
             inner.observeWeightStatistics(startDate, endDate)
         }
+
+    override fun observeDataGeneration(): Flow<Long> = cache.generation
 }
 
 /** The diary, with calendar months served from [cache]. Everything else goes straight to [inner]. */
@@ -201,4 +241,6 @@ class CachedDiaryRepository(
         cache.figures(FiguresCache.calendarKey(year, month), CalendarMonthCodec) {
             inner.observeMonthlyAdherence(year, month)
         }
+
+    override fun observeDataGeneration(): Flow<Long> = cache.generation
 }

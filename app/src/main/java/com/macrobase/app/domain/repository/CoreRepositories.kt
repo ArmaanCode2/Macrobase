@@ -238,4 +238,11 @@ interface StatisticsRepository {
 
     /** The day of the first diary entry with calories, or null with none: the heatmap draws the days before it as such. */
     fun observeFirstLogDate(): Flow<LocalDate?>
+
+    /**
+     * How many times the data behind the figures has changed (a diary, weight or goals change, a
+     * restored backup): figures a screen kept from an older count show as reloading until new ones
+     * arrive. A store that keeps no figures answers a count that never moves.
+     */
+    fun observeDataGeneration(): Flow<Long> = flowOf(0L)
 }

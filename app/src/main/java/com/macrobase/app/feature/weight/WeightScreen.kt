@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.weight
 
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.SharedFlow
 import androidx.compose.runtime.MutableState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -213,17 +215,24 @@ class WeightViewModel(
     }.distinctUntilChanged()
 
     /**
+     * Every weigh-in there is, read once and shared: a new range works its figures out from the
+     * weigh-ins already read instead of reading the whole table again (audit of 8d2c60b, item 4).
+     */
+    private val weightHistory: SharedFlow<List<WeightEntry>> = getWeightHistoryUseCase()
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+
+    /** The goal weight, the only preference the range's figures read. */
+    private val targetWeightKg: Flow<Double?> = preferencesRepository.observePreferences().map { it.targetWeightKg }.distinctUntilChanged()
+
+    /**
      * The range's weigh-ins, metrics and summary, from every weigh-in there is: the trend runs over
      * all of them, then the range is cut from them, so the trend is the same on every range and on
      * Stats. Worked out off the main thread, and again only when the range, the day, the weigh-ins
      * or the goal weight change: a step of the date ribbon, a chip with the same days or another
-     * preference reads and works out nothing.
+     * preference reads and works out nothing, and another range reads nothing again.
      */
     private val rangeFigures: Flow<WeightRangeFigures> = range.flatMapLatest { r ->
-        combine(
-            getWeightHistoryUseCase(),
-            preferencesRepository.observePreferences().map { it.targetWeightKg }.distinctUntilChanged()
-        ) { history, targetWeightKg ->
+        combine(weightHistory, targetWeightKg) { history, targetWeightKg ->
             val inRange = history.filter { !it.date.isBefore(r.from) && !it.date.isAfter(r.to) }.sortedBy { it.date }
             WeightRangeFigures(
                 range = r,
@@ -236,18 +245,25 @@ class WeightViewModel(
 
     /**
      * The day on the ribbon with its own weigh-in, as one pair: the weigh-in shown is always the
-     * day's, never the day before's while the new day's read is on its way (audit BUG-011).
+     * day's, never the day before's while the new day's read is on its way (audit BUG-011). Today
+     * comes with it, so the two never disagree after midnight while the range's figures are still
+     * being worked out for the new day (audit of 8d2c60b, item 6).
      */
-    private val shownDay: Flow<Pair<LocalDate, WeightEntry?>> = day.selected.flatMapLatest { date ->
-        getWeightForDateUseCase(date).map { entry -> date to entry }
-    }
+    private val shownDay: Flow<ShownDay> = combine(
+        day.selected.flatMapLatest { date -> getWeightForDateUseCase(date).map { entry -> date to entry } },
+        day.today
+    ) { (date, entry), today -> ShownDay(date, entry, today) }
+
+    private class ShownDay(val date: LocalDate, val entry: WeightEntry?, val today: LocalDate)
 
     val uiState: StateFlow<WeightUiState> = combine(
         shownDay,
         _selectedInterval,
         rangeFigures,
         preferencesRepository.observePreferences().map { it.unitSystem to it.targetWeightKg }.distinctUntilChanged()
-    ) { (selectedDate, dateEntry), interval, figures, (unitSystem, targetWeightKg) ->
+    ) { shown, interval, figures, (unitSystem, targetWeightKg) ->
+        val selectedDate = shown.date
+        val dateEntry = shown.entry
         WeightUiState(
             selectedDate = selectedDate,
             selectedInterval = interval,
@@ -260,7 +276,7 @@ class WeightViewModel(
             selectedDateWeight = dateEntry,
             isLoading = false,
             isLoaded = true,
-            today = figures.range.today,
+            today = shown.today,
             summary = figures.summary
         )
     }.stateIn(

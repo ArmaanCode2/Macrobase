@@ -199,6 +199,9 @@ class GetStatisticsUseCase(
     /** The day of the first diary entry with calories, or null with none. */
     fun observeFirstLogDate(): Flow<LocalDate?> = statisticsRepository.observeFirstLogDate()
 
+    /** How many times the data behind the figures has changed: kept figures from an older count are reloading. */
+    fun observeDataGeneration(): Flow<Long> = statisticsRepository.observeDataGeneration()
+
     suspend fun getWeightStatistics(startDate: LocalDate, endDate: LocalDate): WeightStatistics {
         return statisticsRepository.getWeightStatistics(startDate, endDate)
     }
