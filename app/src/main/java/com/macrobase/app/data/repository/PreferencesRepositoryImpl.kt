@@ -176,6 +176,11 @@ class PreferencesRepositoryImpl(
     override suspend fun getStatsFinishedDaysOnlyForBackup(): Boolean =
         store.data.map { it[Keys.STATS_FINISHED_DAYS_ONLY] ?: false }.first()
 
+    // Straight from the store: an unreadable file fails rather than reading as no switch, which a
+    // Merge would write over (audit of 13 Dec, BUG-004)
+    override suspend fun hasStoredStatsFinishedDaysOnly(): Boolean =
+        store.data.first().contains(Keys.STATS_FINISHED_DAYS_ONLY)
+
     // Read once when Stats opens; an unreadable file reads as nothing remembered (BUG-053). Not in
     // a backup: the export writes the profile field by field, and an import writes only those
     override suspend fun getStatsChoices(): Map<StatsChoice, String> {

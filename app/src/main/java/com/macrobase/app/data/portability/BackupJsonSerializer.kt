@@ -153,7 +153,8 @@ object BackupJsonSerializer {
                 loggedProtein = obj.getDouble("loggedProtein") ?: 0.0,
                 loggedCarbs = obj.getDouble("loggedCarbs") ?: 0.0,
                 loggedFat = obj.getDouble("loggedFat") ?: 0.0,
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis(),
+                // None in the file: the oldest, so a dated copy wins (audit of 13 Dec, BUG-012)
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN,
                 loggedFiber = obj.getDouble("loggedFiber"),
                 loggedSugar = obj.getDouble("loggedSugar"),
                 loggedSodium = obj.getDouble("loggedSodium"),
@@ -249,7 +250,7 @@ object BackupJsonSerializer {
                 potassiumMg = obj.getDouble("potassiumMg"),
                 calciumMg = obj.getDouble("calciumMg"),
                 ironMg = obj.getDouble("ironMg"),
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis()
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }
     }
@@ -289,7 +290,7 @@ object BackupJsonSerializer {
                 proteinPerServing = obj.getDouble("proteinPerServing") ?: 0.0,
                 carbsPerServing = obj.getDouble("carbsPerServing") ?: 0.0,
                 fatPerServing = obj.getDouble("fatPerServing") ?: 0.0,
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis()
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }
     }
@@ -320,7 +321,7 @@ object BackupJsonSerializer {
                 dateString = obj.getString("dateString") ?: "",
                 weightKg = obj.getDouble("weightKg") ?: 0.0,
                 note = obj.getString("note"),
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis()
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }
     }

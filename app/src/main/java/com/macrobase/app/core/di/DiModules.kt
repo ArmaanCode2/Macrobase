@@ -262,8 +262,9 @@ val useCaseModule = module {
     singleOf(::UpdateBasketItemUseCase)
     singleOf(::UpdateAllBasketItemsUseCase)
     singleOf(::ClearBasketUseCase)
-    singleOf(::CommitBasketUseCase)
-    singleOf(::CommitSingleBasketItemUseCase)
+    // With the food and recipe repositories, so a stale custom food or recipe is never logged (audit BUG-003)
+    single { CommitBasketUseCase(get(), get(), get(), get()) }
+    single { CommitSingleBasketItemUseCase(get(), get(), get(), get()) }
 
     // Rank
     singleOf(::GetRankProfileUseCase)

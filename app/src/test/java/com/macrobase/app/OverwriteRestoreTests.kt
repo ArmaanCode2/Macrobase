@@ -6,15 +6,21 @@ import androidx.room.RoomDatabase
 import com.macrobase.app.data.database.UserDatabase
 import com.macrobase.app.data.portability.BackupArchiveManager
 import com.macrobase.app.data.portability.BackupJsonSerializer
+import com.macrobase.app.data.provider.FoodDataProvider
 import com.macrobase.app.data.repository.FoodRepositoryImpl
 import com.macrobase.app.data.repository.GoalsRepositoryImpl
 import com.macrobase.app.data.repository.PortabilityRepositoryImpl
 import com.macrobase.app.data.repository.PreferencesRepositoryImpl
+import com.macrobase.app.data.repository.RecipeRepositoryImpl
 import com.macrobase.app.data.repository.basket.PersistentBasketRepository
 import com.macrobase.app.domain.model.BackupManifestDto
 import com.macrobase.app.domain.model.BackupRecordCountsDto
+import com.macrobase.app.domain.model.CalendarDaySummary
 import com.macrobase.app.domain.model.CustomFoodBackupDto
+import com.macrobase.app.domain.model.DailyNutritionSummary
+import com.macrobase.app.domain.model.DiaryEntry
 import com.macrobase.app.domain.model.Food
+import com.macrobase.app.domain.model.FoodSource
 import com.macrobase.app.domain.model.ImportMode
 import com.macrobase.app.domain.model.MacroBaseBackupData
 import com.macrobase.app.domain.model.MealType
@@ -25,13 +31,22 @@ import com.macrobase.app.domain.model.Serving
 import com.macrobase.app.domain.model.UserPreferences
 import com.macrobase.app.domain.model.UserPreferencesBackupDto
 import com.macrobase.app.domain.model.basket.BasketItem
+import com.macrobase.app.domain.repository.DailyMacroAggregation
+import com.macrobase.app.domain.repository.DiaryRepository
+import com.macrobase.app.domain.usecase.basket.CommitBasketUseCase
+import com.macrobase.app.domain.usecase.basket.basketItemStillNamesItsFood
 import com.macrobase.app.testutil.MutableTestClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,14 +89,18 @@ class OverwriteRestoreTests {
 
     private class Phone(
         val db: UserDatabase,
+        val goals: GoalsRepositoryImpl,
         val preferences: PreferencesRepositoryImpl,
         val basket: PersistentBasketRepository,
         val basketFile: File,
         val portability: PortabilityRepositoryImpl
     )
 
-    /** With [failingRecipeInsert], writing a recipe throws, so a restore fails half way and rolls back. */
-    private fun phone(name: String, failingRecipeInsert: Boolean = false): Phone {
+    /**
+     * With [failingRecipeInsert], writing a recipe throws, so a restore fails half way and rolls back.
+     * The basket saves on [basketScope]: Unconfined writes each change before the call returns.
+     */
+    private fun phone(name: String, failingRecipeInsert: Boolean = false, basketScope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined)): Phone {
         val context = RuntimeEnvironment.getApplication()
         val builder = Room.inMemoryDatabaseBuilder(context, UserDatabase::class.java)
             .allowMainThreadQueries()
@@ -103,9 +122,8 @@ class OverwriteRestoreTests {
             MutableTestClock(today)
         )
         val basketFile = File(tempFolder.root, "$name-basket.json")
-        // Unconfined: each change is written to the file before the call that made it returns
-        val basket = PersistentBasketRepository(basketFile, CoroutineScope(Dispatchers.Unconfined))
-        return Phone(db, preferences, basket, basketFile, PortabilityRepositoryImpl(db, goals, preferences, basketRepository = basket))
+        val basket = PersistentBasketRepository(basketFile, basketScope)
+        return Phone(db, goals, preferences, basket, basketFile, PortabilityRepositoryImpl(db, goals, preferences, basketRepository = basket))
     }
 
     private val manifest = BackupManifestDto(exportedAt = "2026-12-13T08:00:00Z", timeZone = "UTC", counts = BackupRecordCountsDto(goals = 0, preferences = 1))
@@ -165,6 +183,65 @@ class OverwriteRestoreTests {
         assertTrue(result.errorMessage, result.isSuccess)
         assertTrue(phone.basket.items.value.isEmpty())
         assertTrue(phone.basketOnDisk().isEmpty())
+    }
+
+    // The basket's file is written by a saver on another thread, after the change. A process that
+    // died before it ran brought the pre-restore basket back at the next start: the file is now
+    // emptied before the restore returns
+    @Test
+    fun overwriteEmptiesTheBasketFileEvenWhenItsSaverNeverRuns() = runBlocking {
+        val phone = phone("stalled")
+        phone.stageTwoFoods()
+        // The app after a start whose saver never gets to run
+        val stalled = PersistentBasketRepository(phone.basketFile, CoroutineScope(StandardTestDispatcher()))
+        assertEquals(2, stalled.items.value.size)
+
+        val result = PortabilityRepositoryImpl(phone.db, phone.goals, phone.preferences, basketRepository = stalled)
+            .importUserData(backup(), ImportMode.OVERWRITE)
+
+        assertTrue(result.errorMessage, result.isSuccess)
+        assertTrue(stalled.items.value.isEmpty())
+        assertTrue(phone.basketOnDisk().isEmpty())
+    }
+
+    // As the app saves it: on the IO dispatcher. Empty at once, and still empty once the saver has run
+    @Test
+    fun overwriteEmptiesTheBasketFileOnTheIoDispatcher() = runBlocking {
+        val phone = phone("io", basketScope = scope)
+        phone.stageTwoFoods()
+        withTimeout(5_000) { while (phone.basketOnDisk().size != 2) delay(10) }
+
+        val result = phone.portability.importUserData(backup(), ImportMode.OVERWRITE)
+
+        assertTrue(result.errorMessage, result.isSuccess)
+        assertTrue(phone.basketOnDisk().isEmpty())
+        delay(300)
+        assertTrue(phone.basket.items.value.isEmpty())
+        assertTrue(phone.basketOnDisk().isEmpty())
+    }
+
+    // The backstop: a basket from before the restore (its emptying could not be saved) names foods by
+    // row ids the restored foods now hold. Nothing is logged against them
+    @Test
+    fun aBasketFromBeforeAnOverwriteLogsNothingAgainstTheFoodsThatTookItsIds() = runBlocking {
+        val phone = phone("stale")
+        phone.stageTwoFoods()
+        val before = phone.basketFile.readBytes()
+        assertTrue(phone.portability.importUserData(backup(), ImportMode.OVERWRITE).isSuccess)
+        phone.basketFile.writeBytes(before)
+        val reloaded = PersistentBasketRepository(phone.basketFile, CoroutineScope(Dispatchers.Unconfined))
+        val foods = FoodRepositoryImpl(NoCatalog, phone.db.customFoodDao())
+        val recipes = RecipeRepositoryImpl(phone.db)
+        // This empty phone gave the restored bar and dal the row ids the staged foods had
+        assertEquals("Backup bar", foods.getCustomFood(FoodRepositoryImpl.CUSTOM_FOOD_ID_OFFSET + 1)?.name)
+        assertEquals("Backup dal", recipes.getRecipeById(1)?.name)
+        val diary = LoggedEntries()
+
+        val logged = CommitBasketUseCase(reloaded, diary, foods, recipes)().getOrThrow()
+
+        assertEquals(0, logged)
+        assertTrue(diary.entries.isEmpty())
+        assertTrue(reloaded.items.value.isEmpty())
     }
 
     // Merge keeps every row id this phone has, so what is staged still names the right food
@@ -300,15 +377,29 @@ class OverwriteRestoreTests {
         assertFalse(off.preferences.observeStatsFinishedDaysOnly().first())
     }
 
-    // An older backup has no switch and replaces the finished days: the switch goes back to "Logged days"
+    // A backup from before format 1.6.0 says nothing of the switch: this phone's stays as it is
     @Test
-    fun overwriteWithAnOlderBackupTurnsTheSwitchOff() = runBlocking {
-        val phone = phone("switch-old")
+    fun overwriteWithAnOlderBackupLeavesThePhonesSwitch() = runBlocking {
+        for (on in listOf(true, false)) {
+            val phone = phone("switch-old-$on")
+            phone.preferences.setStatsFinishedDaysOnly(on)
+
+            phone.portability.importUserData(backup(profile(statsFinishedDaysOnly = null)), ImportMode.OVERWRITE)
+
+            assertEquals(on, phone.preferences.observeStatsFinishedDaysOnly().first())
+        }
+    }
+
+    // The switch alone is not a saved profile, so Merge fills the profile, but never over the switch
+    @Test
+    fun mergeNeverOverwritesASwitchThePhoneHas() = runBlocking {
+        val phone = phone("merge-switch-only")
         phone.preferences.setStatsFinishedDaysOnly(true)
 
-        phone.portability.importUserData(backup(profile(statsFinishedDaysOnly = null)), ImportMode.OVERWRITE)
+        phone.portability.importUserData(backup(profile(statsFinishedDaysOnly = false)), ImportMode.MERGE)
 
-        assertFalse(phone.preferences.observeStatsFinishedDaysOnly().first())
+        assertEquals("Asha", phone.preferences.getPreferences().firstName)
+        assertTrue(phone.preferences.observeStatsFinishedDaysOnly().first())
     }
 
     // Merge fills the switch only where it fills the profile: on a phone with none saved
@@ -327,5 +418,87 @@ class OverwriteRestoreTests {
         older.preferences.setStatsFinishedDaysOnly(true)
         older.portability.importUserData(backup(profile(statsFinishedDaysOnly = null)), ImportMode.MERGE)
         assertTrue(older.preferences.observeStatsFinishedDaysOnly().first())
+    }
+}
+
+/** A catalog with no foods; the backstop never asks it. */
+private object NoCatalog : FoodDataProvider {
+    override val providerId = "none"
+    override val displayName = "none"
+    override val isLocal = true
+    override suspend fun searchFoods(query: String, limit: Int) = emptyList<Food>()
+    override suspend fun getFoodById(id: Long): Food? = null
+    override suspend fun getFoodByBarcode(barcode: String): Food? = null
+    override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
+}
+
+/** The diary entries a commit logs. */
+private class LoggedEntries : DiaryRepository {
+    val entries = mutableListOf<DiaryEntry>()
+    override fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(null)
+    override suspend fun addEntries(entries: List<DiaryEntry>) {
+        this.entries += entries
+    }
+    override suspend fun addEntry(entry: DiaryEntry): Long {
+        entries += entry
+        return entries.size.toLong()
+    }
+    override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
+    override fun observeDiaryForDate(date: LocalDate) = flowOf(DailyNutritionSummary(date = date))
+    override suspend fun getEntryById(entryId: Long): DiaryEntry? = null
+    override suspend fun updateEntry(entry: DiaryEntry) {}
+    override suspend fun deleteEntry(entryId: Long) {}
+    override suspend fun getMonthlyAdherence(year: Int, month: Int) = emptyList<CalendarDaySummary>()
+    override fun observeMonthlyAdherence(year: Int, month: Int) = flowOf(emptyList<CalendarDaySummary>())
+    override fun observeNutritionAggregations(startDate: LocalDate, endDate: LocalDate) = flowOf(emptyList<DailyMacroAggregation>())
+    override suspend fun getNutritionAggregations(startDate: LocalDate, endDate: LocalDate) = emptyList<DailyMacroAggregation>()
+}
+
+/**
+ * Audit of 13 Dec, BUG-003, the backstop: a basket item names its custom food or recipe by a row
+ * id, and keeps the food it was staged with. It is logged only while that id still holds the same
+ * food, so a stale item is never logged against another one.
+ */
+class BasketStaleFoodTests {
+
+    private val bar = Food(id = FoodRepositoryImpl.CUSTOM_FOOD_ID_OFFSET + 4, uuid = "bar-uuid", source = FoodSource.CUSTOM_USER, name = "Protein bar", isUserOwned = true, nutrition = Nutrition(200.0, 10.0, 20.0, 8.0))
+    private val dal = Recipe(id = 2L, uuid = "dal-uuid", name = "Dal").toFood()
+    private val rice = Food(id = 1_896_880_878_330_341L, uuid = "rice", name = "Rice", nutrition = Nutrition(130.0, 2.7, 28.0, 0.3))
+
+    @Test
+    fun aCustomFoodOrRecipeStillAtItsIdIsLogged() {
+        assertTrue(basketItemStillNamesItsFood(bar, "bar-uuid", "Protein bar"))
+        // Renamed since it was staged: still the same food
+        assertTrue(basketItemStillNamesItsFood(dal, "dal-uuid", "Dal tadka"))
+    }
+
+    @Test
+    fun anotherFoodAtItsIdOrNoneIsNotLogged() {
+        assertFalse(basketItemStillNamesItsFood(bar, "another-uuid", "Protein bar"))
+        assertFalse(basketItemStillNamesItsFood(dal, "another-uuid", "Dal"))
+        assertFalse(basketItemStillNamesItsFood(bar, null, null))
+    }
+
+    // A basket file written before uuids were kept: the name says whether it is the same food
+    @Test
+    fun withoutAUuidTheNameDecides() {
+        val unnamed = bar.copy(uuid = "")
+        assertTrue(basketItemStillNamesItsFood(unnamed, "bar-uuid", " protein BAR "))
+        assertFalse(basketItemStillNamesItsFood(unnamed, "bar-uuid", "Granola"))
+    }
+
+    // Home's copy to the basket stages a diary entry's own snapshot, whose uuid is the entry's. A food
+    // deleted since is logged from its snapshot, as copying it always did; another food at its id is not
+    @Test
+    fun aSnapshotIsJudgedByNameAndLoggedWhenItsFoodIsGone() {
+        val snapshot = bar.copy(uuid = "diary-entry-uuid", isSnapshot = true)
+        assertTrue(basketItemStillNamesItsFood(snapshot, null, null))
+        assertTrue(basketItemStillNamesItsFood(snapshot, "bar-uuid", "Protein bar"))
+        assertFalse(basketItemStillNamesItsFood(snapshot, "other-uuid", "Granola"))
+    }
+
+    @Test
+    fun aCatalogFoodIsNeverHeldBack() {
+        assertTrue(basketItemStillNamesItsFood(rice, null, null))
     }
 }

@@ -71,6 +71,7 @@ import com.macrobase.app.domain.model.BackupRecordCountsDto
 import com.macrobase.app.domain.model.ImportMode
 import com.macrobase.app.domain.model.ImportResult
 import com.macrobase.app.domain.model.MacroBaseBackupData
+import com.macrobase.app.domain.model.leftOutRecordsText
 import com.macrobase.app.domain.usecase.ExportUserDataUseCase
 import com.macrobase.app.domain.usecase.ImportUserDataUseCase
 import com.macrobase.app.domain.usecase.ValidateBackupUseCase
@@ -128,7 +129,8 @@ class ImportExportViewModel(
             withContext(Dispatchers.IO + NonCancellable) {
                 var writeStarted = false
                 try {
-                    val archive = ByteArrayOutputStream().also { exportUserDataUseCase.writeBackupArchive(it) }.toByteArray()
+                    var leftOut = 0
+                    val archive = ByteArrayOutputStream().also { leftOut = exportUserDataUseCase.writeBackupArchiveCountingLeftOut(it) }.toByteArray()
                     val stream = outputStreamSupplier()
                     if (stream == null) {
                         val note = discardAfterFailure(writeStarted, discardOutput, discardIfEmpty)
@@ -142,7 +144,7 @@ class ImportExportViewModel(
                     _uiState.update {
                         it.copy(
                             isExporting = false,
-                            exportSuccessMessage = "Backup exported successfully!"
+                            exportSuccessMessage = "Backup exported successfully!" + exportLeftOutNote(leftOut)
                         )
                     }
                 } catch (e: OutOfMemoryError) {
@@ -201,7 +203,9 @@ class ImportExportViewModel(
                             goals = if (data.goals != null) 1 else 0,
                             preferences = if (data.preferences != null) 1 else 0
                         ),
-                        backupData = data
+                        backupData = data,
+                        // Records the restore will leave out, named (audit of 13 Dec, BUG-007)
+                        leftOutText = leftOutRecordsText(data.leftOut)
                     )
                     _uiState.update { it.copy(isValidating = false, previewData = preview) }
                 } else {
@@ -259,6 +263,13 @@ class ImportExportViewModel(
     fun dismissResult() {
         _uiState.update { it.copy(importResult = null, exportSuccessMessage = null, exportErrorMessage = null) }
     }
+}
+
+/** What an export says of the stored records it left out, as their day cannot be written (audit of 13 Dec, BUG-007). */
+internal fun exportLeftOutNote(leftOut: Int): String = when {
+    leftOut <= 0 -> ""
+    leftOut == 1 -> " 1 record whose date cannot be read was left out."
+    else -> " $leftOut records whose dates cannot be read were left out."
 }
 
 /**
@@ -475,6 +486,10 @@ fun ImportExportScreen(
                     "Profile preferences" to preview.counts.preferences
                 )
             )
+            preview.leftOutText?.let { text ->
+                Spacer(modifier = Modifier.height(AppSpacing.md))
+                Text(text = text, style = AppTypography.Caption, color = AppColors.TextSecondary)
+            }
 
             Spacer(modifier = Modifier.height(AppSpacing.lg))
             Text(text = "Select restore mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
@@ -493,7 +508,7 @@ fun ImportExportScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                 Text(
-                    text = "This replaces all your food diary entries, custom foods, recipes, weight history and water logs with the ones in the backup.",
+                    text = "This replaces all your food diary entries, custom foods, recipes, weight history and water logs with the ones in the backup, and empties your basket.",
                     style = AppTypography.Body1,
                     color = AppColors.TextPrimary
                 )

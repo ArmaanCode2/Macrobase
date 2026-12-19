@@ -214,7 +214,7 @@ Secondary nutrients: `null` means the food did not state the value, and `0.0` me
 ## 5. Restoration Modes & Deterministic Conflict Handling
 
 ### 5.0. Records repeated in one backup (both modes)
-A backup that holds the same record twice (a custom food, recipe or diary entry with one `uuid`, or two weights on one `dateEpochDay`) restores it once: the copy with the newest `createdAt`, the later one in the file on a tie. The copies left out count as skipped. Water logs are all restored, even two with one `dateEpochDay` and `timestamp`: their table holds no such key, and logs read from a file without times all get the same one.
+A backup that holds the same record twice (a custom food, recipe or diary entry with one `uuid`, or two weights on one `dateEpochDay`) restores it once: the copy with the newest `createdAt`, the later one in the file on a tie. A copy without `createdAt` counts as the oldest, here and against this phone's copy in a Merge; restored, it is stored with the time of the restore. The copies left out count as skipped. Water logs are all restored, even two with one `dateEpochDay` and `timestamp`: their table holds no such key, and logs read from a file without times all get the same one.
 
 ### 5.1. MERGE Mode (Non-Destructive)
 - **Custom Foods**: Matched by `uuid`. If identical $\rightarrow$ skipped. If different $\rightarrow$ newer record (`createdAt`) wins. If absent $\rightarrow$ inserted.
@@ -224,7 +224,7 @@ A backup that holds the same record twice (a custom food, recipe or diary entry 
 - **Water Logs**: Matched by `(dateEpochDay, timestamp)`, since editing a log keeps its time. A log this phone already holds keeps this phone's amount, even when the backup's is newer (water logs carry no edit time); one whose amount differs counts as a conflict, and the result says how many. New logs are inserted.
 - **Goals & Preferences**: This phone's are kept when it has saved any: its current goal, strategy, any scheduled change and its profile stay, and the result says so. On a phone that has saved none, such as a fresh install, the backup fills them. Finished days and the dismissed rank notices do not count as a saved profile.
 - **Finished Days**: The backup's `finishedDays` are added to this phone's, even when this phone's profile is kept. A backup without the field leaves this phone's finished days as they are.
-- **Stats Switch**: The backup's `statsFinishedDaysOnly` is used only where the backup fills the profile (a phone that has saved none). A kept profile keeps this phone's switch, and a backup without the field leaves it as it is.
+- **Stats Switch**: The backup's `statsFinishedDaysOnly` is used only where the backup fills the profile (a phone that has saved none), and never over a switch this phone has stored (the switch alone is not a saved profile). A kept profile keeps this phone's switch, and a backup without the field leaves it as it is.
 - **Goal History**: A merge that keeps this phone's goals still takes the backup's `transitions` dated before this phone's first saved day, so imported days keep the goals they had and count in the rank. The backup's `2000-01-01` record replaces this phone's, and records from the first saved day on stay this phone's. A backup without `transitions` changes nothing, and merging the same backup again changes nothing more.
 
 ### 5.2. OVERWRITE Mode (Destructive)
@@ -233,8 +233,8 @@ A backup that holds the same record twice (a custom food, recipe or diary entry 
 - Inserts all backup records transactionally.
 - Replaces this phone's finished days with the backup's `finishedDays`. A backup without the field leaves no finished days.
 - Replaces the profile with the backup's: a `null` height or weight in the backup leaves none on this phone, never this phone's own value.
-- Sets the Stats switch to the backup's `statsFinishedDaysOnly`. A backup without the field turns it off ("Logged days"), as its finished days replace this phone's.
-- Empties the basket of foods waiting to be logged, since their food ids name custom foods and recipes the restore replaced. A restore that fails and rolls back leaves the basket as it was.
+- Sets the Stats switch to the backup's `statsFinishedDaysOnly`. A backup without the field (before format 1.6.0) leaves this phone's switch as it is.
+- Empties the basket of foods waiting to be logged, since their food ids name custom foods and recipes the restore replaced, and saves the empty basket before the restore returns. A restore that fails and rolls back leaves the basket as it was. Logging a basket never logs an item whose custom food or recipe id now holds another food, or none (a copied diary entry whose food was deleted is still logged from its snapshot).
 - **Built-in Catalog Guarantee**: `built_in_foods.db` is strictly untouched and unaffected.
 
 ---
@@ -253,7 +253,7 @@ A backup that holds the same record twice (a custom food, recipe or diary entry 
   - A backup past a limit gets "This backup is larger than MacroBase can restore."
   - Running out of memory gets "This backup is too large to open on this device." instead of a crash.
 - **Before anything is written**, validation checks the manifest, every file's checksum, that all five data files are present, and that each file holds the record count the manifest lists.
-- **Record days**: every diary, weight and water record must be on a day from 1900-01-01 to 2100-12-31 (the years the app's date picker offers, so every day the app can log). A record without `dateEpochDay` takes the day its `dateString` names. A record on no such day (none readable, or a value such as milliseconds) makes the backup damaged, and nothing is restored from it: "This backup is damaged: diary.json record 3 has no valid date." The restore checks the same before it writes anything.
+- **Record days**: a diary, weight or water record restores on its `dateEpochDay` when that day is from 1900-01-01 to 2100-12-31 (the years the app's date picker offers, so every day the app can log), or on any day its `dateString` names too. The export writes every stored day with its own `dateString`, so a day an earlier build stored outside those years still goes through this phone's backups, while a value written by mistake (milliseconds or seconds where a day belongs) matches no `dateString`. A `dateEpochDay` that is missing or outside those years gives way to a `dateString` inside them. A record on no day that passes is left out, counted as skipped, and named by file and place in the preview and the result, never by content: "Left out, as their day cannot be restored: diary.json record 3 (no readable date), weight.json record 2 (dated outside 1900 to 2100)." The rest of the backup restores. The restore checks the same before it writes anything. An export leaves out a stored row whose day cannot be written as a date at all, and says how many it left out.
 - **Restoration** runs the database step inside one Room transaction (`withTransaction`). Any error there rolls it back, so the diary is never left half restored.
 - **Goals and preferences** are written after that transaction commits. If writing them fails, the result says the records were restored but the settings were not saved.
 - **Leaving the screen does not stop a restore.** Room commits a running transaction even when its caller is cancelled, so `importUserData` runs under `NonCancellable`: the database, goals, preferences and widget refresh all finish together. While it runs, a dialog blocks Back and the header arrow, so the result is always shown.

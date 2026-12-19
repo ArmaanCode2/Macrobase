@@ -199,6 +199,12 @@ interface PreferencesRepository {
     suspend fun getStatsFinishedDaysOnlyForBackup(): Boolean = observeStatsFinishedDaysOnly().first()
 
     /**
+     * Whether the Stats switch was ever stored on this phone, set either way, so a Merge never
+     * writes a backup's over it (audit of 13 Dec, BUG-004). Fails when it cannot be read.
+     */
+    suspend fun hasStoredStatsFinishedDaysOnly(): Boolean = false
+
+    /**
      * Stats' view and ranges as last left, each by name; a choice never made is absent. View state:
      * not part of the profile, not in a backup, and left as it is by an import.
      */

@@ -12,6 +12,7 @@ import com.macrobase.app.data.portability.BackupArchiveManager
 import com.macrobase.app.data.portability.BackupDays
 import com.macrobase.app.data.portability.withoutRepeatedRecords
 import com.macrobase.app.core.util.briefErrorText
+import com.macrobase.app.data.portability.storedCreatedAt
 import com.macrobase.app.domain.model.BackupCompatibilityDto
 import com.macrobase.app.domain.model.BackupManifestDto
 import com.macrobase.app.domain.model.BackupRecordCountsDto
@@ -20,6 +21,7 @@ import com.macrobase.app.domain.model.CustomFoodBackupDto
 import com.macrobase.app.domain.model.DiaryEntryBackupDto
 import com.macrobase.app.domain.model.ImportMode
 import com.macrobase.app.domain.model.ImportResult
+import com.macrobase.app.domain.model.LeftOutBackupRecord
 import com.macrobase.app.domain.model.MacroBaseBackupData
 import com.macrobase.app.domain.model.Recipe
 import com.macrobase.app.domain.model.RecipeBackupDto
@@ -28,6 +30,7 @@ import com.macrobase.app.domain.model.UserPreferences
 import com.macrobase.app.domain.model.UserPreferencesBackupDto
 import com.macrobase.app.domain.model.WaterLogBackupDto
 import com.macrobase.app.domain.model.WeightEntryBackupDto
+import com.macrobase.app.domain.model.leftOutRecordsText
 import com.macrobase.app.domain.repository.GoalsRepository
 import com.macrobase.app.domain.repository.PortabilityRepository
 import com.macrobase.app.domain.repository.PreferencesRepository
@@ -52,11 +55,18 @@ class PortabilityRepositoryImpl(
 ) : PortabilityRepository {
 
     override suspend fun exportAllUserData(): MacroBaseBackupData = withContext(Dispatchers.IO) {
-        val diaryEntities = userDatabase.diaryDao().getAllEntries()
+        // A stored day LocalDate cannot hold (imported by an earlier build: milliseconds written as a
+        // day) made every export fail. Such a row is left out and counted (audit of 13 Dec, BUG-007);
+        // every other day goes out with its own dateString, which a restore always accepts
+        val leftOut = mutableListOf<LeftOutBackupRecord>()
+        fun <T> writable(file: String, rows: List<T>, day: (T) -> Long): List<T> = rows.filterIndexed { index, row ->
+            BackupDays.isDate(day(row)).also { if (!it) leftOut += LeftOutBackupRecord(file, index + 1, datedOutsideRange = false) }
+        }
+        val diaryEntities = writable(PortabilityConfig.FILE_DIARY, userDatabase.diaryDao().getAllEntries()) { it.dateEpochDay }
         val customFoodEntities = userDatabase.customFoodDao().getAllCustomFoods()
         val recipeEntities = userDatabase.recipeDao().getAllRecipes()
-        val weightEntities = userDatabase.weightDao().getAllWeightEntriesList()
-        val waterEntities = userDatabase.waterDao().getAllWaterLogsList()
+        val weightEntities = writable(PortabilityConfig.FILE_WEIGHT, userDatabase.weightDao().getAllWeightEntriesList()) { it.dateEpochDay }
+        val waterEntities = writable(PortabilityConfig.FILE_WATER, userDatabase.waterDao().getAllWaterLogsList()) { it.dateEpochDay }
         val currentPrefs = preferencesRepository.getPreferencesForBackup()
 
         val customFoodsByRowId = customFoodEntities.associateBy { it.id }
@@ -201,13 +211,20 @@ class PortabilityRepositoryImpl(
             weightEntries = weightDtos,
             waterEntries = waterDtos,
             goals = goalDto,
-            preferences = prefsDto
+            preferences = prefsDto,
+            leftOut = leftOut
         )
     }
 
-    override suspend fun writeBackupArchive(outputStream: OutputStream) = withContext(Dispatchers.IO) {
+    override suspend fun writeBackupArchive(outputStream: OutputStream) {
+        writeBackupArchiveCountingLeftOut(outputStream)
+    }
+
+    // How many stored records the archive left out, for the export's message (audit of 13 Dec, BUG-007)
+    override suspend fun writeBackupArchiveCountingLeftOut(outputStream: OutputStream): Int = withContext(Dispatchers.IO) {
         val data = exportAllUserData()
         BackupArchiveManager.createBackupArchive(data, outputStream)
+        data.leftOut.size
     }
 
     override suspend fun validateBackupArchive(inputStream: InputStream): BackupValidationResult = withContext(Dispatchers.IO) {
@@ -217,17 +234,17 @@ class PortabilityRepositoryImpl(
     // Not tied to the screen: Room commits a running transaction even when its caller is cancelled,
     // so leaving mid-restore would otherwise keep the records and skip the goals and profile (BUG-010)
     override suspend fun importUserData(backupData: MacroBaseBackupData, mode: ImportMode): ImportResult = withContext(Dispatchers.IO + NonCancellable) {
-        // A record on a day this app cannot read back would break every later export: refused
-        // before anything is written, whatever built the records (audit of 13 Dec, BUG-007)
-        BackupDays.problemWith(backupData)?.let { problem ->
-            return@withContext ImportResult(isSuccess = false, mode = mode, errorMessage = problem)
-        }
+        // A record on a day that does not restore would break every later export. It is left out
+        // before anything is written, whatever built the records, counted as skipped and named in
+        // the result; one such record used to refuse the whole restore (audit of 13 Dec, BUG-007)
+        val dated = BackupDays.withRestorableDays(backupData)
+        val leftOutNote = leftOutRecordsText(dated.leftOut)?.let { " $it" } ?: ""
         // One of each record: a copy in the same file counted twice and replaced the other,
         // whatever its createdAt. Copies left out count as skipped (audit of 13 Dec, BUG-012)
-        val (records, repeated) = withoutRepeatedRecords(backupData)
+        val (records, repeated) = withoutRepeatedRecords(dated)
         val result = try {
             var imported = 0
-            var skipped = repeated
+            var skipped = repeated + dated.leftOut.size
             var updated = 0
             var conflicts = 0
 
@@ -269,9 +286,9 @@ class PortabilityRepositoryImpl(
 
                 // The staged foods name custom foods and recipes by the row ids just replaced: one
                 // logged now would point at nothing, or at another food that took its id. Emptied
-                // as soon as the transaction has committed, whatever the settings do next; a restore
-                // that rolled back never gets here (audit of 13 Dec, BUG-003)
-                basketRepository?.clearBasket()
+                // as soon as the transaction has committed, whatever the settings do next, and saved
+                // before going on; a restore that rolled back never gets here (audit of 13 Dec, BUG-003)
+                val basketNote = emptyingBasket()
 
                 // Restore Goals & Preferences as they were in the backup; a restore is not a
                 // strategy change, so nothing is scheduled for tomorrow (BUG-016)
@@ -285,9 +302,9 @@ class PortabilityRepositoryImpl(
                         // weight the backup does not have is none, not this phone's (audit of 13 Dec,
                         // BUG-004). Every backup format writes all three, null when not set
                         preferencesRepository.updatePreferences(p.toPreferences(UserPreferences()))
-                        // The Stats switch as the backup had it; one from before format 1.6.0 has
-                        // none, and its finished days replace this phone's, so it goes back to off
-                        preferencesRepository.setStatsFinishedDaysOnly(p.statsFinishedDaysOnly ?: false)
+                        // The Stats switch as the backup had it; one from before format 1.6.0 says
+                        // nothing of it, so this phone's stays as it is (audit of 13 Dec, BUG-004)
+                        p.statsFinishedDaysOnly?.let { preferencesRepository.setStatsFinishedDaysOnly(it) }
                         imported++
                     }
                     // The backup's finished days in place of this phone's; a backup from before
@@ -302,7 +319,7 @@ class PortabilityRepositoryImpl(
                     recordsSkipped = skipped,
                     recordsUpdated = 0,
                     conflictsResolved = 0,
-                    message = "Successfully restored $imported records in Overwrite mode.$settingsNote"
+                    message = "Successfully restored $imported records in Overwrite mode.$leftOutNote$basketNote$settingsNote"
                 )
             } else {
                 // MERGE Mode: Non-destructive resolution
@@ -441,8 +458,9 @@ class PortabilityRepositoryImpl(
                             skipped++
                         } else {
                             preferencesRepository.updatePreferences(p.toPreferences(preferencesRepository.getPreferences()))
-                            // With the profile it fills, never over a kept one (audit of 13 Dec, BUG-004)
-                            p.statsFinishedDaysOnly?.let { preferencesRepository.setStatsFinishedDaysOnly(it) }
+                            // With the profile it fills, never over a kept one, and never over a switch
+                            // this phone has: the switch alone is not a saved profile (audit of 13 Dec, BUG-004)
+                            p.statsFinishedDaysOnly?.let { if (!phoneHasStatsSwitch()) preferencesRepository.setStatsFinishedDaysOnly(it) }
                             imported++
                         }
                     }
@@ -468,7 +486,7 @@ class PortabilityRepositoryImpl(
                     conflictsResolved = conflicts,
                     // Records both sides hold where this phone's version was kept (BUG-047)
                     message = "Merge complete: $imported imported, $updated updated, $skipped skipped." +
-                        (if (conflicts > 0) " $conflicts kept this phone's version." else "") + "$keptNote$settingsNote"
+                        (if (conflicts > 0) " $conflicts kept this phone's version." else "") + "$keptNote$leftOutNote$settingsNote"
                 )
             }
         } catch (e: OutOfMemoryError) {
@@ -505,6 +523,30 @@ class PortabilityRepositoryImpl(
     } catch (e: OutOfMemoryError) {
         // The records are already committed, so this must not be reported as a failed restore
         " Your records were restored, but your goals and profile could not be saved (out of memory)."
+    }
+
+    /**
+     * Empties the basket and returns once that is saved, so a process ended right after the restore
+     * cannot bring the old basket back at the next start (audit of 13 Dec, BUG-003). The records are
+     * committed by now, so a failure is a note in the result, never a failed restore; the basket's
+     * commit still logs no stale custom food or recipe.
+     */
+    private suspend fun emptyingBasket(): String = try {
+        basketRepository?.clearBasketDurably()
+        ""
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        " Your basket could not be emptied (${briefErrorText(e, "storage error")}): check it before logging."
+    }
+
+    /** Whether this phone has the Stats switch stored; taken as yes when that cannot be read, so Merge writes nothing over it. */
+    private suspend fun phoneHasStatsSwitch(): Boolean = try {
+        preferencesRepository.hasStoredStatsFinishedDaysOnly()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        true
     }
 
     // Helper Entity Converters
@@ -555,7 +597,7 @@ class PortabilityRepositoryImpl(
         potassiumMg = potassiumMg,
         calciumMg = calciumMg,
         ironMg = ironMg,
-        createdAt = createdAt
+        createdAt = storedCreatedAt(createdAt, System.currentTimeMillis())
     )
 
     private fun RecipeBackupDto.toEntity(existingId: Long = 0L) = RecipeEntity(
@@ -568,7 +610,7 @@ class PortabilityRepositoryImpl(
         proteinPerServing = proteinPerServing,
         carbsPerServing = carbsPerServing,
         fatPerServing = fatPerServing,
-        createdAt = createdAt
+        createdAt = storedCreatedAt(createdAt, System.currentTimeMillis())
     )
 
     private fun DiaryEntryBackupDto.toEntity(resolvedFoodId: Long = foodId) = DiaryEntryEntity(
@@ -592,7 +634,7 @@ class PortabilityRepositoryImpl(
         loggedSaturatedFat = loggedSaturatedFat,
         loggedTransFat = loggedTransFat,
         loggedCholesterol = loggedCholesterol,
-        createdAt = createdAt
+        createdAt = storedCreatedAt(createdAt, System.currentTimeMillis())
     )
 
     /**
@@ -636,7 +678,7 @@ class PortabilityRepositoryImpl(
         dateEpochDay = dateEpochDay,
         weightKg = weightKg,
         note = note,
-        createdAt = createdAt
+        createdAt = storedCreatedAt(createdAt, System.currentTimeMillis())
     )
 
     private fun WaterLogBackupDto.toEntity() = WaterLogEntity(
