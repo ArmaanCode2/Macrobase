@@ -50,8 +50,43 @@ class NutritionLabelParser {
     companion object {
         const val KJ_TO_KCAL_FACTOR = 4.184
         const val MAX_KCAL_PER_100G = 900.0
-        /** A nutrient's name in a lower-case line, as a whole word ("fat", not "fatty"); "500kj" counts. */
-        private val NUTRIENT_WORD = Regex("""(?<![a-z])(?:fats?|proteins?|carb[a-z]*|sugars?|fib(?:er|re)s?|salt|sodium|cholesterol|saturate[sd]?|trans|energy|kcal|kj|calories?)(?![a-z])""")
+        /**
+         * A serving's weight in grams: a whole number, never the end of another ("2x15g", or the "5 g"
+         * of "12,5 g"), and a decimal comma has one or two digits, so "1,000 g" is never 1 g.
+         */
+        private val SERVING_GRAMS: Pattern =
+            Pattern.compile("""(?<![0-9A-Za-z])(?<![0-9][.,])([0-9]+(?:\.[0-9]+|,[0-9]{1,2})?)\s*(?:g|gm|gms|grams)\b""", Pattern.CASE_INSENSITIVE)
+
+        /** A parser's [servingNutrientEnd], built once; the table detector reads serving lines with it too. */
+        private val SERVING_NUTRIENT_END: Regex by lazy { NutritionLabelParser().servingNutrientEnd }
+
+        private val COMBINING_MARKS = Regex("""\p{Mn}+""")
+
+        /**
+         * Whether a gram figure printed after [prefix] (the line's text before it) is a nutrient's,
+         * not the serving's weight: a nutrient's word, in any language the parser reads, ends the text
+         * before it, maybe with "per serving" or "pro Portion" between ("Amount per serving: Fat 8g",
+         * "Protein per serving 24 g", "Fett pro Portion 8 g"). A word inside the serving's description
+         * does not count: "Serving Size: 1 Protein Bar (60g)" is the bar's weight (review of the audit
+         * of 13 Dec, BUG-002). Accents are dropped first, as the word lists have none.
+         */
+        internal fun gramsFollowANutrient(prefix: String): Boolean {
+            val folded = java.text.Normalizer.normalize(prefix, java.text.Normalizer.Form.NFD).replace(COMBINING_MARKS, "")
+            return SERVING_NUTRIENT_END.containsMatchIn(folded.lowercase(Locale.ROOT))
+        }
+
+        /**
+         * The serving weight in grams on a serving line [text]: its first gram figure from [from] on,
+         * unless that figure is a nutrient's ([gramsFollowANutrient]). For "Serving Size: 1 Protein
+         * Bar (60g)" and "Serving size (protein bar) 45 g", whose weight follows words a serving
+         * pattern does not read.
+         */
+        internal fun servingGramsAfter(text: String, from: Int): Double? {
+            val m = SERVING_GRAMS.matcher(text)
+            if (from !in 0..text.length || !m.find(from)) return null
+            if (gramsFollowANutrient(text.substring(0, m.start()))) return null
+            return NutritionDigitCorrector.parseDecimal(m.group(1), "g")?.takeIf { it > 0.0 }
+        }
         const val SALT_TO_SODIUM_FACTOR = 2.54 // 1g Salt ≈ 393.4mg Sodium (Salt / 2.54)
     }
 
@@ -960,9 +995,7 @@ class NutritionLabelParser {
         }
 
         if (grams == null) {
-            // A whole number, never the end of another ("2x15g", or the "5 g" of "12,5 g"), and a
-            // decimal comma has one or two digits, so "1,000 g" is never 1 g
-            val gramPattern = Pattern.compile("""(?<![0-9A-Za-z])(?<![0-9][.,])([0-9]+(?:\.[0-9]+|,[0-9]{1,2})?)\s*(?:g|gm|gms|grams)\b""", Pattern.CASE_INSENSITIVE)
+            val gramPattern = SERVING_GRAMS
             for (line in lines) {
                 val t = line.text.lowercase(Locale.ROOT)
                 if ((t.contains("serving") || t.contains("serve") || t.contains("portion")) &&
@@ -970,10 +1003,12 @@ class NutritionLabelParser {
                 ) {
                     val m = gramPattern.matcher(line.text)
                     while (m.find()) {
-                        // After a nutrient's name the grams are that nutrient's: "Amount per serving:
-                        // Fat 8g" or "Protein per serving 24 g" says nothing of the serving's weight,
-                        // and no later figure on the line can (audit of 13 Dec, BUG-002)
-                        if (NUTRIENT_WORD.containsMatchIn(line.text.substring(0, m.start()).lowercase(Locale.ROOT))) break
+                        // Right after a nutrient's name the grams are that nutrient's: "Amount per
+                        // serving: Fat 8g", "Protein per serving 24 g" or "Fett pro Portion 8 g" says
+                        // nothing of the serving's weight, and no later figure on the line can (audit of
+                        // 13 Dec, BUG-002). A nutrient's word in the serving's description does not
+                        // count: "Serving Size: 1 Protein Bar (60g)" is the bar's 60 g
+                        if (gramsFollowANutrient(line.text.substring(0, m.start()))) break
                         val gVal = servingNumber(m.group(1))
                         // Ignore 100g if it appears next to "per 100" or is the 100g column header
                         if (gVal == 100.0 && (t.contains("100g") || t.contains("100 g") || t.contains("100gm") || t.contains("per 100"))) {
@@ -1714,12 +1749,27 @@ class NutritionLabelParser {
             """\bper\s*100\s*(?:g|gm|ml)\b|\bamount\s+per\s+serving\b|\btypical\s+(?:values?|composition)\b|\bserving\s+size\b"""
     )
 
-    /** Any nutrient's word, longest first; "includes" opens the added sugars of a US label. */
-    private val ALL_NUTRIENT_WORDS: Regex = (
+    /** Every nutrient's word of every language the parser reads. */
+    private val NUTRIENT_WORDS: List<String> =
         ENERGY_PATTERNS + PROTEIN_PATTERNS + CARBS_PATTERNS + FAT_PATTERNS + SAT_FAT_PATTERNS + TRANS_FAT_PATTERNS +
             CHOLESTEROL_PATTERNS + FIBER_PATTERNS + SUGAR_PATTERNS + ADDED_SUGAR_PATTERNS.filterNot { it.contains(".*") } +
-            SODIUM_PATTERNS + SALT_PATTERNS + POTASSIUM_PATTERNS + CALCIUM_PATTERNS + IRON_PATTERNS + "includes"
-        ).sortedByDescending { it.length }.let { words -> Regex(words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""")) }
+            SODIUM_PATTERNS + SALT_PATTERNS + POTASSIUM_PATTERNS + CALCIUM_PATTERNS + IRON_PATTERNS
+
+    /** Any nutrient's word, longest first; "includes" opens the added sugars of a US label. */
+    private val ALL_NUTRIENT_WORDS: Regex = (NUTRIENT_WORDS + "includes")
+        .sortedByDescending { it.length }.let { words -> Regex(words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""")) }
+
+    /**
+     * A nutrient's word ending a line's text, maybe followed by "per serving" in a language the
+     * parser reads ("pro Portion", "par portion", "je Portion"): [ALL_NUTRIENT_WORDS] without
+     * "includes", anchored to the end (see [gramsFollowANutrient]).
+     */
+    internal val servingNutrientEnd: Regex = NUTRIENT_WORDS.sortedByDescending { it.length }.let { words ->
+        Regex(
+            words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""") +
+                """[\s:]*(?:\(?\s*(?:per|pro|par|pour|por|je)\s+(?:serv\w*|portion\w*|porci\w*)\s*\)?[\s:]*)?$"""
+        )
+    }
 
     /** [ocr] with every line and word through [normalizeOcrMisreads]; the full text stays as read, for review. */
     private fun withCorrectedWords(ocr: OcrResult): OcrResult = ocr.copy(

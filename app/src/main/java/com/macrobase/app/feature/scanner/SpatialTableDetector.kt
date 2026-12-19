@@ -272,6 +272,19 @@ class SpatialTableDetector {
                     unit = ServingUnit.GRAMS
                     desc = text.trim()
                     break
+                } else {
+                    // "Serving Size: 1 Protein Bar (60g)", "Serving size (protein bar) 45 g": the weight
+                    // follows words the pattern does not read, and the parser's own reading of the line
+                    // never reached this table's column check. A nutrient's grams are never it (review
+                    // of the audit of 13 Dec, BUG-002)
+                    val weight = NutritionLabelParser.servingGramsAfter(text, matcher.start())
+                    if (weight != null) {
+                        size = q1 ?: 1.0
+                        grams = weight
+                        unit = ServingUnit.GRAMS
+                        desc = text.trim()
+                        break
+                    }
                 }
             }
         }

@@ -581,6 +581,127 @@ class NutritionLabelParserUnitTests {
         assertEquals(430.2, draft.calories!!.value, 0.5)
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Review of the BUG-002 fix: a serving line whose description holds a nutrient's word keeps its
+    // weight, and the guard knows the parser's other languages
+    // ---------------------------------------------------------------------------------------
+
+    /** A label whose serving line is [servingLine], with its values per serving. */
+    private fun labelServedAs(servingLine: String) = """
+        Nutrition Facts
+        $servingLine
+        Energy 210 kcal
+        Protein 20 g
+        Carbohydrate 22 g
+        Total Fat 7 g
+    """.trimIndent()
+
+    // The guard used to cut at any nutrient's word before the figure, so "Protein Bar" lost its 60 g
+    // and the values could not be turned into per 100 g
+    @Test
+    fun aServingDescribedWithANutrientsWordKeepsItsWeight() {
+        val draft = parser.parseText(labelServedAs("Serving Size: 1 Protein Bar (60g)"))
+
+        assertEquals(60.0, draft.servingGrams ?: 0.0, 0.01)
+        // 22 g in a 60 g serving is 36.7 g per 100 g, and 7 g is 11.7 g
+        assertEquals(36.7, draft.carbs!!.value, 0.1)
+        assertEquals(11.7, draft.fat!!.value, 0.1)
+    }
+
+    @Test
+    fun everyServingDescriptionWithANutrientsWordKeepsItsWeight() {
+        val cases = mapOf(
+            "Serving size (protein bar) 45 g" to 45.0,
+            "Serving size: 2 Energy Balls (40 g)" to 40.0,
+            "Serving size: 1 Sugar Free Bar (40 g)" to 40.0,
+            "Serving size: 3 Fat-free crackers (30g)" to 30.0,
+            "Serving size: 1 Salt & Vinegar pack (25 g)" to 25.0,
+            "Per serving: Carbonara (300g)" to 300.0
+        )
+        for ((line, grams) in cases) {
+            assertEquals(line, grams, parser.parseText(labelServedAs(line)).servingGrams ?: 0.0, 0.01)
+        }
+    }
+
+    // A nutrient's word right before the figure still means the figure is the nutrient's
+    @Test
+    fun aNutrientNamedRightBeforeItsGramsIsStillNotTheServing() {
+        for (line in listOf("Amount per serving: Fat 8g", "Protein per serving 24 g", "Protein (per serving) 24 g", "Sugars: 12 g per serving")) {
+            assertNull(line, parser.parseText(labelServedAs(line)).servingGrams)
+        }
+    }
+
+    // The guard used to know only English words: "Fett pro Portion 8 g" became an 8 g serving (x12.5)
+    @Test
+    fun aNutrientInAnotherLanguageIsNotTheServing() {
+        val lines = listOf(
+            "Fett pro Portion 8 g",
+            "Eiweiss pro Portion 24 g",
+            "Matieres grasses par portion 8 g",
+            "Mati\u00e8res grasses par portion 8 g",
+            "Kohlenhydrate je Portion 30 g"
+        )
+        for (line in lines) {
+            val draft = parser.parseText(
+                """
+                Naehrwerte
+                $line
+                Energie 150 kcal
+                """.trimIndent()
+            )
+            assertNull(line, draft.servingGrams)
+        }
+    }
+
+    // In another language a serving weight before the nutrients still counts
+    @Test
+    fun aServingWeightInAnotherLanguageStillCounts() {
+        val draft = parser.parseText(
+            """
+            Naehrwerte
+            Pro Portion 30 g: Fett 8 g
+            Energie 150 kcal
+            """.trimIndent()
+        )
+
+        assertEquals(30.0, draft.servingGrams ?: 0.0, 0.01)
+    }
+
+    /** The table detector reads the serving from [servingLine] above a two-column table. */
+    private fun tableServedAs(servingLine: String): OcrResult {
+        val lines = listOf(
+            makeLine("NUTRITION INFORMATION", 50, 20, 600, 50),
+            makeLine(servingLine, 50, 60, 600, 90),
+            makeLine("Nutrients Per 100g Per Serving", 50, 100, 650, 130),
+            makeLine("Energy 350 kcal 210 kcal", 50, 140, 650, 170),
+            makeLine("Protein 33.3 g 20.0 g", 50, 180, 650, 210),
+            makeLine("Carbohydrates 36.7 g 22.0 g", 50, 220, 650, 250),
+            makeLine("Total Fat 11.7 g 7.0 g", 50, 260, 650, 290)
+        )
+        return OcrResult(fullText = lines.joinToString("\n") { it.text }, blocks = emptyList(), lines = lines)
+    }
+
+    // The camera path's table detector had the same serving pattern and no reading of these lines at
+    // all; its serving weight drives its own column check
+    @Test
+    fun theTableDetectorReadsAServingDescribedWithANutrientsWord() {
+        val cases = mapOf(
+            "Serving Size: 1 Protein Bar (60g)" to 60.0,
+            "Serving size (protein bar) 45 g" to 45.0,
+            "Serving size: 2 Energy Balls (40 g)" to 40.0
+        )
+        for ((line, grams) in cases) {
+            assertEquals(line, grams, SpatialTableDetector().detectAndReconstruct(tableServedAs(line)).servingMassG ?: 0.0, 0.01)
+        }
+    }
+
+    @Test
+    fun theTableDetectorTakesNoNutrientsGramsForTheServing() {
+        for (line in listOf("Serving size: Protein 24 g", "Serving size: Fett 8 g")) {
+            assertNull(line, SpatialTableDetector().detectAndReconstruct(tableServedAs(line)).servingMassG)
+        }
+    }
+
     private fun makeLine(text: String, left: Int, top: Int, right: Int, bottom: Int): OcrLine {
         val words = Regex("\\S+").findAll(text).toList()
         val charWidth = (right - left).toFloat() / text.length.coerceAtLeast(1)
