@@ -48,10 +48,16 @@ sealed interface PatternFinding {
     }
 }
 
-/** The patterns of a window: how many days counted, and what stands out, largest first. */
+/**
+ * The patterns of a window: how many days counted, and what stands out, largest first. With the
+ * findings, the counted days of each weekday ([weekdayDays]) and the counted days each meal was
+ * logged on ([mealDays]): the days a finding rests on.
+ */
 data class PatternsReport(
     val countedDays: Int,
-    val findings: List<PatternFinding>
+    val findings: List<PatternFinding>,
+    val weekdayDays: Map<DayOfWeek, Int> = emptyMap(),
+    val mealDays: Map<MealType, Int> = emptyMap()
 ) {
     /** Counted days still missing before any finding shows. */
     val daysNeeded: Int get() = (PatternsConfig.MIN_COUNTED_DAYS - countedDays).coerceAtLeast(0)
@@ -79,7 +85,12 @@ fun findPatterns(entries: List<LoggedMealNutrients>, finishedDays: Set<LocalDate
         sugarPeakWeekday(foods),
         sodiumPeakMeal(foods)
     ).sortedByDescending { it.effect }.take(PatternsConfig.MAX_FINDINGS)
-    return PatternsReport(days.size, findings)
+    return PatternsReport(
+        countedDays = days.size,
+        findings = findings,
+        weekdayDays = days.keys.groupingBy { it.dayOfWeek }.eachCount(),
+        mealDays = foods.groupBy { it.mealType }.mapValues { (_, mealFoods) -> mealFoods.map { it.date }.distinct().size }
+    )
 }
 
 /** Each meal's protein per day it was logged, averaged, over meals logged on enough days. */

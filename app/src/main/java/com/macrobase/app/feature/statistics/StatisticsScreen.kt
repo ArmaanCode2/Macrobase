@@ -521,9 +521,20 @@ class StatisticsViewModel(
             val to = LocalDate.now(clock).minusDays(1)
             val from = windowStart(to, PatternsConfig.WINDOW_DAYS)
             val countedDays: Flow<Set<LocalDate>?> = if (finishedOnly) finishedDaysIn(from, to) else flowOf(null)
-            countedDays
-                .flatMapLatest { days -> getStatisticsUseCase.observePatterns(from, to, days) }
-                .map { report -> PatternsUiState(finishedDaysOnly = finishedOnly, report = report, isLoading = false) }
+            countedDays.flatMapLatest { days ->
+                // The weekday strip: the same window's day totals and targets, the same days counted
+                combine(
+                    getStatisticsUseCase.observePatterns(from, to, days),
+                    getStatisticsUseCase.observeNutritionConsistency(from, to)
+                ) { report, window ->
+                    PatternsUiState(
+                        finishedDaysOnly = finishedOnly,
+                        report = report,
+                        isLoading = false,
+                        weekdays = weekdayCalorieAverages(window.allCells, days)
+                    )
+                }
+            }
         }
         // The switch lights as set; the report of the other setting stays, dimmed, until the new one arrives
         combine(chosen, loadedPatterns.onStart { emit(null) }) { finishedOnly, shown ->
