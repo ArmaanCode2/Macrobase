@@ -1,5 +1,12 @@
 package com.macrobase.app.feature.calendar
 
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import com.macrobase.app.domain.repository.PreferencesRepository
@@ -92,8 +99,9 @@ data class CalendarDayCellModel(
     /** Marked "Done logging" on Home: a small mark in its corner. Joined in the ViewModel, not saved with the month. */
     val isFinished: Boolean = false,
     /**
-     * A day of the month before the first diary entry ever: there was nothing to miss yet, so it is
-     * neither counted nor drawn as missed. Worked out in the ViewModel, not saved with the month.
+     * A day of the month before the first diary entry with calories: there was nothing to miss yet,
+     * so it is neither counted nor drawn as missed, but has a faint dashed outline of its own.
+     * Worked out in the ViewModel, not saved with the month.
      */
     val isBeforeFirstLog: Boolean = false
 )
@@ -165,9 +173,9 @@ fun onTargetRuleText(): String {
 }
 
 /**
- * The day the calendar starts counting from: the first diary entry ever ([firstEntry]), or an
- * earlier day of [month] with calories logged, which the two reads can show for a moment while a
- * new entry lands. Null when nothing was ever logged.
+ * The day the calendar starts counting from: the first diary entry with calories ([firstEntry]),
+ * or an earlier day of [month] with calories logged, which the two reads can show for a moment
+ * while a new entry lands. Null when nothing with calories was ever logged.
  */
 internal fun calendarFirstLogDay(firstEntry: LocalDate?, month: List<CalendarDaySummary>): LocalDate? =
     (listOfNotNull(firstEntry) + month.filter { it.loggedCalories > 0.0 }.map { it.date }).minOrNull()
@@ -186,6 +194,22 @@ internal fun calendarDayCounts(day: LocalDate, today: LocalDate, calories: Doubl
 /** The cells with each day marked "Done logging" on Home flagged, as [finishedDays] holds them. */
 internal fun withFinishedDays(cells: List<CalendarDayCellModel>, finishedDays: Set<LocalDate>): List<CalendarDayCellModel> =
     if (finishedDays.isEmpty() && cells.none { it.isFinished }) cells else cells.map { it.copy(isFinished = it.date in finishedDays) }
+
+/**
+ * Whether the days drawn are of the month the header names: after an arrow or a swipe the header
+ * names the month asked for ([chosenMonth]) at once, while the days and the summary are still the
+ * month before's, dimmed, until the new month's arrive. Until then a tap on a day opens nothing:
+ * "15" under "January" would open 15 December.
+ */
+internal fun calendarShowsChosenMonth(chosenMonth: YearMonth?, shownMonth: YearMonth): Boolean =
+    chosenMonth == null || chosenMonth == shownMonth
+
+/**
+ * Whether [cell] has the faint dashed outline of a day before the first log: a day of the month
+ * shown, before the first diary entry with calories, so neither missed nor still to come.
+ */
+internal fun calendarCellIsBeforeFirstLog(cell: CalendarDayCellModel): Boolean =
+    cell.isCurrentMonth && !cell.isPlaceholder && cell.isBeforeFirstLog
 
 /** The "Days on target" tile's value; a dash until the month has loaded, never "0%". */
 internal fun calendarOnTargetText(greenPercentage: Int, loaded: Boolean): String = if (loaded) "$greenPercentage%" else "-"
@@ -411,6 +435,7 @@ fun FoodLoggingCalendar(
         Spacer(modifier = Modifier.height(AppSpacing.sm))
 
         // 2. The weekday row and the days: only this area handles sideways swipes
+        val monthMatches = calendarShowsChosenMonth(chosenMonth, uiState.displayedYearMonth)
         var dragOffsetX by remember { mutableFloatStateOf(0f) }
         val density = LocalDensity.current
         val swipeThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
@@ -456,7 +481,9 @@ fun FoodLoggingCalendar(
                     rowCells.forEach { cell ->
                         CalendarDayCell(
                             cell = cell,
-                            onClick = { onDateClick(cell.date) },
+                            // The month before's days, dimmed, open nothing (calendarShowsChosenMonth)
+                            onClick = { if (monthMatches) onDateClick(cell.date) },
+                            enabled = monthMatches,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -477,11 +504,12 @@ fun FoodLoggingCalendar(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 4. The month's summary
+        // 4. The month's summary, dimmed with the days while they are the month before's
         CalendarPerformanceSummary(
             daysMissed = uiState.daysMissed,
             greenPercentage = uiState.greenPercentage,
-            loaded = uiState.isLoaded
+            loaded = uiState.isLoaded,
+            modifier = Modifier.statsReloading(!monthMatches)
         )
 
         // 5. The hint
@@ -572,14 +600,16 @@ internal fun calendarCellColors(cell: CalendarDayCellModel): Pair<Color, Color> 
 }
 
 /**
- * One square day of the grid, radius 10, in its performance colour. Today has a light ring. Only
- * days of the displayed month can be tapped.
+ * One square day of the grid, radius 10, in its performance colour. Today has a light ring; a day
+ * before the first log a faint dashed outline. Only days of the displayed month can be tapped, and
+ * none while [enabled] is false (the days are still the month before's).
  */
 @Composable
 fun CalendarDayCell(
     cell: CalendarDayCellModel,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val (fill, ink) = calendarCellColors(cell)
     val shape = AppShapes.CalendarCell
@@ -587,12 +617,13 @@ fun CalendarDayCell(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .mbClickable(enabled = cell.isCurrentMonth, pressedScale = 0.92f, onClick = onClick)
+            .mbClickable(enabled = enabled && cell.isCurrentMonth, pressedScale = 0.92f, onClick = onClick)
             .clip(shape)
             .background(fill)
             .then(
                 if (cell.isToday && cell.isCurrentMonth) Modifier.border(2.dp, AppColors.TextPrimary, shape) else Modifier
-            ),
+            )
+            .then(if (calendarCellIsBeforeFirstLog(cell)) Modifier.drawBehind { drawBeforeFirstLogOutline() } else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -615,8 +646,27 @@ fun CalendarDayCell(
 }
 
 /**
- * What each of the five cell colours means, from a missed day to a day well over the goal, and the
- * mark on a day marked "Done logging".
+ * A day before the first log: a 1 dp outline in the divider colour, dashed, inside the cell's
+ * rounded square, so it reads as neither "Missed" (a fill), nor to come (a solid outline on the
+ * heatmap, nothing in the Calendar), nor padding (nothing). [corner] is the square's corner radius.
+ */
+internal fun DrawScope.drawBeforeFirstLogOutline(corner: Float = 10.dp.toPx()) {
+    val stroke = 1.dp.toPx()
+    drawRoundRect(
+        color = AppColors.Divider,
+        topLeft = Offset(stroke / 2f, stroke / 2f),
+        size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = CornerRadius(corner - stroke / 2f),
+        style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())))
+    )
+}
+
+/** The legend's name for a day before the first log. */
+internal const val BEFORE_FIRST_LOG_LEGEND = "Before your first log"
+
+/**
+ * What each of the five cell colours means, from a missed day to a day well over the goal, the
+ * dashed outline of a day before the first log, and the mark on a day marked "Done logging".
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -647,6 +697,18 @@ fun CalendarLegend(modifier: Modifier = Modifier) {
                 )
                 Text(text = label, style = AppTypography.Caption, color = AppColors.TextSecondary)
             }
+        }
+        // The dashed outline of a day before the first log
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .drawBehind { drawBeforeFirstLogOutline(corner = 3.dp.toPx()) }
+            )
+            Text(text = BEFORE_FIRST_LOG_LEGEND, style = AppTypography.Caption, color = AppColors.TextSecondary)
         }
         // The mark a finished day carries in its corner
         Row(

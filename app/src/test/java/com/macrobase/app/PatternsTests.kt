@@ -380,6 +380,7 @@ class PatternsOrderTests {
 
 /** Meal nutrients for the patterns, read from the diary as logged. */
 private class MealsDiary(entries: List<LoggedMealNutrients>) : DiaryRepository {
+    override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
     val entries = MutableStateFlow(entries)
     override fun observeMealNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedMealNutrients>> =
         entries.map { list -> list.filter { !it.date.isBefore(startDate) && !it.date.isAfter(endDate) } }

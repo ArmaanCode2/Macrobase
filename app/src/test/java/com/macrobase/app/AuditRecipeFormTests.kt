@@ -122,6 +122,7 @@ class IngredientPickerTests {
     }
 
     private class NoDiary : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun addEntries(entries: List<DiaryEntry>) {}
         override suspend fun addEntry(entry: DiaryEntry) = 0L
         override suspend fun getDiaryForDate(date: LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)

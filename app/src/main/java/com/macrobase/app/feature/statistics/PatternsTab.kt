@@ -68,11 +68,12 @@ internal fun patternText(finding: PatternFinding): String = when (finding) {
 /**
  * The numbers behind a finding, under its sentence: the two averages it compares and the days it
  * rests on, out of the days counted. "2,450 vs 2,010 kcal a day \u2022 4 Saturdays of 20 days";
- * "9 g vs 24 g protein a day \u2022 breakfast on 12 of 20 days".
+ * "9 g vs 24 g protein on the days each meal was logged \u2022 breakfast on 12 of 20 days" (each
+ * meal's protein is its average over the days it was logged, not over every day).
  */
 internal fun patternNumbers(finding: PatternFinding, report: PatternsReport): String {
     val numbers = when (finding) {
-        is PatternFinding.LowProteinMeal -> "${grams(finding.averageGrams)} vs ${grams(finding.highestGrams)} protein a day"
+        is PatternFinding.LowProteinMeal -> "${grams(finding.averageGrams)} vs ${grams(finding.highestGrams)} protein on the days each meal was logged"
         is PatternFinding.HighCalorieWeekday -> "${kcal(finding.averageCalories)} vs ${kcal(finding.overallCalories)} kcal a day"
         is PatternFinding.SugarPeakWeekday -> "${grams(finding.sugarPer1000Kcal)} vs ${grams(finding.overallPer1000Kcal)} sugar per 1,000 kcal"
         is PatternFinding.SodiumPeakMeal -> "${kcal(finding.sodiumPer1000Kcal)} mg vs ${kcal(finding.overallPer1000Kcal)} mg sodium per 1,000 kcal"
@@ -168,11 +169,11 @@ internal fun PatternsTab(state: PatternsUiState, onSetFinishedDaysOnly: (Boolean
             }
             report.findings.isEmpty() -> {
                 StatsMessagePanel(text = "Nothing stands out in the last ${PatternsConfig.WINDOW_DAYS} days.")
-                PatternsWeekdaysSection(weekdays = state.weekdays)
+                PatternsWeekdaysSection(weekdays = state.weekdays, finishedDaysOnly = state.finishedDaysOnly)
             }
             else -> {
                 PatternsContent(report = report, finishedDaysOnly = state.finishedDaysOnly)
-                PatternsWeekdaysSection(weekdays = state.weekdays)
+                PatternsWeekdaysSection(weekdays = state.weekdays, finishedDaysOnly = state.finishedDaysOnly)
             }
         }
     }
@@ -224,7 +225,7 @@ private fun PatternsContent(report: PatternsReport, finishedDaysOnly: Boolean) {
  * under them; nothing when no day counts.
  */
 @Composable
-private fun PatternsWeekdaysSection(weekdays: List<WeekdayCalories>) {
+private fun PatternsWeekdaysSection(weekdays: List<WeekdayCalories>, finishedDaysOnly: Boolean) {
     if (weekdays.none { it.days > 0 }) return
     Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
     StatsSectionHeading(text = "Calories by weekday")
@@ -236,6 +237,6 @@ private fun PatternsWeekdaysSection(weekdays: List<WeekdayCalories>) {
     )
     Spacer(modifier = Modifier.height(10.dp))
     MbPanel(modifier = Modifier.fillMaxWidth()) {
-        WeekdayStrip(weekdays = weekdays)
+        WeekdayStrip(weekdays = weekdays, finishedDaysOnly = finishedDaysOnly)
     }
 }

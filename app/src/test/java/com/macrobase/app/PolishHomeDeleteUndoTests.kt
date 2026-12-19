@@ -318,6 +318,7 @@ class HomeDeleteUndoTests {
 
     /** A diary whose day follows its entries, as the real one does, and that records every write. */
     private class LiveDiary(initial: List<DiaryEntry>) : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         val entries = MutableStateFlow(initial)
         val deleted = mutableListOf<Long>()
         var inserts = 0

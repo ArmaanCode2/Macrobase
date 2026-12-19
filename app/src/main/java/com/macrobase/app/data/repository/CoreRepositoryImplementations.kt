@@ -262,7 +262,8 @@ class StatisticsRepositoryImpl(
             val goalByDate = days.zip(dayGoals).toMap()
             val aggMap = aggregations.associateBy { it.date }
             val today = LocalDate.now(clock)
-            val firstLog = consistencyFirstLogDay(firstEntry, aggregations.map { it.date })
+            // A day with 0 kcal only (black coffee) does not start the count, as in the query
+            val firstLog = consistencyFirstLogDay(firstEntry, aggregations.filter { it.calories > 0.0 }.map { it.date })
             val allCells = mutableListOf<com.macrobase.app.domain.model.HeatmapCellData>()
 
             var curr = startDate
@@ -467,6 +468,8 @@ class StatisticsRepositoryImpl(
     override fun observeWeightStatistics(startDate: LocalDate, endDate: LocalDate): Flow<WeightStatistics> =
         observeWeightStatisticsFlow(startDate, endDate).onLane(calculationDispatcher)
 
+    override fun observeFirstLogDate(): Flow<LocalDate?> = diaryRepository.observeFirstLogDate()
+
     private fun observeWeightStatisticsFlow(startDate: LocalDate, endDate: LocalDate): Flow<WeightStatistics> {
         return weightRepository.observeWeightRange(startDate, endDate).settledOnLane(calculationDispatcher).map { entries ->
             val sorted = entries.sortedBy { it.date }
@@ -497,9 +500,9 @@ class StatisticsRepositoryImpl(
 }
 
 /**
- * The day Consistency starts counting from: the first diary entry ever ([firstEntry]), or an
- * earlier day with an entry in the range read ([daysWithEntries]), which the two reads can show
- * for a moment while a new entry lands. Null when there is no entry at all.
+ * The day Consistency starts counting from: the first diary entry with calories ([firstEntry]), or
+ * an earlier day with calories in the range read ([daysWithEntries]), which the two reads can show
+ * for a moment while a new entry lands. Null when nothing with calories was ever logged.
  */
 internal fun consistencyFirstLogDay(firstEntry: LocalDate?, daysWithEntries: List<LocalDate>): LocalDate? =
     (listOfNotNull(firstEntry) + daysWithEntries).minOrNull()

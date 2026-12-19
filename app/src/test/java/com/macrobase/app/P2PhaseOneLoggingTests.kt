@@ -808,6 +808,7 @@ class P2PhaseOneLoggingTests {
     }
 
     private class RecordingDiaryRepository : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         val entries = mutableListOf<DiaryEntry>()
         var insertDelayMs = 0L
         var failNextInserts = 0

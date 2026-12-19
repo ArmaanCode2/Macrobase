@@ -104,6 +104,7 @@ internal class FinishedDaysPrefs(days: Set<LocalDate> = emptySet(), finishedOnly
 
 /** Day totals only, as the averages read them. */
 private class AggregationsDiary(days: List<DailyMacroAggregation>) : DiaryRepository {
+    override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
     val days = MutableStateFlow(days)
     override fun observeNutritionAggregations(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyMacroAggregation>> =
         days.map { list -> list.filter { !it.date.isBefore(startDate) && !it.date.isAfter(endDate) }.sortedBy { it.date } }

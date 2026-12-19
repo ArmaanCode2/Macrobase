@@ -167,6 +167,7 @@ class FirstFrameCalendarTests {
 
     /** A diary whose months answer with [days]. */
     private class Diary(private val days: List<CalendarDaySummary> = emptyList()) : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun addEntries(entries: List<DiaryEntry>) {}
         override suspend fun addEntry(entry: DiaryEntry) = 0L
         override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)

@@ -1,5 +1,12 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.calendar.BEFORE_FIRST_LOG_LEGEND
+import com.macrobase.app.feature.calendar.calendarCellIsBeforeFirstLog
+import com.macrobase.app.feature.calendar.calendarShowsChosenMonth
+import com.macrobase.app.feature.statistics.weekdayReading
+import com.macrobase.app.feature.statistics.heatmapPercentOfTarget
+import com.macrobase.app.feature.statistics.STATS_NO_DAY
+import com.macrobase.app.feature.statistics.StatisticsUiState
 import androidx.compose.ui.graphics.Color
 import com.macrobase.app.core.config.CalendarPerformanceConfig
 import com.macrobase.app.core.config.CalendarPerformanceConfig.PerformanceCategory
@@ -177,8 +184,8 @@ class StatsReviewFixTests {
             isFuture = false
         )
 
-        assertTrue(heatmapCellLabel(cell, LocalDate.of(2027, 1, 2)).startsWith("Wednesday, 30 Dec 2026: "))
-        assertTrue(heatmapCellLabel(cell, LocalDate.of(2026, 12, 31)).startsWith("Wednesday, 30 Dec: "))
+        assertTrue(heatmapCellLabel(cell, LocalDate.of(2027, 1, 2), firstLog = LocalDate.of(2026, 1, 1)).startsWith("Wednesday, 30 Dec 2026: "))
+        assertTrue(heatmapCellLabel(cell, LocalDate.of(2026, 12, 31), firstLog = LocalDate.of(2026, 1, 1)).startsWith("Wednesday, 30 Dec: "))
     }
 
     // The From / To buttons read the phone's clock and cut a long date off without an ellipsis
@@ -195,5 +202,134 @@ class StatsReviewFixTests {
         // A custom range lights both borders, as on the Weight screen
         assertTrue(button.contains("if (highlighted) AppColors.ChipOnBorder else AppColors.FieldBorder"))
         assertTrue(stats.contains("title = AppDates.fullWeekdayAndDay(cell.date, today),"))
+    }
+
+    // ----- Stats after the review's second round
+
+    // A state made without the ViewModel read the phone's clock for its dates
+    @Test
+    fun statsStateDefaultsNeverReadThePhonesClock() {
+        val state = StatisticsUiState()
+
+        assertEquals(STATS_NO_DAY, state.today)
+        assertEquals(STATS_NO_DAY, state.weightFromDate)
+        assertEquals(STATS_NO_DAY, state.weightToDate)
+        val stats = source("feature/statistics/StatisticsScreen.kt")
+        val fields = stats.substring(stats.indexOf("data class StatisticsUiState("), stats.indexOf("internal val STATS_NO_DAY"))
+        assertFalse(fields.contains("LocalDate.now("))
+    }
+
+    // After an arrow or a swipe the header named January over December's days: the tiles showed
+    // December's figures in full and a tap on "15" opened 15 December
+    @Test
+    fun theOldMonthsTilesDimAndItsDaysOpenNothingUntilTheNewMonthArrives() {
+        val december = java.time.YearMonth.of(2026, 12)
+        val january = java.time.YearMonth.of(2027, 1)
+
+        assertTrue(calendarShowsChosenMonth(chosenMonth = null, shownMonth = december))
+        assertTrue(calendarShowsChosenMonth(chosenMonth = december, shownMonth = december))
+        assertFalse(calendarShowsChosenMonth(chosenMonth = january, shownMonth = december))
+
+        val calendar = source("feature/calendar/CalendarScreen.kt")
+        assertTrue(calendar.contains("val monthMatches = calendarShowsChosenMonth(chosenMonth, uiState.displayedYearMonth)"))
+        assertTrue(calendar.contains("onClick = { if (monthMatches) onDateClick(cell.date) },"))
+        assertTrue(calendar.contains("enabled = monthMatches,"))
+        assertTrue(calendar.contains(".mbClickable(enabled = enabled && cell.isCurrentMonth, pressedScale = 0.92f, onClick = onClick)"))
+        assertTrue(calendar.contains("modifier = Modifier.statsReloading(!monthMatches)"))
+        // The grid keeps its own dimming, unchanged
+        assertTrue(calendar.contains(".statsReloading(chosenMonth != null && chosenMonth != uiState.displayedYearMonth)"))
+    }
+
+    // Plain rounding had 85.3% read "85% of your target" on a green day, and 105.4% read "105%" on
+    // an over day, while the line under the legend says on target is over 85% and up to 105%
+    @Test
+    fun thePercentOfTargetNeverContradictsTheDaysColour() {
+        assertEquals(86, heatmapPercentOfTarget(1706.0, 2000.0))   // 85.3%, on target
+        assertEquals(85, heatmapPercentOfTarget(1700.0, 2000.0))   // 85.0%, under
+        assertEquals(85, heatmapPercentOfTarget(1692.0, 2000.0))   // 84.6%, under
+        assertEquals(106, heatmapPercentOfTarget(2108.0, 2000.0))  // 105.4%, over
+        assertEquals(105, heatmapPercentOfTarget(2100.0, 2000.0))  // 105.0%, on target
+        assertEquals(105, heatmapPercentOfTarget(2099.0, 2000.0))  // 104.95%, on target
+        assertEquals(95, heatmapPercentOfTarget(1900.0, 2000.0))
+        assertEquals(150, heatmapPercentOfTarget(3000.0, 2000.0))
+        assertEquals(0, heatmapPercentOfTarget(0.0, 2000.0))
+        assertEquals(0, heatmapPercentOfTarget(500.0, 0.0))
+        // Every whole kcal from 1 to 3,000 against 2,000: the number agrees with the colour
+        for (kcal in 1..3000) {
+            val percent = heatmapPercentOfTarget(kcal.toDouble(), 2000.0)
+            when (CalendarPerformanceConfig.evaluatePerformance(kcal.toDouble(), 2000.0)) {
+                PerformanceCategory.UNDER_BUDGET -> assertTrue("$kcal", percent <= 85)
+                PerformanceCategory.OPTIMAL_TARGET -> assertTrue("$kcal", percent in 86..105)
+                else -> assertTrue("$kcal", percent >= 106)
+            }
+            assertTrue("$kcal", kotlin.math.abs(percent - kcal / 20.0) < 1.0)
+        }
+        // The day sheet and the screen reader both use it, not the saved whole percent
+        val stats = source("feature/statistics/StatisticsScreen.kt")
+        assertTrue(stats.contains("Text(\"\${heatmapPercentOfTarget(cell.caloriesLogged, cell.dailyGoalCalories)}% of your target\""))
+        assertTrue(stats.contains("kcal, \${heatmapPercentOfTarget(cell.caloriesLogged, cell.dailyGoalCalories)}% of target\""))
+        assertFalse(stats.contains("cell.percentageOfGoal}%"))
+    }
+
+    // The days before the first log were drawn as padding (heatmap) or as missed (Calendar)
+    @Test
+    fun daysBeforeTheFirstLogHaveTheirOwnFaintOutlineAndLegend() {
+        val before = com.macrobase.app.feature.calendar.CalendarDayCellModel(
+            date = LocalDate.of(2026, 10, 5), dayNumber = 5, isCurrentMonth = true, isToday = false,
+            isFuture = false, loggedCalories = 0.0, calorieGoal = 2000.0, performanceCategory = PerformanceCategory.EMPTY_MISSED,
+            isBeforeFirstLog = true
+        )
+        assertTrue(calendarCellIsBeforeFirstLog(before))
+        // Padding from another month, and a day of the month after the first log, are not
+        assertFalse(calendarCellIsBeforeFirstLog(before.copy(isCurrentMonth = false)))
+        assertFalse(calendarCellIsBeforeFirstLog(before.copy(isBeforeFirstLog = false)))
+        assertEquals("Before your first log", BEFORE_FIRST_LOG_LEGEND)
+
+        val calendar = source("feature/calendar/CalendarScreen.kt")
+        val legend = calendar.substring(calendar.indexOf("fun CalendarLegend("))
+        assertTrue(legend.contains("Text(text = BEFORE_FIRST_LOG_LEGEND"))
+        assertTrue(legend.contains("drawBeforeFirstLogOutline(corner = 3.dp.toPx())"))
+        assertTrue(calendar.contains(".then(if (calendarCellIsBeforeFirstLog(cell)) Modifier.drawBehind { drawBeforeFirstLogOutline() } else Modifier)"))
+        // The heatmap draws the same dashed outline, and the Consistency view shows the same legend
+        val stats = source("feature/statistics/StatisticsScreen.kt")
+        assertTrue(stats.contains("style = Stroke(width = strokePx, pathEffect = beforeFirstLogDashes)"))
+        assertTrue(stats.contains("CalendarLegend()"))
+        assertTrue(stats.contains("firstLog = uiState.firstLogDate,"))
+    }
+
+    @Test
+    fun statsCarriesTheFirstLogDayWithoutWaitingForIt() = runTest {
+        val first = LocalDate.of(2026, 10, 3)
+        val diary = object : DiaryRepository by P2PhaseFourRankReplayTests.Diary(emptyList()) {
+            override fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(first)
+        }
+        val vm = com.macrobase.app.feature.statistics.StatisticsViewModel(
+            com.macrobase.app.domain.usecase.GetStatisticsUseCase(
+                com.macrobase.app.data.repository.StatisticsRepositoryImpl(diary, Goals, P2PhaseFourRankReplayTests.Weights(emptyList()), clock)
+            ),
+            FinishedDaysPrefs(),
+            clock
+        )
+
+        assertEquals(first, withTimeout(5_000) { vm.uiState.first { !it.isLoading && it.firstLogDate != null } }.firstLogDate)
+    }
+
+    private object Goals : com.macrobase.app.domain.repository.GoalsRepository {
+        private val goal = com.macrobase.app.domain.model.Goal(dailyCalorieGoal = 2000.0, carbPercentage = 50.0, proteinPercentage = 25.0, fatPercentage = 25.0)
+        override suspend fun getGoals() = goal
+        override fun observeGoals(): Flow<com.macrobase.app.domain.model.Goal> = flowOf(goal)
+        override suspend fun updateGoals(goals: com.macrobase.app.domain.model.Goal) {}
+    }
+
+    // In Finished-days mode a weekday with no finished day read "no logged days"
+    @Test
+    fun aWeekdayWithNoFinishedDayReadsSo() {
+        val none = com.macrobase.app.feature.statistics.WeekdayCalories(java.time.DayOfWeek.TUESDAY, 0, null, null)
+
+        assertEquals("Tuesday: no logged days", weekdayReading(none))
+        assertEquals("Tuesday: no finished days", weekdayReading(none, finishedDaysOnly = true))
+        val patterns = source("feature/statistics/PatternsTab.kt")
+        assertTrue(patterns.contains("WeekdayStrip(weekdays = weekdays, finishedDaysOnly = finishedDaysOnly)"))
+        assertEquals(2, Regex("PatternsWeekdaysSection\\(weekdays = state.weekdays, finishedDaysOnly = state.finishedDaysOnly\\)").findAll(patterns).count())
     }
 }

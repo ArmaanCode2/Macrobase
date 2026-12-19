@@ -257,6 +257,7 @@ class CalendarAdherenceUnitTests {
  * Fake in-memory Diary Repository for Calendar adherence unit tests.
  */
 private class FakeCalendarDiaryRepository : DiaryRepository {
+    override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
     private val calorieDataByEpochDay = MutableStateFlow<Map<Long, Double>>(emptyMap())
 
     fun setMonthCalorieData(yearMonth: YearMonth, daysMap: Map<Long, Double>) {

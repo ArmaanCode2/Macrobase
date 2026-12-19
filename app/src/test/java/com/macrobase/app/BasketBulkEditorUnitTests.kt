@@ -386,6 +386,7 @@ class BasketBulkEditorUnitTests {
 
     // Fake Diary Repository
     private class FakeDiaryRepository : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         val storedEntries = mutableListOf<DiaryEntry>()
         override suspend fun getDiaryForDate(date: LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
         override fun observeDiaryForDate(date: LocalDate) = flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))

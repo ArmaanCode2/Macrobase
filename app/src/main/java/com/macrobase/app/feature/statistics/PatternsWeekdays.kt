@@ -104,9 +104,13 @@ private fun weekdayName(day: DayOfWeek): String = day.getDisplayName(TextStyle.F
 /** The short name under a column: "Mon". */
 internal fun weekdayShortName(day: DayOfWeek): String = day.getDisplayName(TextStyle.SHORT, Locale.US)
 
-/** A picked weekday read out: "Saturday: 2,450 kcal on average over 4 days, target 2,000"; "Monday: no logged days". */
-internal fun weekdayReading(day: WeekdayCalories): String {
-    val average = day.averageCalories ?: return "${weekdayName(day.weekday)}: no logged days"
+/**
+ * A picked weekday read out: "Saturday: 2,450 kcal on average over 4 days, target 2,000"; "Monday:
+ * no logged days", or "no finished days" when only the days marked done count ([finishedDaysOnly]).
+ */
+internal fun weekdayReading(day: WeekdayCalories, finishedDaysOnly: Boolean = false): String {
+    val average = day.averageCalories
+        ?: return "${weekdayName(day.weekday)}: no ${if (finishedDaysOnly) "finished" else "logged"} days"
     val target = day.averageTarget?.let { ", target ${statsWholeNumber(it)}" } ?: ""
     return "${weekdayName(day.weekday)}: ${statsWholeNumber(average)} kcal on average over ${day.days} ${if (day.days == 1) "day" else "days"}$target"
 }
@@ -128,13 +132,13 @@ internal const val WEEKDAY_STRIP_HINT = "Tap or drag along the days to read each
  * out under the strip ([weekdayReading]). A screen reader hears the seven averages in one line.
  */
 @Composable
-internal fun WeekdayStrip(weekdays: List<WeekdayCalories>, modifier: Modifier = Modifier) {
+internal fun WeekdayStrip(weekdays: List<WeekdayCalories>, modifier: Modifier = Modifier, finishedDaysOnly: Boolean = false) {
     val target = remember(weekdays) { weekdayStripTarget(weekdays) }
     val top = remember(weekdays, target) { weekdayStripTop(weekdays, target) }
     val description = remember(weekdays, target) { weekdayStripDescription(weekdays, target) }
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     val pickedNow by rememberUpdatedState(picked)
-    val reading = picked?.let { weekdays.getOrNull(it) }?.let(::weekdayReading)
+    val reading = picked?.let { weekdays.getOrNull(it) }?.let { weekdayReading(it, finishedDaysOnly) }
     val textMeasurer = rememberTextMeasurer()
     val haptics = rememberMbHaptics()
     val minReach = with(LocalDensity.current) { 16.dp.toPx() }

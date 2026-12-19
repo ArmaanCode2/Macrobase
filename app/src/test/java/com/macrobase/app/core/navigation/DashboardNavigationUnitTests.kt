@@ -182,6 +182,7 @@ class DashboardNavigationUnitTests {
     // Fake Diary Repository for isolated testing
     // -------------------------------------------------------------------------
     private class FakeDiaryRepository : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         private val entries = mutableListOf<DiaryEntry>()
         private val diaryFlow = MutableStateFlow<List<DiaryEntry>>(emptyList())
 

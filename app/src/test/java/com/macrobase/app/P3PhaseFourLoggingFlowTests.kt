@@ -504,6 +504,7 @@ class P3PhaseFourLoggingFlowTests {
     }
 
     private class RecordingDiaryRepository : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         val entries = mutableListOf<DiaryEntry>()
 
         /** Stores [entry], replacing one with the same id, as a save from another screen would. */

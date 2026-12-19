@@ -258,6 +258,7 @@ class StatisticsUnitTests {
  * In-memory fake DiaryRepository for statistics testing.
  */
 private class FakeStatisticsDiaryRepository : DiaryRepository {
+    override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
     private val aggregationsFlow = MutableStateFlow<Map<LocalDate, DailyMacroAggregation>>(emptyMap())
 
     fun addMacroLog(date: LocalDate, calories: Double, protein: Double, carbs: Double, fat: Double) {

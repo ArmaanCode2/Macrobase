@@ -222,4 +222,7 @@ interface StatisticsRepository {
 
     fun observeWeightStatistics(startDate: LocalDate, endDate: LocalDate): Flow<WeightStatistics>
     suspend fun getWeightStatistics(startDate: LocalDate, endDate: LocalDate): WeightStatistics
+
+    /** The day of the first diary entry with calories, or null with none: the heatmap draws the days before it as such. */
+    fun observeFirstLogDate(): Flow<LocalDate?>
 }

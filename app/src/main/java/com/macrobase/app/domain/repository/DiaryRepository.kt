@@ -93,10 +93,11 @@ interface DiaryRepository {
     fun observeMealNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedMealNutrients>> = flowOf(emptyList())
 
     /**
-     * The day of the first diary entry ever, or null when there is none. A repository that cannot
-     * tell gives null; Consistency then starts at the first day with an entry in the range it reads.
+     * The day of the first diary entry with calories, or null when there is none: Consistency and
+     * the Calendar count no day before it as missed. Every store says, with no default, as a store
+     * that answered null would quietly start the count at the first logged day of each range read.
      */
-    fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(null)
+    fun observeFirstLogDate(): Flow<LocalDate?>
 
     fun observeLoggedFoodNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedFoodNutrients>> =
         observeNutritionAggregations(startDate, endDate).map { days ->

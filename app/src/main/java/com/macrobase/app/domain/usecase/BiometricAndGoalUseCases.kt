@@ -196,6 +196,9 @@ class GetStatisticsUseCase(
         return statisticsRepository.observeWeightStatistics(startDate, endDate)
     }
 
+    /** The day of the first diary entry with calories, or null with none. */
+    fun observeFirstLogDate(): Flow<LocalDate?> = statisticsRepository.observeFirstLogDate()
+
     suspend fun getWeightStatistics(startDate: LocalDate, endDate: LocalDate): WeightStatistics {
         return statisticsRepository.getWeightStatistics(startDate, endDate)
     }

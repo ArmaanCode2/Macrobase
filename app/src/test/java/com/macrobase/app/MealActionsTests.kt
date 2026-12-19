@@ -226,6 +226,7 @@ class MealActionsTests {
     fun aRepositoryWithoutMealCallsUsesItsOneEntryCalls() = runBlocking {
         val stored = lunchFoods.mapIndexed { i, e -> e.copy(id = i + 1L) }.associateBy { it.id }.toMutableMap()
         val oneAtATime = object : DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: LocalDate): Flow<DailyNutritionSummary> = flowOf(DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = stored[entryId]

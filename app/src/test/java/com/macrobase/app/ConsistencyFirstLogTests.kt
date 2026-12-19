@@ -1,5 +1,13 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
+import org.junit.rules.TemporaryFolder
+import org.junit.Rule
+import java.io.DataOutputStream
+import java.io.DataInputStream
+import com.macrobase.app.data.cache.SnapshotCodec
+import com.macrobase.app.data.cache.SnapshotStore
 import com.macrobase.app.core.util.AppDates
 import androidx.room.Room
 import com.macrobase.app.core.config.CalendarPerformanceConfig
@@ -69,6 +77,9 @@ import java.time.YearMonth
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConsistencyFirstLogTests {
 
+    @get:Rule
+    val snapshots = TemporaryFolder()
+
     /** A Saturday. */
     private val today = LocalDate.of(2026, 12, 12)
     private val clock = MutableTestClock(today, LocalTime.of(9, 0))
@@ -134,7 +145,7 @@ class ConsistencyFirstLogTests {
         val before = stats.allCells.filter { it.date.isBefore(today.minusDays(5)) }
         assertEquals(24, before.size)
         assertTrue(before.all { !it.isEligible && !it.isFuture && it.category == PerformanceCategory.EMPTY_MISSED })
-        assertTrue(before.all { heatmapCellLook(it, today) == HeatmapCellLook.BEFORE_FIRST_LOG })
+        assertTrue(before.all { heatmapCellLook(it, today, firstLog = today.minusDays(5)) == HeatmapCellLook.BEFORE_FIRST_LOG })
     }
 
     // A first entry before the range: every day of the range counts, as before
@@ -153,14 +164,46 @@ class ConsistencyFirstLogTests {
         assertEquals(0, stats.totalEligibleDays)
         assertEquals(0, stats.consistencyScorePercentage)
         // Today, empty, still looks like a day to come, and the rest are not drawn as missed
-        assertEquals(HeatmapCellLook.TO_COME, heatmapCellLook(stats.allCells.last(), today))
-        assertTrue(stats.allCells.dropLast(1).all { heatmapCellLook(it, today) == HeatmapCellLook.BEFORE_FIRST_LOG })
+        assertEquals(HeatmapCellLook.TO_COME, heatmapCellLook(stats.allCells.last(), today, firstLog = null))
+        assertTrue(stats.allCells.dropLast(1).all { heatmapCellLook(it, today, firstLog = null) == HeatmapCellLook.BEFORE_FIRST_LOG })
     }
 
-    // Saved figures that counted those days as missed are worked out again
+    // Saved figures that counted those days as missed are worked out again. It only read the version
+    // number; now a snapshot saved under the version before is written and read back as nothing
     @Test
     fun theSavedConsistencyFiguresAreWorkedOutAgain() {
-        assertEquals(2, ConsistencyCodec.version)
+        val store = SnapshotStore(snapshots.root, appVersion = 7L)
+        val figures = ConsistencyStatistics(startDate = today.minusDays(29), endDate = today, totalEligibleDays = 30, loggedDaysCount = 4, consistencyScorePercentage = 13)
+        val before = object : SnapshotCodec<ConsistencyStatistics> {
+            override val version = ConsistencyCodec.version - 1
+            override fun write(out: DataOutputStream, value: ConsistencyStatistics) = ConsistencyCodec.write(out, value)
+            override fun read(input: DataInputStream) = ConsistencyCodec.read(input)
+        }
+        store.write("consistency", "", figures, before)
+        assertEquals(figures, store.read("consistency", before)!!.value)
+
+        assertNull(store.read("consistency", ConsistencyCodec))
+        // Saved under the current version, they read back
+        store.write("consistency", "", figures, ConsistencyCodec)
+        assertEquals(figures, store.read("consistency", ConsistencyCodec)!!.value)
+    }
+
+    // A first entry of 0 kcal (black coffee) started the count, while Rank and Patterns start at the
+    // first day with calories
+    @Test
+    fun aDayWithOnly0KcalDoesNotStartTheCount() = runBlocking {
+        val coffee = day(today.minusDays(9), kcal = 0.0)
+        val firstMeal = day(today.minusDays(4))
+        // The fake's first log is the first day with any entry: the range read must still not start there
+        val diary = object : com.macrobase.app.domain.repository.DiaryRepository by P2PhaseFourRankReplayTests.Diary(listOf(coffee, firstMeal)) {
+            override fun observeFirstLogDate(): Flow<LocalDate?> = flowOf(null)
+        }
+        val stats = StatisticsRepositoryImpl(diary, Goals, P2PhaseFourRankReplayTests.Weights(emptyList()), clock)
+            .getNutritionConsistency(today.minusDays(29), today)
+
+        // From the first meal, 4 days ago, to yesterday
+        assertEquals(4, stats.totalEligibleDays)
+        assertFalse(stats.allCells.single { it.date == coffee.date }.isEligible)
     }
 
     // ----- How a day looks and reads
@@ -176,14 +219,21 @@ class ConsistencyFirstLogTests {
         isFuture = future
     )
 
+    // The look is told from the first log's day, loaded with the figures, not guessed from a past day
+    // being uncounted
     @Test
-    fun eachDayIsDrawnFilledToComeOrLeftEmpty() {
-        assertEquals(HeatmapCellLook.FILLED, heatmapCellLook(cell(today.minusDays(1), 1900.0, eligible = true), today))
+    fun eachDayIsDrawnFilledToComeOrBeforeTheFirstLog() {
+        val firstLog = today.minusDays(5)
+
+        assertEquals(HeatmapCellLook.FILLED, heatmapCellLook(cell(today.minusDays(1), 1900.0, eligible = true), today, firstLog))
         // A missed day keeps the "Missed" fill
-        assertEquals(HeatmapCellLook.FILLED, heatmapCellLook(cell(today.minusDays(1), 0.0, eligible = true), today))
-        assertEquals(HeatmapCellLook.TO_COME, heatmapCellLook(cell(today, 0.0, eligible = false), today))
-        assertEquals(HeatmapCellLook.TO_COME, heatmapCellLook(cell(today.plusDays(1), 0.0, eligible = false, future = true), today))
-        assertEquals(HeatmapCellLook.BEFORE_FIRST_LOG, heatmapCellLook(cell(today.minusDays(9), 0.0, eligible = false), today))
+        assertEquals(HeatmapCellLook.FILLED, heatmapCellLook(cell(today.minusDays(1), 0.0, eligible = true), today, firstLog))
+        assertEquals(HeatmapCellLook.TO_COME, heatmapCellLook(cell(today, 0.0, eligible = false), today, firstLog))
+        assertEquals(HeatmapCellLook.TO_COME, heatmapCellLook(cell(today.plusDays(1), 0.0, eligible = false, future = true), today, firstLog))
+        assertEquals(HeatmapCellLook.BEFORE_FIRST_LOG, heatmapCellLook(cell(today.minusDays(9), 0.0, eligible = false), today, firstLog))
+        // Nothing logged ever: every past day is before the first log, today is still to come
+        assertEquals(HeatmapCellLook.BEFORE_FIRST_LOG, heatmapCellLook(cell(today.minusDays(1), 0.0, eligible = false), today, firstLog = null))
+        assertEquals(HeatmapCellLook.TO_COME, heatmapCellLook(cell(today, 0.0, eligible = false), today, firstLog = null))
     }
 
     @Test
@@ -191,8 +241,9 @@ class ConsistencyFirstLogTests {
         val before = cell(today.minusDays(9), 0.0, eligible = false)
         val logged = cell(today.minusDays(1), 1900.0, eligible = true)
 
-        assertEquals("${AppDates.fullWeekdayAndDay(before.date)}: before your first logged day, not counted", heatmapCellLabel(before, today))
-        assertEquals("${heatmapCellLabel(logged)}, marked done", heatmapCellLabel(logged, today, finished = true))
+        val firstLog = today.minusDays(5)
+        assertEquals("${AppDates.fullWeekdayAndDay(before.date, today)}: before your first logged day, not counted", heatmapCellLabel(before, today, firstLog))
+        assertEquals("${heatmapCellLabel(logged, today, firstLog)}, marked done", heatmapCellLabel(logged, today, firstLog, finished = true))
         assertEquals("Before your first logged day, so not counted.", BEFORE_FIRST_LOG_TEXT)
     }
 
@@ -328,8 +379,32 @@ class FirstLogQueryTests {
         assertEquals(day, diary.observeFirstLogDate().first())
     }
 
+    // A 0 kcal entry (black coffee, water) is no first log: Rank and Patterns start at the first day with calories
     @Test
-    fun theDiaryTablesAreUnchanged() {
-        assertEquals(5, db.openHelper.readableDatabase.version)
+    fun anEntryOf0KcalIsNotTheFirstLog() = runBlocking {
+        val diary = DiaryRepositoryImpl(db, Goals)
+        val day = LocalDate.of(2026, 11, 10)
+        db.diaryDao().insertEntries(listOf(entity("coffee", day.minusDays(5), kcal = 0.0), entity("lunch", day)))
+
+        assertEquals(day, diary.observeFirstLogDate().first())
+    }
+
+    // Watched, not read again: the screens keep this flow open, so a deleted first entry must move it on
+    @Test
+    fun theFirstLogMovesOnWhenTheFirstEntryIsDeleted() = runBlocking {
+        val diary = DiaryRepositoryImpl(db, Goals)
+        val day = LocalDate.of(2026, 11, 10)
+        val firstId = db.diaryDao().insertEntry(entity("first", day))
+        val secondId = db.diaryDao().insertEntry(entity("second", day.plusDays(3)))
+        val seen = Channel<LocalDate?>(Channel.UNLIMITED)
+        val watching = launch(Dispatchers.IO) { diary.observeFirstLogDate().collect { seen.send(it) } }
+        suspend fun awaitSeen(expected: LocalDate?) = withTimeout(5_000) { while (seen.receive() != expected) Unit }
+
+        awaitSeen(day)
+        db.diaryDao().deleteEntry(firstId)
+        awaitSeen(day.plusDays(3))
+        db.diaryDao().deleteEntry(secondId)
+        awaitSeen(null)
+        watching.cancel()
     }
 }

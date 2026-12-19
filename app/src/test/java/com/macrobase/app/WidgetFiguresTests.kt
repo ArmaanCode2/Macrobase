@@ -33,6 +33,7 @@ class WidgetFiguresTests {
 
     /** Today's diary: [summary], or a failure while [failing]. */
     private class Diary(private val summary: DailyNutritionSummary, private val failure: Exception? = null) : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun getDiaryForDate(date: LocalDate): DailyNutritionSummary {
             failure?.let { throw it }
             return summary

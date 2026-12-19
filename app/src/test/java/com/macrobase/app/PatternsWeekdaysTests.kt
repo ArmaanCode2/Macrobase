@@ -163,7 +163,7 @@ class PatternsWeekdaysTests {
             patternNumbers(PatternFinding.HighCalorieWeekday(DayOfWeek.SATURDAY, 2450.0, 2010.0), report)
         )
         assertEquals(
-            "9 g vs 24 g protein a day $bullet breakfast on 12 of 20 days",
+            "9 g vs 24 g protein on the days each meal was logged $bullet breakfast on 12 of 20 days",
             patternNumbers(PatternFinding.LowProteinMeal(MealType.BREAKFAST, 9.0, MealType.LUNCH, 24.0), report)
         )
         assertEquals(

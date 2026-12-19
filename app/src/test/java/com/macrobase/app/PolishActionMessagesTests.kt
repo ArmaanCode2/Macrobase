@@ -296,6 +296,7 @@ class PolishActionMessagesTests {
     }
 
     private class RecordingDiary : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         val entries = mutableListOf<DiaryEntry>()
         var failWrites = false
 

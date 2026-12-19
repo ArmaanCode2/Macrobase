@@ -94,6 +94,7 @@ class PolishHomeFirstRunTests {
     )
 
     private val emptyDiary = object : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override fun observeDiaryForDate(date: LocalDate) = flowOf(DailyNutritionSummary(date = date))
         override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
         override suspend fun addEntries(entries: List<DiaryEntry>) {}

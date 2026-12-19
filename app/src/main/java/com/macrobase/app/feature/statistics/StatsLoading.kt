@@ -55,12 +55,11 @@ internal fun StatsFirstLoad(modifier: Modifier = Modifier) {
 }
 
 /**
- * Dims the old figures while [reloading], once that has lasted [STATS_RELOAD_DIM_DELAY_MS], and
- * brings them back when it ends. The opacity is read while drawing, so it redraws without
- * recomposing; with animations off it changes at once.
+ * Whether the old figures are dimmed: once [reloading] has lasted [STATS_RELOAD_DIM_DELAY_MS] (a
+ * quicker reload changes nothing on screen), and no longer as soon as it ends.
  */
 @Composable
-internal fun Modifier.statsReloading(reloading: Boolean): Modifier {
+internal fun rememberStatsReloadDimmed(reloading: Boolean): Boolean {
     var dimmed by remember { mutableStateOf(false) }
     LaunchedEffect(reloading) {
         if (reloading) {
@@ -70,6 +69,17 @@ internal fun Modifier.statsReloading(reloading: Boolean): Modifier {
             dimmed = false
         }
     }
+    return dimmed
+}
+
+/**
+ * Dims the old figures while [reloading], once that has lasted [STATS_RELOAD_DIM_DELAY_MS], and
+ * brings them back when it ends ([rememberStatsReloadDimmed]). The opacity is read while drawing,
+ * so it redraws without recomposing; with animations off it changes at once.
+ */
+@Composable
+internal fun Modifier.statsReloading(reloading: Boolean): Modifier {
+    val dimmed = rememberStatsReloadDimmed(reloading)
     val alpha by animateFloatAsState(
         targetValue = statsReloadAlpha(dimmed),
         animationSpec = tween(if (dimmed) MbMotion.ExitMs else MbMotion.TabEnterMs, easing = MbMotion.Ease),

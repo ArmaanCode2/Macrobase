@@ -583,6 +583,7 @@ class RankRulesTests {
     }
 
     private class Entries(private val entries: List<LoggedFoodNutrients>) : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
         override fun observeDiaryForDate(date: LocalDate) = flowOf(DailyNutritionSummary(date = date))
         override suspend fun getEntryById(entryId: Long): DiaryEntry? = null

@@ -426,6 +426,7 @@ class PolishHomeMotionTests {
     // ---------------------------------------------------------------------------------------
 
     private class Diary : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         val days = MutableStateFlow<Map<LocalDate, DailyNutritionSummary>>(emptyMap())
 
         override fun observeDiaryForDate(date: LocalDate): Flow<DailyNutritionSummary> =
