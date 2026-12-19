@@ -87,3 +87,13 @@ data class SecondaryNutrientHistory(val days: List<DailySecondaryNutrients> = em
         return NutrientAverage(stated.takeIf { it.isNotEmpty() }?.average(), stated.size, days.size)
     }
 }
+
+/** A food among the most logged: the name it was logged under, how many times, its total kcal, and whether its page can open. */
+data class MostLoggedFood(
+    val foodId: Long,
+    val foodName: String,
+    val timesLogged: Int,
+    val totalCalories: Double,
+    /** The food detail page can open it: the food still exists and is one the page shows (not a recipe). */
+    val canOpen: Boolean
+)

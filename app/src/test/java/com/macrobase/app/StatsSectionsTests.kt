@@ -9,26 +9,34 @@ import com.macrobase.app.data.database.entity.DiaryEntryEntity
 import com.macrobase.app.data.repository.DiaryRepositoryImpl
 import com.macrobase.app.data.repository.StatisticsRepositoryImpl
 import com.macrobase.app.domain.model.CalendarDaySummary
+import com.macrobase.app.domain.model.CustomFood
 import com.macrobase.app.domain.model.DailyNutritionSummary
 import com.macrobase.app.domain.model.DiaryEntry
+import com.macrobase.app.domain.model.Food
 import com.macrobase.app.domain.model.Goal
 import com.macrobase.app.domain.model.MealGroup
 import com.macrobase.app.domain.model.MealType
 import com.macrobase.app.domain.model.NutrientAverage
+import com.macrobase.app.domain.model.Nutrition
 import com.macrobase.app.domain.model.SecondaryNutrient
 import com.macrobase.app.domain.model.SecondaryNutrientHistory
+import com.macrobase.app.domain.model.Serving
 import com.macrobase.app.domain.model.WeightEntry
 import com.macrobase.app.domain.model.wholePercents
+import com.macrobase.app.domain.repository.DailyFoodLogs
 import com.macrobase.app.domain.repository.DailyMacroAggregation
 import com.macrobase.app.domain.repository.DailySecondaryNutrients
 import com.macrobase.app.domain.repository.DiaryRepository
+import com.macrobase.app.domain.repository.FoodRepository
 import com.macrobase.app.domain.repository.GoalsRepository
 import com.macrobase.app.domain.repository.LoggedMealNutrients
 import com.macrobase.app.domain.repository.WeightRepository
 import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
+import com.macrobase.app.domain.usecase.GetMostLoggedFoodsUseCase
 import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
 import com.macrobase.app.domain.usecase.GetStatisticsUseCase
 import com.macrobase.app.domain.usecase.mealCaloriesBreakdown
+import com.macrobase.app.domain.usecase.mostLoggedFoods
 import com.macrobase.app.feature.statistics.AveragesSectionUseCases
 import com.macrobase.app.feature.statistics.AveragesSections
 import com.macrobase.app.feature.statistics.AveragesSectionsRequest
@@ -46,6 +54,7 @@ import com.macrobase.app.feature.statistics.statsAxisNumber
 import com.macrobase.app.feature.statistics.statsBarAxis
 import com.macrobase.app.feature.statistics.statsBars
 import com.macrobase.app.feature.statistics.statsBarsChart
+import com.macrobase.app.feature.statistics.timesLoggedText
 import com.macrobase.app.testutil.MutableTestClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -113,6 +122,13 @@ private class SectionsDiary(entries: List<Logged>) : DiaryRepository {
             }
         }
 
+    override fun observeDailyFoodLogs(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyFoodLogs>> =
+        inRange(startDate, endDate).map { list ->
+            list.groupBy { Triple(it.date, it.foodId, it.name) }.map { (key, logs) ->
+                DailyFoodLogs(key.first, key.second, key.third, logs.size, logs.sumOf { it.kcal })
+            }
+        }
+
     override fun observeNutritionAggregations(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyMacroAggregation>> =
         inRange(startDate, endDate).map { list ->
             list.groupBy { it.date }.map { (day, logs) -> DailyMacroAggregation(day, logs.sumOf { it.kcal }, 10.0, 10.0, 10.0) }.sortedBy { it.date }
@@ -129,6 +145,23 @@ private class SectionsDiary(entries: List<Logged>) : DiaryRepository {
     override suspend fun deleteEntry(entryId: Long) {}
     override suspend fun getMonthlyAdherence(year: Int, month: Int): List<CalendarDaySummary> = emptyList()
     override fun observeMonthlyAdherence(year: Int, month: Int): Flow<List<CalendarDaySummary>> = flowOf(emptyList())
+}
+
+/** Foods the detail page can open: [present] are there, a recipe id and others are not, [failing] throws. */
+private class SectionsFoods(private val present: Set<Long>, private val failing: Set<Long> = emptySet()) : FoodRepository {
+    override suspend fun getFoodById(id: Long): Food? {
+        if (id in failing) throw IllegalStateException("catalog closed")
+        return if (id in present) Food(id = id, uuid = "f$id", name = "Food $id", nutrition = Nutrition(100.0, 1.0, 1.0, 1.0)) else null
+    }
+    override suspend fun searchFoods(query: String, limit: Int): List<Food> = emptyList()
+    override suspend fun getFoodByBarcode(barcode: String): Food? = null
+    override suspend fun getFoodServings(foodId: Long): List<Serving> = emptyList()
+    override suspend fun getRecentFoods(limit: Int): List<Food> = emptyList()
+    override suspend fun getFavoriteFoods(): List<Food> = emptyList()
+    override fun observeCustomFoods(): Flow<List<Food>> = flowOf(emptyList())
+    override suspend fun getCustomFoods(): List<Food> = emptyList()
+    override suspend fun saveCustomFood(food: CustomFood): Long = 0L
+    override suspend fun deleteCustomFood(id: Long) {}
 }
 
 private fun meals(vararg logged: Logged) = logged.map { LoggedMealNutrients(it.date, it.meal, it.kcal, 0.0) }
@@ -375,11 +408,92 @@ class StatsBarChartTests {
     }
 }
 
+/** Section 3: most logged foods. */
+class MostLoggedFoodsTests {
+
+    private fun logs(date: LocalDate, id: Long, name: String, times: Int, kcal: Double) = DailyFoodLogs(date, id, name, times, kcal)
+
+    @Test
+    fun theFiveLoggedMostOftenTiesByTheirCalories() {
+        val rows = listOf(
+            logs(DAY1, 1, "Oats", 2, 600.0), logs(DAY2, 1, "Oats", 1, 300.0),
+            logs(DAY1, 2, "Banana", 3, 300.0),
+            logs(DAY1, 3, "Rice", 2, 800.0), logs(DAY2, 4, "Eggs", 2, 400.0),
+            logs(DAY2, 5, "Milk", 1, 100.0), logs(DAY2, 6, "Tea", 1, 5.0)
+        )
+
+        val top = mostLoggedFoods(rows, finishedDays = null)
+
+        assertEquals(listOf("Oats", "Banana", "Rice", "Eggs", "Milk"), top.map { it.foodName })
+        assertEquals(3, top[0].timesLogged)
+        assertEquals(900.0, top[0].totalCalories, 1e-9)
+        // Rice and Eggs were both logged twice: Rice has more kcal
+        assertEquals(listOf(2, 2), top.subList(2, 4).map { it.timesLogged })
+    }
+
+    @Test
+    fun aFoodIsItsIdWithTheNameItWasLoggedUnder() {
+        val rows = listOf(
+            logs(DAY1, 7, "Chili (big pot)", 2, 1000.0),
+            logs(DAY1, 7, "Chili", 1, 500.0),
+            logs(DAY2, 200_000_003, "My granola", 4, 1200.0)
+        )
+
+        val top = mostLoggedFoods(rows, finishedDays = null)
+
+        assertEquals(listOf("My granola", "Chili (big pot)", "Chili"), top.map { it.foodName })
+        // A recipe is one food, however many times it was logged
+        assertEquals(200_000_003L, top[0].foodId)
+        assertEquals(4, top[0].timesLogged)
+    }
+
+    @Test
+    fun onlyTheCountedDaysCountBeforeTheFiveAreTaken() {
+        // Water logged 9 times on a day with no calories, and coffee often on a day not finished
+        val rows = listOf(
+            logs(DAY1, 9, "Water", 9, 0.0),
+            logs(DAY2, 8, "Coffee", 6, 60.0), logs(DAY2, 1, "Toast", 1, 200.0),
+            logs(DAY3, 1, "Toast", 2, 400.0), logs(DAY3, 2, "Jam", 1, 50.0)
+        )
+
+        val logged = mostLoggedFoods(rows, finishedDays = null)
+        assertEquals(listOf("Coffee", "Toast", "Jam"), logged.map { it.foodName })
+
+        val finished = mostLoggedFoods(rows, finishedDays = setOf(DAY1, DAY3))
+        assertEquals(listOf("Toast", "Jam"), finished.map { it.foodName })
+        assertEquals(2, finished[0].timesLogged)
+
+        assertTrue(mostLoggedFoods(emptyList(), finishedDays = null).isEmpty())
+    }
+
+    @Test
+    fun aFoodOpensOnlyWhenTheDetailPageCanShowIt() = runBlocking {
+        val diary = SectionsDiary(
+            listOf(
+                Logged(DAY1, foodId = 1_896_880_878_330_341, name = "Catalog oats"),
+                Logged(DAY1, foodId = 100_000_004, name = "Deleted shake"),
+                Logged(DAY1, foodId = 200_000_002, name = "Soup recipe"),
+                Logged(DAY1, foodId = 100_000_005, name = "Lookup fails")
+            )
+        )
+        val foods = SectionsFoods(present = setOf(1_896_880_878_330_341), failing = setOf(100_000_005))
+
+        val top = GetMostLoggedFoodsUseCase(diary, foods)(DAY1, DAY1, finishedDays = null).first().associateBy { it.foodName }
+
+        assertTrue(top.getValue("Catalog oats").canOpen)
+        assertFalse(top.getValue("Deleted shake").canOpen)
+        assertFalse(top.getValue("Soup recipe").canOpen)
+        assertFalse(top.getValue("Lookup fails").canOpen)
+        assertEquals("1 time", timesLoggedText(1))
+        assertEquals("12 times", timesLoggedText(12))
+    }
+}
+
 /** The sections dim while another range's or switch's figures load, as the averages do. */
 class AveragesSectionsStateTests {
 
     private val request = AveragesSectionsRequest(MacroInterval.DAYS_30, DAY1, DAY1.plusDays(29), finishedOnly = false, generation = 3L)
-    private val sections = AveragesSections(request, null, null)
+    private val sections = AveragesSections(request, null, null, null)
 
     @Test
     fun figuresOfAnotherRangeSwitchOrCountShowAsReloading() {
@@ -435,7 +549,8 @@ class AveragesSectionsViewModelTests {
         MutableTestClock(SECTIONS_TODAY),
         averagesSectionUseCases = AveragesSectionUseCases(
             GetCaloriesByMealUseCase(diary),
-            GetNutrientHistoryUseCase(diary)
+            GetNutrientHistoryUseCase(diary),
+            GetMostLoggedFoodsUseCase(diary, SectionsFoods(present = setOf(1L)))
         )
     )
 
@@ -460,6 +575,9 @@ class AveragesSectionsViewModelTests {
         assertEquals(yesterday, sections.request.to)
         assertEquals(3, sections.meals!!.countedDays)
         assertEquals(600.0, sections.meals!!.averageTotal, 1e-9)
+        assertEquals(listOf("Oats", "Rice"), sections.foods!!.map { it.foodName })
+        assertTrue(sections.foods!![0].canOpen)
+        assertFalse(sections.foods!![1].canOpen)
 
         // Finished days only: the sections count the one finished day
         prefs.finishedOnly.value = true
@@ -487,7 +605,7 @@ class AveragesSectionsViewModelTests {
     }
 }
 
-/** The two new reads, on a real Room database: SUM keeps "not stated" apart from 0. */
+/** The two new reads, on a real Room database: SUM keeps "not stated" apart from 0, and a food is its id and name. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class StatsSectionsQueryTests {
@@ -549,6 +667,31 @@ class StatsSectionsQueryTests {
         assertNull(days.getValue(DAY2).fiberGrams)
         assertEquals(120.0, days.getValue(DAY2).sodiumMg!!, 1e-9)
     }
+
+    @Test
+    fun eachFoodIsCountedPerDayByItsIdAndName() = runBlocking {
+        db.diaryDao().insertEntries(
+            listOf(
+                entity("a", DAY1, foodId = 1, name = "Oats", kcal = 300.0),
+                entity("b", DAY1, foodId = 1, name = "Oats", kcal = 200.0),
+                entity("c", DAY1, foodId = 1, name = "Oats, big bowl", kcal = 600.0),
+                entity("d", DAY2, foodId = 200_000_001, name = "Soup", kcal = 400.0),
+                entity("e", DAY3.plusDays(1), foodId = 1, name = "Oats")
+            )
+        )
+        val diary = CachedDiaryRepository(DiaryRepositoryImpl(db, SectionsGoals()), FiguresCache(CoroutineScope(Dispatchers.Unconfined), null))
+
+        val rows = diary.observeDailyFoodLogs(DAY1, DAY3).first().sortedWith(compareBy({ it.date }, { it.foodName }))
+
+        assertEquals(
+            listOf(
+                DailyFoodLogs(DAY1, 1, "Oats", 2, 500.0),
+                DailyFoodLogs(DAY1, 1, "Oats, big bowl", 1, 600.0),
+                DailyFoodLogs(DAY2, 200_000_001, "Soup", 1, 400.0)
+            ),
+            rows
+        )
+    }
 }
 
 /** Where the sections sit and how they are wired. */
@@ -573,8 +716,17 @@ class AveragesSectionsSourceTests {
         // Each section is its own composable in its own file
         listOf(
             "MealCaloriesSection.kt" to "internal fun MealCaloriesSection(",
-            "NutrientHistorySection.kt" to "internal fun NutrientHistorySection("
+            "NutrientHistorySection.kt" to "internal fun NutrientHistorySection(",
+            "MostLoggedFoodsSection.kt" to "internal fun MostLoggedFoodsSection("
         ).forEach { (file, function) -> assertTrue(file, source("feature/statistics/$file").contains(function)) }
         assertTrue(source("core/di/DiModules.kt").contains("averagesSectionUseCases = AveragesSectionUseCases("))
+    }
+
+    @Test
+    fun aMostLoggedFoodOpensItsDetailPageAsSearchDoes() {
+        val nav = source("core/navigation/NavGraph.kt")
+        assertTrue(nav.contains("onOpenFood = { foodId -> navController.navigate(Screen.FoodDetail.createRoute(foodId, homeViewModel.currentMeal().name, null)) }"))
+        val foods = source("feature/statistics/MostLoggedFoodsSection.kt")
+        assertTrue(foods.contains("if (food.canOpen) Modifier.mbClickable("))
     }
 }

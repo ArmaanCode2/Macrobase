@@ -797,7 +797,9 @@ fun StatisticsScreen(
     /** The Weight view's empty "Log weight": the Weight screen with its log dialog open. */
     onLogWeight: () -> Unit = {},
     /** "Go to Home" under an empty view counting finished days only: today's Home, where days are marked done. */
-    onGoHome: () -> Unit = {}
+    onGoHome: () -> Unit = {},
+    /** A most logged food's row: that food's detail page, as Search opens it. */
+    onOpenFood: (Long) -> Unit = {}
 ) {
     // Collected only while visible, so coming back after midnight reads the new day (BUG-033)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -839,7 +841,10 @@ fun StatisticsScreen(
     val logFood by rememberUpdatedState(onLogFood)
     val logWeight by rememberUpdatedState(onLogWeight)
     val goHome by rememberUpdatedState(onGoHome)
-    val actions = remember { StatsActions(onLogFood = { logFood() }, onLogWeight = { logWeight() }, onGoHome = { goHome() }) }
+    val openFood by rememberUpdatedState(onOpenFood)
+    val actions = remember {
+        StatsActions(onLogFood = { logFood() }, onLogWeight = { logWeight() }, onGoHome = { goHome() }, onOpenFood = { openFood(it) })
+    }
     Box(modifier = modifier.fillMaxSize()) {
         if (choicesRestored) CompositionLocalProvider(LocalStatsActions provides actions) {
         AnimatedContent(

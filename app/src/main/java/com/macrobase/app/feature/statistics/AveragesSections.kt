@@ -10,8 +10,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.util.onLane
 import com.macrobase.app.domain.model.MealCaloriesBreakdown
+import com.macrobase.app.domain.model.MostLoggedFood
 import com.macrobase.app.domain.model.SecondaryNutrientHistory
 import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
+import com.macrobase.app.domain.usecase.GetMostLoggedFoodsUseCase
 import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,7 +30,8 @@ import java.time.LocalDate
 /** The use cases of the sections under the Averages view's macro split, as the Stats ViewModel takes them. */
 class AveragesSectionUseCases(
     val caloriesByMeal: GetCaloriesByMealUseCase,
-    val nutrientHistory: GetNutrientHistoryUseCase
+    val nutrientHistory: GetNutrientHistoryUseCase,
+    val mostLoggedFoods: GetMostLoggedFoodsUseCase
 )
 
 /**
@@ -53,7 +56,8 @@ data class AveragesSectionsRequest(
 data class AveragesSections(
     val request: AveragesSectionsRequest,
     val meals: MealCaloriesBreakdown?,
-    val nutrients: SecondaryNutrientHistory?
+    val nutrients: SecondaryNutrientHistory?,
+    val foods: List<MostLoggedFood>?
 )
 
 /** What the sections show. */
@@ -90,8 +94,9 @@ internal fun averagesSectionsFlow(
     counted.flatMapLatest { days ->
         combine(
             useCases.caloriesByMeal(r.from, r.to, days).orNoneOnFailure(),
-            useCases.nutrientHistory(r.from, r.to, days).orNoneOnFailure()
-        ) { meals, nutrients -> AveragesSections(r, meals, nutrients) }
+            useCases.nutrientHistory(r.from, r.to, days).orNoneOnFailure(),
+            useCases.mostLoggedFoods(r.from, r.to, days).orNoneOnFailure()
+        ) { meals, nutrients, foods -> AveragesSections(r, meals, nutrients, foods) }
     }.onLane(calculationDispatcher)
 }
 
@@ -111,7 +116,7 @@ internal fun averagesSectionsState(
 
 /**
  * The sections under the Averages view's macro split, each its own composable: calories by meal,
- * and other nutrients over time. They count the averages' days and are left
+ * other nutrients over time and most logged foods. They count the averages' days and are left
  * out when no day counts (the empty state above already says why). Nothing shows before the
  * averages' first figures,
  * which have their own loading look, nor before the sections' own.
@@ -122,6 +127,7 @@ internal fun AveragesSectionsRoute(viewModel: StatisticsViewModel, uiState: Stat
     if (uiState.isLoading) return
     val sections = state.sections ?: return
     val request = sections.request
+    val actions = LocalStatsActions.current
     Column(modifier = Modifier.statsReloading(state.isReloading)) {
         val meals = sections.meals
         if (meals != null && meals.countedDays > 0) {
@@ -132,6 +138,11 @@ internal fun AveragesSectionsRoute(viewModel: StatisticsViewModel, uiState: Stat
         if (nutrients != null && nutrients.days.isNotEmpty()) {
             Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
             NutrientHistorySection(history = nutrients, request = request, today = uiState.today)
+        }
+        val foods = sections.foods
+        if (!foods.isNullOrEmpty()) {
+            Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
+            MostLoggedFoodsSection(foods = foods, onOpenFood = actions.onOpenFood)
         }
     }
 }

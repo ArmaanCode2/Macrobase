@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.repository.DailyFoodLogs
 import com.macrobase.app.domain.repository.DailySecondaryNutrients
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.macrobase.app.core.util.settledOnLane
@@ -250,6 +251,11 @@ class DiaryRepositoryImpl(
                     cholesterolMg = it.cholesterol
                 )
             }
+        }
+
+    override fun observeDailyFoodLogs(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyFoodLogs>> =
+        userDatabase.diaryDao().observeDayFoodLogs(startDate.toEpochDay(), endDate.toEpochDay()).map { rows ->
+            rows.map { DailyFoodLogs(LocalDate.ofEpochDay(it.dateEpochDay), it.foodId, it.foodName, it.timesLogged, it.calories) }
         }
 
     override fun observeFirstLogDate(): Flow<LocalDate?> =

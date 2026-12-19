@@ -102,6 +102,14 @@ interface DiaryDao {
             "WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay GROUP BY dateEpochDay"
     )
     fun observeDaySecondaryNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<DaySecondaryNutrientsRow>>
+
+    // How many times each food was logged on each day, and its calories, for Stats' most logged
+    // foods: a food is its stored id with the name it was logged under, and a recipe is one food
+    @Query(
+        "SELECT dateEpochDay, foodId, foodName, COUNT(*) AS timesLogged, SUM(loggedCalories) AS calories FROM diary_entries " +
+            "WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay GROUP BY dateEpochDay, foodId, foodName"
+    )
+    fun observeDayFoodLogs(startEpochDay: Long, endEpochDay: Long): Flow<List<DayFoodLogRow>>
 }
 
 /** One day's calories and secondary nutrients, as [DiaryDao.observeDaySecondaryNutrients] sums them; null is "not stated". */
@@ -114,6 +122,15 @@ data class DaySecondaryNutrientsRow(
     val saturatedFat: Double?,
     val transFat: Double?,
     val cholesterol: Double?
+)
+
+/** One food on one day, as [DiaryDao.observeDayFoodLogs] counts it. */
+data class DayFoodLogRow(
+    val dateEpochDay: Long,
+    val foodId: Long,
+    val foodName: String,
+    val timesLogged: Int,
+    val calories: Double
 )
 
 data class EntryNutrientRow(

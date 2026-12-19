@@ -8,11 +8,17 @@ import com.macrobase.app.domain.model.ConsistencyStatistics
 /**
  * Where a Stats empty state's button leads: [onLogFood] opens the food search for the meal of the
  * time of day and today, as the "+" sheet's search does; [onLogWeight] opens the Weight screen with
- * its log dialog; [onGoHome] opens today's Home, where a day is marked done. Given once around the
+ * its log dialog; [onGoHome] opens today's Home, where a day is marked done; [onOpenFood] opens a
+ * food's detail page, as Search does (the Averages view's most logged foods). Given once around the
  * views, so a view's own call (such as the two that only take the ViewModel) needs no new argument.
  */
 @Immutable
-internal class StatsActions(val onLogFood: () -> Unit, val onLogWeight: () -> Unit, val onGoHome: () -> Unit = {}) {
+internal class StatsActions(
+    val onLogFood: () -> Unit,
+    val onLogWeight: () -> Unit,
+    val onGoHome: () -> Unit = {},
+    val onOpenFood: (Long) -> Unit = {}
+) {
     /** What [action]'s button does. */
     fun forEmptyState(action: StatsEmptyAction): () -> Unit = when (action) {
         StatsEmptyAction.LOG_FOOD -> onLogFood

@@ -64,6 +64,15 @@ data class DailySecondaryNutrients(
     val cholesterolMg: Double? = null
 )
 
+/** One food logged on one day: how many entries logged it and their calories, as logged. */
+data class DailyFoodLogs(
+    val date: LocalDate,
+    val foodId: Long,
+    val foodName: String,
+    val timesLogged: Int,
+    val calories: Double
+)
+
 /**
  * Repository contract for managing user meal diary logs and calendar adherence data.
  */
@@ -126,6 +135,12 @@ interface DiaryRepository {
      * from the logged snapshots. A store without that detail has none.
      */
     fun observeDailySecondaryNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<DailySecondaryNutrients>> = flowOf(emptyList())
+
+    /**
+     * Each food logged on each day from [startDate] to [endDate], by its stored id and the name it
+     * was logged under, with how many times and its calories. A store without that detail has none.
+     */
+    fun observeDailyFoodLogs(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyFoodLogs>> = flowOf(emptyList())
 
     fun observeLoggedFoodNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedFoodNutrients>> =
         observeNutritionAggregations(startDate, endDate).map { days ->

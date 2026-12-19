@@ -394,7 +394,9 @@ fun NavGraph(
                 onLogFood = { navController.navigate(LogContext(date = null, meal = homeViewModel.currentMeal()).searchRoute) },
                 onLogWeight = { navController.navigate(LogContext(date = null, meal = homeViewModel.currentMeal()).weightLogRoute) },
                 // An empty view counting finished days: today's Home, where a day is marked done, as the Home tab opens it
-                onGoHome = { navController.navigateToTodayDashboard(homeViewModel, keepTabLeft = true) }
+                onGoHome = { navController.navigateToTodayDashboard(homeViewModel, keepTabLeft = true) },
+                // A most logged food: its detail page for the meal of the time of day, today, as Search opens a food
+                onOpenFood = { foodId -> navController.navigate(Screen.FoodDetail.createRoute(foodId, homeViewModel.currentMeal().name, null)) }
             )
         }
 
