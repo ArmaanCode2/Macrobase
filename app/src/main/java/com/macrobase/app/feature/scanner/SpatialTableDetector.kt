@@ -257,6 +257,7 @@ class SpatialTableDetector {
                 // A decimal comma ("12,5 g") reads as one number (BUG-033)
                 val q1 = q1Str?.let { NutritionDigitCorrector.parseDecimal(it, "g") }
                 val u1 = matcher.group(2)?.trim()?.lowercase(Locale.ROOT)
+                if (u1 in NutritionLabelParser.ENERGY_UNITS) continue
                 val q2 = matcher.group(3)?.let { NutritionDigitCorrector.parseDecimal(it, "g") }
                 val q2Unit = matcher.group(4)?.lowercase(Locale.ROOT)
 

@@ -748,13 +748,34 @@ class NutritionLabelParserUnitTests {
         assertEquals(mapOf("fat" to 8.0), values("Per portion: Fat 8 g"))
     }
 
+    // A weight in ounces, or one the camera misread, is not the nutrient the serving is named after
+    @Test
+    fun aServingWithoutAGramWeightGivesItsNutrientNoValue() {
+        val servings = listOf(
+            "Serving Size: 1 Protein Bar (609)", "Serving Size: 1 Protein Bar (2.1 oz)", "Serving Size: 1 Protein Shake (11 fl oz)",
+            "Serving Size: 2 Energy Balls (1.4 oz)", "Serving Size: 3 Fat-free crackers (1 oz)", "Serving Size: 1 Protein Bar",
+            "Whey Protein Serving size 1 scoop (30 g) Servings per container 33",
+            "12 servings per container Serving size 1 bar (40g) Amount per serving Calories"
+        )
+        for (line in servings) {
+            val draft = parser.parseText("Nutrition Facts\n$line\nCalories 200\nTotal Fat 5 g\nProtein 20 g")
+            assertEquals(line, 200.0, draft.perServingValues["calories"]?.value ?: -1.0, 0.01)
+            assertEquals(line, 5.0, draft.perServingValues["fat"]?.value ?: -1.0, 0.01)
+            assertEquals(line, 20.0, draft.perServingValues["protein"]?.value ?: -1.0, 0.01)
+        }
+        // The nutrients after such a serving still count
+        val oneLine = parser.parseText("Nutrition Facts\nServing size 2 cookies Calories 120 Protein 3 g")
+        assertEquals(120.0, oneLine.perServingValues["calories"]?.value ?: -1.0, 0.01)
+        assertEquals(3.0, oneLine.perServingValues["protein"]?.value ?: -1.0, 0.01)
+    }
+
     // Its weight is still the serving's, never a nutrient's figure or the energy
     @Test
     fun aServingLineWithNutrientsStillGivesTheServing() {
         for (line in listOf("Per serving (30 g): Protein 6 g", "Per 30 g serving: Energy 120 kcal, Protein 6 g", "Serving size 30g Calories 120 Total Fat 2g Protein 6g")) {
             assertEquals(line, 30.0, parser.parseText("Nutrition Facts\n$line").servingGrams ?: 0.0, 0.01)
         }
-        for (line in listOf("Energy per portion 120 kcal", "Per portion: Fat 8 g", "Protein per portion 24 g")) {
+        for (line in listOf("Energy per portion 120 kcal", "Per portion: Fat 8 g", "Protein per portion 24 g", "Energy (kcal) per portion 120", "Per portion: 120 kcal", "Carbohydrate, per portion 24 g")) {
             val draft = parser.parseText("Nutrition Facts\n$line")
             assertNull(line, draft.servingGrams)
             // The energy is not the serving's size either

@@ -88,10 +88,12 @@ class NutritionLabelParser {
             return NutritionDigitCorrector.parseDecimal(m.group(1), "g")?.takeIf { it > 0.0 }
         }
 
-        /** A serving's weight or volume on its line, up to a closing bracket: "30 g", "(250 ml)". */
-        private val SERVING_AMOUNT = Regex("""(?<![0-9A-Za-z])(?<![0-9][.,])[0-9]+(?:\.[0-9]+|,[0-9]{1,2})?\s*(?:g|gm|gms|grams|ml)\b\s*\)?""", RegexOption.IGNORE_CASE)
+        /** A serving's weight or volume on its line, up to a closing bracket: "30 g", "(250 ml)", "(2.1 oz)". */
+        private val SERVING_AMOUNT = Regex("""(?<![0-9A-Za-z])(?<![0-9][.,])[0-9]+(?:\.[0-9]+|,[0-9]{1,2})?\s*(?:g|gm|gms|grams|ml|(?:fl\.?\s*)?oz)\b\s*\)?""", RegexOption.IGNORE_CASE)
 
         private val PER_WEIGHED_SERVING = Regex("""\bper\s+[0-9]+(?:[.,][0-9]+)?\s*(?:g|gm|gms|grams|ml)\s+(?:serving|serve|portion)\b""")
+
+        internal val ENERGY_UNITS = setOf("kcal", "cal", "cals", "kj")
 
         /** Where a line starts to speak of the serving. */
         private val SERVING_WORDS = Regex("""\b(?:serving\s*size|serve\s*size|per\s+serving|per\s*serve|per\s+portion|servings?|serve|portion)\b""", RegexOption.IGNORE_CASE)
@@ -112,17 +114,26 @@ class NutritionLabelParser {
         }
 
         /**
-         * Whether [text], a serving line, says only what the serving is: outside the serving's own
-         * words ([servingSpan]) it names no nutrient with a figure. "Serving Size: 1 Protein Bar
-         * (60g)" does; "Per serving (30 g): Protein 6 g" also holds the protein.
+         * What [text], a serving line, says of the serving: its [servingSpan], or, when it gives no
+         * weight that can be read ("1 Protein Bar (609)"), its words up to the first nutrient that has
+         * its figure. Null when the line is a nutrient's own ("Energy per portion 120 kcal").
+         */
+        internal fun servingPart(text: String): IntRange? {
+            servingSpan(text)?.let { return it }
+            val words = SERVING_WORDS.find(text) ?: return null
+            val nutrient = WORDS_READER.nutrientWithFigure.find(text)?.range?.first ?: text.length
+            return if (words.range.first < nutrient) words.range.first until nutrient else null
+        }
+
+        /**
+         * Whether [text], a serving line, says only what the serving is: outside of that
+         * ([servingPart]) no nutrient has its figure beside it. "Serving Size: 1 Protein Bar (60g)"
+         * does; "Per serving (30 g): Protein 6 g" also holds the protein. Another figure, as in "12
+         * servings per container", is no nutrient's.
          */
         internal fun namesOnlyTheServing(text: String): Boolean {
-            val span = servingSpan(text)
-            // Without a weight the serving's own figure comes before its words: "1 Protein Bar"
-            val rest = if (span == null) text else text.removeRange(span)
-            val lower = rest.lowercase(Locale.ROOT)
-            val nutrient = WORDS_READER.ALL_NUTRIENT_WORDS.find(lower) ?: return true
-            return (if (span == null) lower.substring(nutrient.range.last + 1) else lower).none(Char::isDigit)
+            val part = servingPart(text)
+            return !WORDS_READER.nutrientWithFigure.containsMatchIn(if (part == null) text else text.replaceRange(part, " | "))
         }
         const val SALT_TO_SODIUM_FACTOR = 2.54 // 1g Salt ≈ 393.4mg Sodium (Salt / 2.54)
     }
@@ -931,7 +942,7 @@ class NutritionLabelParser {
         val words = row.elements.map { it.text.trim() }
         val text = if (words.isEmpty()) row.text else words.joinToString(" ")
         if (namesOnlyTheServing(text)) return null
-        val span = servingSpan(text) ?: return row
+        val span = servingPart(text) ?: return row
         if (words.isEmpty()) return row.copy(text = text.removeRange(span).trim())
         val kept = mutableListOf<OcrElement>()
         var start = 0
@@ -1015,6 +1026,8 @@ class NutritionLabelParser {
                     servingNumber(q1Str)
                 }
                 val u1 = matcher.group(2)?.trim()?.lowercase(Locale.ROOT)
+                // "Per portion: 120 kcal" is its energy, not its size
+                if (u1 in ENERGY_UNITS) continue
                 val q2 = servingNumber(matcher.group(3))
                 val u2 = matcher.group(4)?.trim()?.lowercase(Locale.ROOT)
 
@@ -1827,7 +1840,7 @@ class NutritionLabelParser {
             SODIUM_PATTERNS + SALT_PATTERNS + POTASSIUM_PATTERNS + CALCIUM_PATTERNS + IRON_PATTERNS
 
     /** Any nutrient's word, longest first; "includes" opens the added sugars of a US label. */
-    internal val ALL_NUTRIENT_WORDS: Regex = (NUTRIENT_WORDS + "includes")
+    private val ALL_NUTRIENT_WORDS: Regex = (NUTRIENT_WORDS + "includes")
         .sortedByDescending { it.length }.let { words -> Regex(words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""")) }
 
     /**
@@ -1838,7 +1851,21 @@ class NutritionLabelParser {
     internal val servingNutrientEnd: Regex = NUTRIENT_WORDS.sortedByDescending { it.length }.let { words ->
         Regex(
             words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""") +
-                """[\s:]*(?:\(?\s*(?:per|pro|par|pour|por|je)\s+(?:serv\w*|portion\w*|porci\w*)\s*\)?[\s:]*)?$"""
+                """[\s:,]*(?:\([^)0-9]*\)[\s:,]*)?(?:\(?\s*(?:per|pro|par|pour|por|je)\s+(?:serv\w*|portion\w*|porci\w*)\s*\)?[\s:]*)?$"""
+        )
+    }
+
+    /**
+     * A nutrient's word with its own figure right beside it: after it, with no more than its unit in
+     * brackets or "per serving" between ("Fat 8 g", "Energy (kcal) per portion 120"), or before it
+     * with its unit ("6 g protein"). "Protein Bar (60g)" is a food's name with the food's weight.
+     */
+    internal val nutrientWithFigure: Regex = NUTRIENT_WORDS.sortedByDescending { it.length }.joinToString("|").let { words ->
+        Regex(
+            """\b(?:$words)\b[\s:,]*(?:\([^)0-9]*\)[\s:,]*)?(?:(?:value|content)\b[\s:]*)?""" +
+                """(?:\(?\s*(?:per|pro|par|pour|por|je)\s+(?:serv\w*|portion\w*|porci\w*)\s*\)?[\s:]*)?[<>~]?\s*[0-9]""" +
+                """|[0-9]\s*(?:g|mg|mcg|kcal|cal|kj)\s+(?:of\s+)?(?:$words)\b""",
+            RegexOption.IGNORE_CASE
         )
     }
 
