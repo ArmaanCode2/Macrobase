@@ -212,6 +212,21 @@ class BackupReminderFlowTests {
         assertEquals(REMINDER_DAY, preferences.observeBackupReminderDismissedDay().first())
     }
 
+    // Left open overnight, Home works the reminder out for the new day when it is shown again
+    @Test
+    fun itShowsOnTheDayItIsDueWithoutAFoodBeingLogged() = runBlocking {
+        logDays(9)
+        goals.updateGoals(Goal(dailyCalorieGoal = 1800.0))
+        preferences.setLastBackupDay(REMINDER_DAY.minusDays(29))
+        val vm = home()
+        vm.awaitReminder(false)
+
+        clock.advanceBy(java.time.Duration.ofDays(1))
+        vm.onAppResumed()
+        vm.awaitReminder(true)
+        Unit
+    }
+
     @Test
     fun aFinishedExportTakesTheReminderAway() = runBlocking {
         logDays(9)

@@ -128,6 +128,28 @@ class AppShortcutTests {
         assertEquals(listOf(Screen.Home.route, Screen.EditCustomFood.route), nav.routes())
     }
 
+    // The form was opened from the Basket's own "Add food": opening the Basket must not go back past it
+    @Test
+    fun openingTheBasketNeverClosesAFormOverIt() {
+        val nav = navController()
+        nav.openBasket()
+        nav.navigate(LogContext(null, MealType.LUNCH).searchRoute)
+        nav.navigate(Screen.EditCustomFood.createRoute())
+        nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
+        nav.openBasket()
+
+        val form = Screen.EditCustomFood.route
+        assertEquals(listOf(Screen.Home.route, Screen.Basket.route, Screen.Search.route, form, Screen.Search.route, Screen.Basket.route), nav.routes())
+        // From here on there is no form in between, so the Basket is not stacked again
+        nav.navigate(LogContext(null, MealType.LUNCH).searchRoute)
+        nav.openBasket()
+        assertEquals(Screen.Basket.route, nav.routes().last())
+        assertEquals(2, nav.routes().count { it == Screen.Basket.route })
+
+        assertTrue(nav.returnFromLogging())
+        assertEquals(form, nav.routes().last())
+    }
+
     @Test
     fun loggingWithNoFormOpenGoesHome() {
         val nav = navController()

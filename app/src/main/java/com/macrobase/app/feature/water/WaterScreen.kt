@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.water
 
+import kotlin.math.abs
 import androidx.compose.foundation.layout.heightIn
 import com.macrobase.app.core.designsystem.components.rememberMbTouchArea
 import kotlinx.coroutines.flow.first
@@ -176,7 +177,11 @@ class WaterViewModel(
         scope = viewModelScope,
         writes = writes,
         running = runningDeletes,
-        awaitDropped = { id -> storedState.first { state -> state.entries.none { it.id == id } } },
+        awaitDropped = { id ->
+            storedState.first { state ->
+                state.entries.none { it.id == id } && abs(state.totalIntakeMl - state.entries.sumOf { it.amountMl }) < 0.5
+            }
+        },
         delete = { id -> deleteWaterEntryUseCase(id) }
     )
 
@@ -228,11 +233,12 @@ class WaterViewModel(
 
 /**
  * [state] without the logs in [hidden]: their rows are gone and the total is what the others add up
- * to. The total is read apart from the rows, and drops first once a log is really deleted, so with
- * a hidden row in the list it is added up from the rows that are left, never taken off twice.
+ * to. The total is read apart from the rows, and once a log is really deleted either can answer
+ * first, so while a log is hidden the total is always added up from the rows that are left: never
+ * taken off twice, and never back at what it was.
  */
 internal fun waterWithoutEntries(state: WaterUiState, hidden: Set<Long>): WaterUiState {
-    if (state.entries.none { it.id in hidden }) return state
+    if (hidden.isEmpty()) return state
     val left = state.entries.filterNot { it.id in hidden }
     return state.copy(entries = left, totalIntakeMl = left.sumOf { it.amountMl })
 }

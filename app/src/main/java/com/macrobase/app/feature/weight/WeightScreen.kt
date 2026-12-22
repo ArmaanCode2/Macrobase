@@ -378,6 +378,9 @@ class WeightViewModel(
 
     /** [onSaved] runs once the weigh-in is stored, so its dialog stays open if it was not (BUG-022). */
     fun logWeight(date: LocalDate, weightKg: Double, note: String? = null, onSaved: () -> Unit = {}) {
+        // A day holds one weigh-in: this one takes the place of the deleted one, so its Undo would bring nothing back
+        val deleted = undoableDelete.waiting.value
+        if (weightHistory.replayCache.firstOrNull()?.any { it.id == deleted && it.date == date } == true) undoableDelete.commit()
         writes.launch(onSaved) { addWeightEntryUseCase(date, weightKg, note) }
     }
 

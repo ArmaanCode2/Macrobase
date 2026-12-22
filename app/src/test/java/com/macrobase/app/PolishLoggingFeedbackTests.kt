@@ -501,6 +501,8 @@ class PolishLoggingFeedbackTests {
     @Test
     fun aBasketFurtherDownTheStackIsReturnedToAndNoSecondOneIsStacked() {
         assertEquals(BasketOpening.RETURN, basketOpening(isCurrent = false, isOnBackStack = true))
+        // Unless that would close a form with something typed in it
+        assertEquals(BasketOpening.OPEN, basketOpening(isCurrent = false, isOnBackStack = true, formOverIt = true))
     }
 
     // BUG-023: a double tap, or "View" while the Basket is already open
@@ -518,7 +520,7 @@ class PolishLoggingFeedbackTests {
 
         assertTrue(helper.contains("val isCurrent = currentDestination?.route == Screen.Basket.route"))
         assertTrue(helper.contains("val isOnBackStack = runCatching { getBackStackEntry(Screen.Basket.route) }.isSuccess"))
-        assertTrue(helper.contains("when (basketOpening(isCurrent, isOnBackStack)) {"))
+        assertTrue(helper.contains("when (basketOpening(isCurrent, isOnBackStack, formOverIt)) {"))
         assertTrue(helper.contains("BasketOpening.RETURN -> popBackStack(Screen.Basket.route, inclusive = false)"))
         // The dock's button, Home's and Search's header buttons (Home's also for its "View"), and
         // "View" from Food Detail and from the Recipes view

@@ -1,5 +1,11 @@
 package com.macrobase.app
 
+import com.macrobase.app.domain.model.BackupRecordCountsDto
+import com.macrobase.app.domain.model.BackupManifestDto
+import java.io.File
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
 import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.core.util.SafeWrites
 import com.macrobase.app.core.util.UndoableDelete
@@ -84,6 +90,7 @@ private class WaterTable(vararg logs: WaterEntry) : WaterRepository {
     val deleted = mutableListOf<Long>()
     var gate: CompletableDeferred<Unit>? = null
     var failing = false
+    var totalAnswersAfterMs = 0L
 
     override suspend fun addWaterEntry(entry: WaterEntry): Long {
         rows.update { it + entry.copy(id = 100L + it.size) }
@@ -96,7 +103,10 @@ private class WaterTable(vararg logs: WaterEntry) : WaterRepository {
         deleted += entryId
         rows.update { list -> list.filterNot { it.id == entryId } }
     }
-    override fun observeWaterTotalForDate(date: LocalDate) = rows.map { list -> list.filter { it.date == date }.sumOf { it.amountMl } }
+    override fun observeWaterTotalForDate(date: LocalDate) = rows.map { list ->
+        if (totalAnswersAfterMs > 0) delay(totalAnswersAfterMs)
+        list.filter { it.date == date }.sumOf { it.amountMl }
+    }
     override suspend fun getWaterTotalForDate(date: LocalDate) = observeWaterTotalForDate(date).first()
     override fun observeWaterEntriesForDate(date: LocalDate) = rows.map { list -> list.filter { it.date == date } }
     override suspend fun getWaterEntriesForDate(date: LocalDate) = observeWaterEntriesForDate(date).first()
@@ -192,13 +202,33 @@ class TrackerDeleteUndoTests {
         assertTrue(table.deleted.isEmpty())
     }
 
-    // The total drops before the rows do: taken off twice, 750 less 500 would read less than nothing
+    // Once the log is really deleted the total and the rows answer apart, in either order
     @Test
-    fun theTotalIsNeverTakenOffTwice() {
-        val state = WaterUiState(totalIntakeMl = 250.0, entries = listOf(log(1, 250.0), log(2, 500.0)))
+    fun theTotalIsNeverTakenOffTwiceNorBackAtWhatItWas() {
+        val totalFirst = WaterUiState(totalIntakeMl = 250.0, entries = listOf(log(1, 250.0), log(2, 500.0)))
+        val rowsFirst = WaterUiState(totalIntakeMl = 750.0, entries = listOf(log(1, 250.0)))
 
-        assertEquals(250.0, waterWithoutEntries(state, setOf(2L)).totalIntakeMl, 0.0)
-        assertSame(state, waterWithoutEntries(state, setOf(9L)))
+        assertEquals(250.0, waterWithoutEntries(totalFirst, setOf(2L)).totalIntakeMl, 0.0)
+        assertEquals(250.0, waterWithoutEntries(rowsFirst, setOf(2L)).totalIntakeMl, 0.0)
+        assertSame(rowsFirst, waterWithoutEntries(rowsFirst, emptySet()))
+    }
+
+    // The rows answer at once and the total a second later, as two queries can
+    @Test
+    fun aTotalThatAnswersLateNeverShowsTheDeletedLogAgain() = runTest(dispatcher) {
+        val table = WaterTable(log(1, 250.0), log(2, 500.0)).apply { totalAnswersAfterMs = 1_000L }
+        val vm = water(table)
+        val totals = mutableListOf<Double>()
+        backgroundScope.launch { vm.uiState.collect { totals += it.totalIntakeMl } }
+        vm.undoableDelete.request(2L)
+        runCurrent()
+        vm.undoableDelete.commit(2L)
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals("$totals", listOf(750.0, 250.0), totals.distinct())
+        assertEquals(250.0, totals.last(), 0.0)
+        assertTrue(vm.undoableDelete.hidden.value.isEmpty())
     }
 
     @Test
@@ -290,8 +320,15 @@ class TrackerDeleteUndoTests {
         vm.undoableDelete.request(3L)
         advanceUntilIdle()
 
+        // On another day it is another weigh-in, and the Undo stays
+        vm.logWeight(TRACKED.minusDays(4), 81.0)
+        advanceUntilIdle()
+        assertEquals(3L, vm.undoableDelete.waiting.value)
+        table.deleteWeightEntryForDate(TRACKED.minusDays(4))
+
         vm.logWeight(TRACKED, 79.5)
         advanceUntilIdle()
+        assertNull("an Undo here would bring nothing back", vm.undoableDelete.waiting.value)
         assertEquals(79.5, vm.uiState.value.selectedDateWeight!!.weightKg, 0.0)
         assertEquals(listOf(79.5), vm.uiState.value.entries.map { it.weightKg })
 
@@ -322,7 +359,9 @@ class RunningDeletesTests {
             used = true
             outputStream.write("PK".toByteArray())
         }
-        override suspend fun validateBackupArchive(inputStream: InputStream) = BackupValidationResult(isValid = true)
+        private val manifest = BackupManifestDto(exportedAt = "2026-12-22T08:00:00Z", timeZone = "UTC", counts = BackupRecordCountsDto())
+        override suspend fun validateBackupArchive(inputStream: InputStream) =
+            BackupValidationResult(isValid = true, manifest = manifest, backupData = MacroBaseBackupData(manifest = manifest))
         override suspend fun importUserData(backupData: MacroBaseBackupData, mode: ImportMode): ImportResult {
             used = true
             return ImportResult(true, mode)
@@ -350,6 +389,51 @@ class RunningDeletesTests {
         gate.complete(Unit)
         withTimeout(5_000) { vm.uiState.first { it.exportSuccessMessage != null } }
         assertTrue(repo.used)
+    }
+
+    @Test
+    fun aRestoreWaitsForADeleteThatIsStillBeingWritten() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined)
+        val delete = UndoableDelete<Long>(scope, SafeWrites(scope), running) { gate.await() }
+        delete.request(7L)
+        delete.commit()
+        val repo = Portability()
+        val vm = viewModel(repo)
+        vm.validateAndPreviewBackup { java.io.ByteArrayInputStream(ByteArray(0)) }
+        withTimeout(5_000) { vm.uiState.first { it.previewData != null } }
+
+        vm.onSelectImportMode(ImportMode.MERGE)
+        Thread.sleep(50)
+        assertFalse("the restore wrote the data before the delete was written", repo.used)
+
+        gate.complete(Unit)
+        withTimeout(5_000) { vm.uiState.first { it.importResult != null } }
+        assertTrue(repo.used)
+    }
+
+    // The app closes the screen's ViewModel with a delete still waiting: its scope is gone, the delete is not
+    @Test
+    fun aDeleteLeftWaitingIsMadeRealWhenItsScreenIsGone() = runBlocking {
+        val deleted = mutableListOf<Long>()
+        val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined)
+        val delete = UndoableDelete<Long>(scope, SafeWrites(scope), running) { deleted += it }
+        delete.request(7L)
+        scope.cancel()
+
+        delete.commitOnCleared()
+        withTimeout(5_000) { running.await() }
+        delete.commitOnCleared()
+
+        assertEquals(listOf(7L), deleted)
+    }
+
+    // Weight's ViewModel is built by hand, so forgetting the shared one would still compile
+    @Test
+    fun everyScreenSharesTheSameRunningDeletes() {
+        val modules = listOf(File("src/main/java/com/macrobase/app/core/di/DiModules.kt"), File("app/src/main/java/com/macrobase/app/core/di/DiModules.kt")).first { it.exists() }.readText()
+        assertTrue(modules.contains("single { RunningDeletes() }"))
+        assertTrue(modules.lines().single { it.contains("viewModel { WeightViewModel(") }.contains("runningDeletes = get()"))
     }
 
     @Test

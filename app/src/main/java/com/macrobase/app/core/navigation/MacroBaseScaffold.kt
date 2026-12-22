@@ -422,7 +422,7 @@ internal enum class BasketOpening {
     /** A Basket is further down the stack: the screens above it are closed and that Basket is shown again. */
     RETURN,
 
-    /** There is no Basket on the stack: one is opened on top. */
+    /** There is no Basket on the stack, or a form is open over it: one is opened on top. */
     OPEN
 }
 
@@ -431,10 +431,13 @@ internal enum class BasketOpening {
  * the Basket (its "Add food" opens Search, where the header's basket button and a message's "View"
  * both open the Basket), the Basket underneath is returned to. A second one on top would make
  * Home, Basket, Search, Basket, and with an empty basket that loop has no end.
+ *
+ * The one exception is a form over that Basket ([formOverIt]), left open when a shortcut on the app's
+ * icon started something else: going back past it would throw away what was typed, unasked.
  */
-internal fun basketOpening(isCurrent: Boolean, isOnBackStack: Boolean): BasketOpening = when {
+internal fun basketOpening(isCurrent: Boolean, isOnBackStack: Boolean, formOverIt: Boolean = false): BasketOpening = when {
     isCurrent -> BasketOpening.STAY
-    isOnBackStack -> BasketOpening.RETURN
+    isOnBackStack && !formOverIt -> BasketOpening.RETURN
     else -> BasketOpening.OPEN
 }
 
@@ -442,7 +445,8 @@ internal fun basketOpening(isCurrent: Boolean, isOnBackStack: Boolean): BasketOp
 fun NavHostController.openBasket() {
     val isCurrent = currentDestination?.route == Screen.Basket.route
     val isOnBackStack = runCatching { getBackStackEntry(Screen.Basket.route) }.isSuccess
-    when (basketOpening(isCurrent, isOnBackStack)) {
+    val formOverIt = formOverBasket(openRoutes())
+    when (basketOpening(isCurrent, isOnBackStack, formOverIt)) {
         BasketOpening.STAY -> Unit
         BasketOpening.RETURN -> popBackStack(Screen.Basket.route, inclusive = false)
         BasketOpening.OPEN -> navigate(Screen.Basket.route) { launchSingleTop = true }

@@ -16,11 +16,13 @@ class BackupReminderUseCase(
     private val diaryRepository: DiaryRepository,
     private val clock: Clock = DeviceClock
 ) {
-    operator fun invoke(): Flow<BackupReminder> = combine(
+    /** The reminder on each day of [today], which the screen moves on when it is shown again. */
+    operator fun invoke(today: Flow<LocalDate>): Flow<BackupReminder> = combine(
+        today,
         preferencesRepository.observeLastBackupDay(),
         preferencesRepository.observeBackupReminderDismissedDay(),
         diaryRepository.observeLoggedDayCount()
-    ) { lastBackup, dismissedOn, loggedDays -> backupReminder(LocalDate.now(clock), lastBackup, dismissedOn, loggedDays) }
+    ) { day, lastBackup, dismissedOn, loggedDays -> backupReminder(day, lastBackup, dismissedOn, loggedDays) }
 
     /** Puts the reminder off from today. */
     suspend fun dismiss() = preferencesRepository.setBackupReminderDismissedDay(LocalDate.now(clock))

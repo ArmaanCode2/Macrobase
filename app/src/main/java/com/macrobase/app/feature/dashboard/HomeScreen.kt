@@ -366,13 +366,16 @@ class HomeViewModel(
         initialValue = null
     )
 
+    /** The day the backup reminder is for: today, as of the last time the app came to the front. */
+    private val reminderDay = MutableStateFlow(today())
+
     /**
      * Home's backup reminder, and null until it has been read. It waits while the first-run card is
      * there: a new user is asked one thing at a time. Followed while Home is away, as that card is.
      */
     val backupReminder: StateFlow<BackupReminder?> = combine(
         showSetTargetCard,
-        backupReminderUseCase?.invoke()?.catch { emit(BackupReminder.Hidden) } ?: flowOf(BackupReminder.Hidden)
+        backupReminderUseCase?.invoke(reminderDay)?.catch { emit(BackupReminder.Hidden) } ?: flowOf(BackupReminder.Hidden)
     ) { setTarget, reminder ->
         when (setTarget) {
             null -> null
@@ -452,6 +455,7 @@ class HomeViewModel(
     /** The app is in the foreground again: a dashboard left on today moves to the new day (BUG-040). */
     fun onAppResumed() {
         val today = today()
+        reminderDay.value = today
         // A day the user picked that has since become today follows the calendar from now on
         if (_selectedDate.value == today) followsToday = true
         if (followsToday && _selectedDate.value != today) {
