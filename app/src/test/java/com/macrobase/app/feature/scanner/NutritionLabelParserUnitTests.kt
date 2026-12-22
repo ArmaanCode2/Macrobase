@@ -732,6 +732,52 @@ class NutritionLabelParserUnitTests {
         }
     }
 
+    // The serving line was dropped whole, and every nutrient printed on it with it
+    @Test
+    fun aNutrientOnTheServingLineIsStillRead() {
+        fun values(line: String) = parser.parseText("Nutrition Facts\n$line").let { draft ->
+            listOf("calories", "protein", "fat").associateWith { draft.perServingValues[it]?.value }.filterValues { it != null }
+        }
+
+        assertEquals(mapOf("protein" to 6.0), values("Per serving (30 g): Protein 6 g"))
+        assertEquals(mapOf("calories" to 120.0, "protein" to 6.0, "fat" to 3.0), values("Per serving (30 g): Energy 120 kcal, Protein 6 g, Fat 3 g"))
+        assertEquals(mapOf("calories" to 120.0, "protein" to 6.0), values("Per 30 g serving: Energy 120 kcal, Protein 6 g"))
+        assertEquals(mapOf("calories" to 120.0, "protein" to 6.0, "fat" to 2.0), values("Serving size 30g Calories 120 Total Fat 2g Protein 6g"))
+        assertEquals(mapOf("calories" to 120.0), values("Amount per serving (30 g) Calories 120"))
+        assertEquals(mapOf("calories" to 120.0), values("Energy per portion 120 kcal"))
+        assertEquals(mapOf("fat" to 8.0), values("Per portion: Fat 8 g"))
+    }
+
+    // Its weight is still the serving's, never a nutrient's figure or the energy
+    @Test
+    fun aServingLineWithNutrientsStillGivesTheServing() {
+        for (line in listOf("Per serving (30 g): Protein 6 g", "Per 30 g serving: Energy 120 kcal, Protein 6 g", "Serving size 30g Calories 120 Total Fat 2g Protein 6g")) {
+            assertEquals(line, 30.0, parser.parseText("Nutrition Facts\n$line").servingGrams ?: 0.0, 0.01)
+        }
+        for (line in listOf("Energy per portion 120 kcal", "Per portion: Fat 8 g", "Protein per portion 24 g")) {
+            val draft = parser.parseText("Nutrition Facts\n$line")
+            assertNull(line, draft.servingGrams)
+            // The energy is not the serving's size either
+            assertEquals(line, 1.0, draft.servingSize ?: 1.0, 0.0)
+        }
+    }
+
+    // Printed under the column headers, where the table detector looks for rows
+    @Test
+    fun theCameraPathSkipsAServingLineUnderTheHeaders() {
+        val lines = listOf(
+            makeLine("NUTRITION INFORMATION", 50, 20, 600, 50),
+            makeLine("Nutrients Per 100g Per Serving", 50, 60, 650, 90),
+            makeLine("Serving Size: 1 Protein Bar (60g)", 50, 100, 600, 130),
+            makeLine("Energy 350 kcal 210 kcal", 50, 140, 650, 170),
+            makeLine("Protein 33.3 g 20.0 g", 50, 180, 650, 210)
+        )
+        val draft = parser.parse(OcrResult(fullText = lines.joinToString("\n") { it.text }, blocks = emptyList(), lines = lines))
+
+        assertEquals(60.0, draft.servingGrams ?: 0.0, 0.01)
+        assertEquals(33.3, draft.protein!!.value, 0.1)
+    }
+
     // The camera path, with word boxes and its own table detector
     @Test
     fun theCameraPathNeverTakesTheServingLineForTheNutrientsRow() {

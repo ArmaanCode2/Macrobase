@@ -87,6 +87,43 @@ class NutritionLabelParser {
             if (gramsFollowANutrient(text.substring(0, m.start()))) return null
             return NutritionDigitCorrector.parseDecimal(m.group(1), "g")?.takeIf { it > 0.0 }
         }
+
+        /** A serving's weight or volume on its line, up to a closing bracket: "30 g", "(250 ml)". */
+        private val SERVING_AMOUNT = Regex("""(?<![0-9A-Za-z])(?<![0-9][.,])[0-9]+(?:\.[0-9]+|,[0-9]{1,2})?\s*(?:g|gm|gms|grams|ml)\b\s*\)?""", RegexOption.IGNORE_CASE)
+
+        private val PER_WEIGHED_SERVING = Regex("""\bper\s+[0-9]+(?:[.,][0-9]+)?\s*(?:g|gm|gms|grams|ml)\s+(?:serving|serve|portion)\b""")
+
+        /** Where a line starts to speak of the serving. */
+        private val SERVING_WORDS = Regex("""\b(?:serving\s*size|serve\s*size|per\s+serving|per\s*serve|per\s+portion|servings?|serve|portion)\b""", RegexOption.IGNORE_CASE)
+
+        private val WORDS_READER: NutritionLabelParser by lazy { NutritionLabelParser() }
+
+        /**
+         * Where [text], a serving line, speaks of the serving itself: from its words to its weight,
+         * whichever comes first ("Serving size: 1 Protein Bar (60g)", "30 g serving"). Null when it
+         * gives no weight. A nutrient's grams are not the serving's ([gramsFollowANutrient]).
+         */
+        internal fun servingSpan(text: String): IntRange? {
+            val words = SERVING_WORDS.find(text) ?: return null
+            val before = SERVING_AMOUNT.findAll(text).lastOrNull { it.range.last < words.range.first && text.substring(it.range.last + 1, words.range.first).isBlank() }
+            val after = SERVING_AMOUNT.find(text, words.range.last + 1)
+            val amount = listOfNotNull(before, after).firstOrNull { !gramsFollowANutrient(text.substring(0, it.range.first)) } ?: return null
+            return minOf(words.range.first, amount.range.first)..maxOf(words.range.last, amount.range.last)
+        }
+
+        /**
+         * Whether [text], a serving line, says only what the serving is: outside the serving's own
+         * words ([servingSpan]) it names no nutrient with a figure. "Serving Size: 1 Protein Bar
+         * (60g)" does; "Per serving (30 g): Protein 6 g" also holds the protein.
+         */
+        internal fun namesOnlyTheServing(text: String): Boolean {
+            val span = servingSpan(text)
+            // Without a weight the serving's own figure comes before its words: "1 Protein Bar"
+            val rest = if (span == null) text else text.removeRange(span)
+            val lower = rest.lowercase(Locale.ROOT)
+            val nutrient = WORDS_READER.ALL_NUTRIENT_WORDS.find(lower) ?: return true
+            return (if (span == null) lower.substring(nutrient.range.last + 1) else lower).none(Char::isDigit)
+        }
         const val SALT_TO_SODIUM_FACTOR = 2.54 // 1g Salt ≈ 393.4mg Sodium (Salt / 2.54)
     }
 
@@ -173,10 +210,11 @@ class NutritionLabelParser {
             else -> rawBasis
         }
 
-        // The line read as the serving is never also a nutrient's row: "Serving Size: 1 Protein Bar
-        // (60g)" is a 60 g bar, not 60 g of protein (100 g per 100 g) (review of 8d2c60b, item 17)
+        // What the serving line says of the serving is never also a nutrient's row: "Serving Size: 1
+        // Protein Bar (60g)" is a 60 g bar, not 60 g of protein (100 g per 100 g) (review of 8d2c60b,
+        // item 17). What else is printed on it still counts: "Per serving (30 g): Protein 6 g"
         val servingLines = setOfNotNull(servingInfo.servingDescription, spatialResult.servingDescription).map { it.trim() }.toSet()
-        fun isServingLine(row: SpatialRow): Boolean = row.text.trim() in servingLines
+        fun withoutServing(row: SpatialRow): SpatialRow? = if (row.text.trim() in servingLines) besideServing(row) else row
 
         // Filter sections: Amino Acid Profile or Ingredients end the table only once a nutrient row
         // with its number has been read. Above that they are text printed before the table (BUG-012)
@@ -186,7 +224,7 @@ class NutritionLabelParser {
         // A claim above the table ("High Protein Bar 20g Protein") is not the nutrient's row. Those
         // rows are only a last resort, for a label that prints its header below its values (BUG-013)
         val tableStart = tableStartIndex(spatialRows)
-        val rowsAboveTable = spatialRows.take(tableStart).filterNot { isIngredientText(it.text.lowercase(Locale.ROOT)) || isServingLine(it) }
+        val rowsAboveTable = spatialRows.take(tableStart).filterNot { isIngredientText(it.text.lowercase(Locale.ROOT)) }.mapNotNull(::withoutServing)
         for (row in spatialRows.drop(tableStart)) {
             val lower = row.text.lowercase(Locale.ROOT)
             if (lower.contains("nutrition") || lower.contains("nutrients") || lower.contains("100g") || lower.contains("energy") || lower.contains("protein")) {
@@ -201,8 +239,7 @@ class NutritionLabelParser {
             if (foundTableOrNutrient && LabelRowFilters.isDailyValueFootnote(lower)) {
                 break
             }
-            if (isServingLine(row)) continue
-            filteredRows.add(row)
+            filteredRows.add(withoutServing(row) ?: continue)
             if (ALL_NUTRIENT_WORDS.containsMatchIn(lower) && row.elements.any(::holdsValue)) nutrientRowSeen = true
         }
 
@@ -889,6 +926,28 @@ class NutritionLabelParser {
     // HELPER EXTRACTION FUNCTIONS
     // =========================================================================
 
+    /** [row], the serving line, without what it says of the serving; null when that is all it says ([namesOnlyTheServing]). */
+    private fun besideServing(row: SpatialRow): SpatialRow? {
+        val words = row.elements.map { it.text.trim() }
+        val text = if (words.isEmpty()) row.text else words.joinToString(" ")
+        if (namesOnlyTheServing(text)) return null
+        val span = servingSpan(text) ?: return row
+        if (words.isEmpty()) return row.copy(text = text.removeRange(span).trim())
+        val kept = mutableListOf<OcrElement>()
+        var start = 0
+        for ((i, word) in words.withIndex()) {
+            val end = start + word.length
+            // The part of the word before the serving's words, and the part after them
+            for (part in listOf(start until minOf(end, span.first), maxOf(start, span.last + 1) until end)) {
+                if (part.isEmpty()) continue
+                val shown = text.substring(part.first, part.last + 1).trim()
+                if (shown.isNotEmpty()) kept.add(row.elements[i].copy(text = shown))
+            }
+            start = end + 1
+        }
+        return row.copy(text = kept.joinToString(" ") { it.text }, elements = kept)
+    }
+
     private fun detectBasis(lines: List<OcrLine>, fullText: String): NutritionBasis {
         val lowerText = fullText.lowercase(Locale.ROOT)
 
@@ -906,6 +965,9 @@ class NutritionLabelParser {
         ) {
             return NutritionBasis.PER_SERVING
         }
+
+        // "Per 30 g serving": the weight printed before the word
+        if (PER_WEIGHED_SERVING.containsMatchIn(lowerText)) return NutritionBasis.PER_SERVING
 
         // "Per 1 cup (250 mL)", "Per bar (40g)", "Per biscuit": one unit of the food (BUG-020)
         if (PER_UNIT_WITH_WEIGHT_PATTERN.containsMatchIn(lowerText) || PER_ITEM_PATTERN.containsMatchIn(lowerText)) {
@@ -940,6 +1002,9 @@ class NutritionLabelParser {
         for (line in lines) {
             val matcher = pattern.matcher(line.text)
             if (matcher.find()) {
+                // "Protein per portion 24 g", "Energy per portion 120 kcal": the figure is the nutrient's
+                val figure = listOf(1, 3).map(matcher::start).firstOrNull { it >= 0 }
+                if (figure != null && gramsFollowANutrient(line.text.substring(0, figure))) continue
                 val q1Str = matcher.group(1)?.trim()
                 val q1 = if (q1Str != null && q1Str.contains("/")) {
                     val parts = q1Str.split("/")
@@ -1762,7 +1827,7 @@ class NutritionLabelParser {
             SODIUM_PATTERNS + SALT_PATTERNS + POTASSIUM_PATTERNS + CALCIUM_PATTERNS + IRON_PATTERNS
 
     /** Any nutrient's word, longest first; "includes" opens the added sugars of a US label. */
-    private val ALL_NUTRIENT_WORDS: Regex = (NUTRIENT_WORDS + "includes")
+    internal val ALL_NUTRIENT_WORDS: Regex = (NUTRIENT_WORDS + "includes")
         .sortedByDescending { it.length }.let { words -> Regex(words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""")) }
 
     /**
