@@ -143,7 +143,7 @@ To prevent primary key collisions across federated food sources within a unified
                     ▼                                 ▼
 +───────────────────────────────────────+ +───────────────────────────────+
 |          BasketRepository             | |       DiaryRepository         |
-|   - In-memory StateFlow singleton     | |   - updateEntry(diaryEntry)   |
+|   - StateFlow, saved to a file        | |   - updateEntry(diaryEntry)   |
 |   - BasketItem snapshot created       | |   - Room UPDATE transaction   |
 +───────────────────┬───────────────────+ +───────────────────────────────+
                     │ User reviews & taps "Log All Foods"

@@ -18,8 +18,8 @@ All documents are synchronized with the actual Kotlin codebase (`app/src/main/ja
 | Document | Description |
 | :--- | :--- |
 | **[ARCHITECTURE.md](ARCHITECTURE.md)** | **High-Level System Architecture**: Clean Architecture layers (Presentation, Domain, Data), unidirectional data flow (UDF), Koin dependency injection modules, and the Immutable Historical Snapshot pattern. |
-| **[DATA_PIPELINE.md](DATA_PIPELINE.md)** | **End-to-End Data Pipeline**: Data flow from built-in SQLite catalog and custom food creation through the `InMemoryBasketRepository` to Room `diary_entries`, including Diary Edit mode. |
-| **[BASKET_ARCHITECTURE.md](BASKET_ARCHITECTURE.md)** | **Staging Basket Subsystem**: In-memory staging repository (`InMemoryBasketRepository`), bulk portion editing, meal type allocation, and atomic batch logging to the diary. |
+| **[DATA_PIPELINE.md](DATA_PIPELINE.md)** | **End-to-End Data Pipeline**: Data flow from built-in SQLite catalog and custom food creation through the `PersistentBasketRepository` to Room `diary_entries`, including Diary Edit mode. |
+| **[BASKET_ARCHITECTURE.md](BASKET_ARCHITECTURE.md)** | **Staging Basket Subsystem**: The staging repository (`PersistentBasketRepository`), bulk portion editing, meal type allocation, and atomic batch logging to the diary. |
 
 ---
 
@@ -36,7 +36,7 @@ All documents are synchronized with the actual Kotlin codebase (`app/src/main/ja
 
 | Document | Description |
 | :--- | :--- |
-| **[DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)** | **Dual-Database Architecture**: Full DDL schema for read-only asset `built_in_foods.db` (word search) and user database `macrobase_user.db` (Room v3 migrations `1->2` and `2->3` with `loggedFiber`, `loggedSugar`, `loggedSodium`). |
+| **[DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)** | **Dual-Database Architecture**: Full DDL schema for read-only asset `built_in_foods.db` (word search) and user database `macrobase_user.db` (Room version 6 and its migrations). |
 | **[BACKUP_FORMAT.md](BACKUP_FORMAT.md)** | **Backup & Portability Specification**: JSON serialization schema, bounded streaming ZIP archive manager, format versioning, and preservation of custom portion names (`customUnitName`). |
 | **[PRIVACY_DATA_MAP.md](PRIVACY_DATA_MAP.md)** | **Privacy Contract & Data Storage Map**: Complete audit of local file paths, zero-telemetry policy, network isolation, and on-device hardware data residency. |
 

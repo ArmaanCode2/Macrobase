@@ -73,7 +73,7 @@ MacroBase leverages **Koin** for dependency injection. All modules are declared 
    - `WaterRepository` $\rightarrow$ `WaterRepositoryImpl` (Room Water DAO)
    - `StatisticsRepository` $\rightarrow$ `StatisticsRepositoryImpl`
    - `PortabilityRepository` $\rightarrow$ `PortabilityRepositoryImpl`
-   - `BasketRepository` $\rightarrow$ `InMemoryBasketRepository` (In-memory staging singleton)
+   - `BasketRepository` $\rightarrow$ `PersistentBasketRepository` (staging singleton, saved to a file so it survives the app being closed)
    - `RankRepository` $\rightarrow$ `RankRepositoryImpl` (Lifestyle ranking & scoring)
 3. **`useCaseModule`**:
    - Domain operations registered as singletons via `singleOf(::...)` (e.g. `SearchFoodsUseCase`, `GetFoodDetailsUseCase`, `CalculateNutritionForServingUseCase`, `LogFoodUseCase`, `CommitBasketUseCase`, etc.).
