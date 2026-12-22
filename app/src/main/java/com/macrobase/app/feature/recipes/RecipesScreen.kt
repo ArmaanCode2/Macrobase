@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.domain.model.servingsWithSingleUnit
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -122,7 +123,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import com.macrobase.app.core.config.DatabaseConfig
-import com.macrobase.app.domain.model.ServingUnit
 import com.macrobase.app.feature.detail.ServingChoice
 import com.macrobase.app.feature.detail.gramsTotalLabel
 import com.macrobase.app.feature.detail.servingGrams
@@ -192,10 +192,6 @@ data class IngredientPicker(
     }
 }
 
-/**
- * The servings Add Ingredient offers: the food's own, and "1 g" ("1 ml" for a drink) when it has no
- * single-unit serving and can scale one, so 250 g is typed as 250 (BUG-019).
- */
 /** The ingredient results' height when the dialog has room for it, and the least they are given. */
 internal val IngredientResultsHeight = 220.dp
 internal val IngredientResultsMinHeight = 96.dp
@@ -209,14 +205,8 @@ internal val IngredientResultsMinHeight = 96.dp
 internal fun ingredientResultsHeightPx(roomPx: Int, fieldPx: Int, minPx: Int, fullPx: Int): Int =
     (roomPx - fieldPx).coerceIn(minPx, maxOf(minPx, fullPx))
 
-internal fun ingredientServings(food: Food): List<Serving> {
-    val own = food.servings.ifEmpty { listOf(Serving(description = "100 g", gramWeight = 100.0, isDefault = true)) }
-    // By name: "1 leaf" may weigh 1 g, but it does not read as grams
-    if (own.any { it.description.trim().lowercase(Locale.ROOT) in setOf("1 g", "1 ml") }) return own
-    val unit = if (food.servingBasis.contains("ml", ignoreCase = true)) ServingUnit.MILLILITERS else ServingUnit.GRAMS
-    val single = Serving(description = "1 ${unit.displayName}", unit = unit, gramWeight = 1.0)
-    return if (food.canScale(single)) own + single else own
-}
+/** The servings Add Ingredient offers: the food's own, and "1 g" or "1 ml" when it has neither (BUG-019). */
+internal fun ingredientServings(food: Food): List<Serving> = food.servingsWithSingleUnit()
 
 data class RecipesListUiState(
     val isLoading: Boolean = true,

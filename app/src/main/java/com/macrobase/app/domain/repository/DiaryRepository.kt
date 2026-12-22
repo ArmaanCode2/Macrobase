@@ -80,6 +80,9 @@ interface DiaryRepository {
     suspend fun getDiaryForDate(date: LocalDate): DailyNutritionSummary
     fun observeDiaryForDate(date: LocalDate): Flow<DailyNutritionSummary>
     suspend fun getEntryById(entryId: Long): DiaryEntry?
+
+    /** The entry [foodId] was logged with last, or null when it never was. A store without it has none. */
+    suspend fun getLastEntryForFood(foodId: Long): DiaryEntry? = null
     suspend fun addEntry(entry: DiaryEntry): Long
     suspend fun addEntries(entries: List<DiaryEntry>)
     suspend fun updateEntry(entry: DiaryEntry)

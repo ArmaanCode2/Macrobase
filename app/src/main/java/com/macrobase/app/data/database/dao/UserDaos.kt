@@ -36,6 +36,10 @@ interface DiaryDao {
     )
     suspend fun getRecentCatalogFoods(userIdsStart: Long, userIdsEnd: Long, limit: Int): List<RecentFoodRef>
 
+    /** The entry [foodId] was logged with last, on whatever day it was logged for. */
+    @Query("SELECT * FROM diary_entries WHERE foodId = :foodId ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getLastEntryForFood(foodId: Long): DiaryEntryEntity?
+
     @Query("SELECT * FROM diary_entries WHERE foodId > :fromExclusive AND foodId < :toExclusive")
     suspend fun getEntriesWithFoodIdBetween(fromExclusive: Long, toExclusive: Long): List<DiaryEntryEntity>
 

@@ -1,5 +1,8 @@
 package com.macrobase.app.domain.usecase
 
+import com.macrobase.app.domain.repository.DiaryRepository
+import com.macrobase.app.domain.model.UnlinkedFoodIds
+import com.macrobase.app.domain.model.FoodPortion
 import com.macrobase.app.domain.model.Food
 import com.macrobase.app.domain.model.Nutrition
 import com.macrobase.app.domain.model.Serving
@@ -39,6 +42,23 @@ class GetFoodServingsUseCase(
 ) {
     suspend operator fun invoke(foodId: Long): List<Serving> {
         return foodRepository.getFoodServings(foodId)
+    }
+}
+
+/**
+ * The serving and amount a food was last logged with, so its page can open there. Null when it was
+ * never logged, when the id was another food's then (ids from an older catalog can name another
+ * food now, as FoodRepositoryImpl.getRecentFoods checks), or when no serving of the food is that one.
+ */
+class GetLastPortionUseCase(
+    private val diaryRepository: DiaryRepository
+) {
+    suspend operator fun invoke(food: Food): FoodPortion? {
+        if (food.id in UnlinkedFoodIds) return null
+        val last = diaryRepository.getLastEntryForFood(food.id) ?: return null
+        if (!food.isSameFoodAs(last.food)) return null
+        if (!last.quantity.isFinite() || last.quantity <= 0.0) return null
+        return food.servingLike(last.serving)?.let { FoodPortion(it, last.quantity) }
     }
 }
 

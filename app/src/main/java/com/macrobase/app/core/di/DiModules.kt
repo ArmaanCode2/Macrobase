@@ -1,5 +1,6 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.domain.usecase.GetLastPortionUseCase
 import com.macrobase.app.feature.statistics.AveragesSectionUseCases
 import com.macrobase.app.domain.usecase.GetMostLoggedFoodsUseCase
 import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
@@ -231,6 +232,7 @@ val useCaseModule = module {
     singleOf(::SearchFoodsUseCase)
     singleOf(::GetFoodDetailsUseCase)
     singleOf(::GetFoodServingsUseCase)
+    singleOf(::GetLastPortionUseCase)
     singleOf(::CalculateNutritionForServingUseCase)
     singleOf(::GetDailyDiaryUseCase)
     singleOf(::GetDailyNutritionSummaryUseCase)

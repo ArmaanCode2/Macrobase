@@ -56,6 +56,9 @@ class DiaryRepositoryImpl(
         return userDatabase.diaryDao().getEntryById(entryId)?.toDomain()
     }
 
+    override suspend fun getLastEntryForFood(foodId: Long): DiaryEntry? =
+        userDatabase.diaryDao().getLastEntryForFood(foodId)?.toDomain()
+
     /** The day's meals and totals, worked out on the calculation lane. */
     override fun observeDiaryForDate(date: LocalDate): Flow<DailyNutritionSummary> =
         observeDiaryForDateFlow(date).onLane(calculationDispatcher)

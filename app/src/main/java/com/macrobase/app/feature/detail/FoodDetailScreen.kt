@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.detail
 
+import kotlinx.coroutines.CancellationException
+import com.macrobase.app.domain.model.withTypedGrams
+import com.macrobase.app.domain.model.FoodPortion
+import com.macrobase.app.domain.usecase.GetLastPortionUseCase
 import com.macrobase.app.core.navigation.pinnedBarContentSpace
 import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -223,7 +227,8 @@ class FoodDetailViewModel(
     private val deleteDiaryEntryUseCase: DeleteDiaryEntryUseCase,
     private val getDiaryEntryUseCase: com.macrobase.app.domain.usecase.GetDiaryEntryUseCase,
     private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
-    private val getGoalsUseCase: com.macrobase.app.domain.usecase.GetGoalsUseCase? = null
+    private val getGoalsUseCase: com.macrobase.app.domain.usecase.GetGoalsUseCase? = null,
+    private val getLastPortionUseCase: GetLastPortionUseCase? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FoodDetailUiState())
@@ -345,6 +350,18 @@ class FoodDetailViewModel(
         if (_uiState.value.targetDate != today) _uiState.update { it.copy(targetDate = today) }
     }
 
+    /** The food as this screen offers it: one that only comes per 100 g can also be typed in grams. */
+    private suspend fun lookUpFood(foodId: Long): Food? = getFoodDetailsUseCase(foodId)?.withTypedGrams()
+
+    /** What [food] was last logged with; a diary that cannot be read opens the default portion. */
+    private suspend fun lastPortionOf(food: Food): FoodPortion? = try {
+        getLastPortionUseCase?.invoke(food)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     fun loadFood(foodId: Long, mealType: MealType? = null, date: LocalDate? = null, entryId: Long? = null, basketItemId: String? = null) {
         editingEntryId = if (entryId != null && entryId > 0L) entryId else null
         editingBasketItemId = basketItemId
@@ -361,7 +378,7 @@ class FoodDetailViewModel(
                     loadedEntry = diaryEntry
                     // Trust a looked-up food only if it is the one this entry logged; otherwise
                     // keep the entry's own snapshot so Save never rewrites it with another food.
-                    val catalogFood = getFoodDetailsUseCase(diaryEntry.food.id)
+                    val catalogFood = lookUpFood(diaryEntry.food.id)
                         ?.takeIf { it.isSameFoodAs(diaryEntry.food) && it.canScale(it.resolveLoggedServing(diaryEntry.serving)) }
                     val food = catalogFood ?: diaryEntry.food
                     val catalogServings = catalogFood?.servings ?: emptyList()
@@ -453,7 +470,7 @@ class FoodDetailViewModel(
 
             // A basket item keeps the food it was added with (possibly a diary snapshot, e.g. a
             // copied recipe entry). Use a looked-up food only if it is that same food.
-            val lookedUp = getFoodDetailsUseCase(foodId)
+            val lookedUp = lookUpFood(foodId)
             val item = if (basketItem != null) {
                 lookedUp?.takeIf { it.isSameFoodAs(basketItem.food) && it.canScale(basketItem.serving) } ?: basketItem.food
             } else {
@@ -472,8 +489,10 @@ class FoodDetailViewModel(
                 listOf(Serving(description = "100 g", gramWeight = 100.0, isDefault = true))
             }
 
-            val defaultServing = basketItem?.serving ?: (servings.firstOrNull { it.isDefault } ?: servings.first())
-            val initialQty = basketItem?.quantity ?: 1.0
+            // A new log opens at the portion the food was last logged with. A basket item keeps its own
+            val lastPortion = if (editingBasketItemId == null) lastPortionOf(item) else null
+            val defaultServing = basketItem?.serving ?: lastPortion?.serving ?: (servings.firstOrNull { it.isDefault } ?: servings.first())
+            val initialQty = basketItem?.quantity ?: lastPortion?.quantity ?: 1.0
             
             loggedBasis = basketItem?.let { LoggedBasis(it.serving, it.quantity, it.calculatedNutrition) }
             val calculated = nutritionFor(item, defaultServing, initialQty)
