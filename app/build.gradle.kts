@@ -58,6 +58,10 @@ android {
             // No debug-key fallback: without a release key the APK is left unsigned and
             // checkReleaseSigning stops the packaging step with an explanation.
             signingConfigs.findByName("release")?.let { signingConfig = it }
+            // Phones only: the label scanner's native code for x86 (emulators, some Chromebooks) is
+            // almost half of the app. Debug keeps all four. Not APK splits: VerifyReleaseApkTask and
+            // the release script take exactly one APK
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -67,6 +71,7 @@ android {
         // release, but signed with the debug key and installed next to the real app as "MacroBase Fast"
         // (com.macrobase.app.fast), with its own data. Debug builds run slower than what users get.
         create("fast") {
+            // The processors too
             initWith(getByName("release"))
             applicationIdSuffix = ".fast"
             versionNameSuffix = "-fast"
