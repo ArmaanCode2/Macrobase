@@ -75,7 +75,7 @@ internal class HomeDeleteUndo(private val viewModel: HomeViewModel, private val 
     fun show(entryId: Long): Long =
         messages.showUndo(deletedMessage(viewModel.pendingMealDelete), ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }
 
-    /** True once the message [messageId] is no longer the one on screen: its time is up, it was tapped away, acted on or replaced by the next delete's. */
+    /** True once the message [messageId] is no longer the one on screen: its time is up, it was acted on or replaced by the next delete's. A tap beside its Undo never sends it away. */
     fun hasLeft(messageId: Long): Boolean = messages.current?.id != messageId
 
     /**
@@ -92,7 +92,7 @@ internal class HomeDeleteUndo(private val viewModel: HomeViewModel, private val 
  * Home's "Entry deleted" message with its Undo, for the delete that is waiting in [viewModel].
  *
  * The message is the delete's time to be taken back. When it leaves without Undo (its time is up,
- * it is tapped away or the next delete's message takes its place) the entry is really deleted. No
+ * or the next delete's message takes its place) the entry is really deleted. No
  * other message takes its place ([MbMessages.showUndo]), so a copy or a meal's move confirmed
  * while it is up leaves the delete waiting. Leaving Home
  * and the app going to the background do the same. When the delete ends any other way (Undo, a

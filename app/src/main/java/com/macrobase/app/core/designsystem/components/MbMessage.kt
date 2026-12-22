@@ -1,5 +1,10 @@
 package com.macrobase.app.core.designsystem.components
 
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.BufferOverflow
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.input.pointer.pointerInput
@@ -155,14 +160,19 @@ internal fun messageReplaces(current: MbMessage?, undo: Boolean): Boolean =
 /**
  * The app's messages. One shows at a time. A new one replaces the one on screen, the newest thing
  * the user did being the one to confirm, unless the one on screen is an Undo ([messageReplaces]):
- * then the new one is dropped, and only its vibration (played by the screen that posted it) says it
- * happened.
+ * then the new one is not shown. Its vibration (played by the screen that posted it) says it
+ * happened, and a screen reader is told its words ([notShown]).
  */
 class MbMessages {
     private var lastId = 0L
 
     var current: MbMessage? by mutableStateOf(null)
         private set
+
+    private val _notShown = Channel<String>(capacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** The words of each message an Undo kept off the screen, once, for a screen reader. */
+    val notShown: Flow<String> = _notShown.receiveAsFlow()
 
     /**
      * Shows a message and returns its id, so the screen that posted it can [dismiss] it on leaving;
@@ -181,7 +191,11 @@ class MbMessages {
         checkNotNull(post(MbMessage(0L, text, actionLabel, onAction, undo = true)))
 
     private fun post(message: MbMessage): Long? {
-        if (!messageReplaces(current, undo = message.undo)) return null
+        if (!messageReplaces(current, undo = message.undo)) {
+            // Without its action, which is on no screen to be reached
+            _notShown.trySend(message.text)
+            return null
+        }
         lastId += 1
         current = message.copy(id = lastId)
         return lastId
@@ -221,6 +235,10 @@ fun MbMessageHost(messages: MbMessages, modifier: Modifier = Modifier) {
     val accessibility = LocalAccessibilityManager.current
     // The message last shown stays drawn while it fades out, and is let go once it has
     var last by remember { mutableStateOf<MbMessage?>(null) }
+    val view = LocalView.current
+    LaunchedEffect(messages, view) {
+        messages.notShown.collect { text -> view.announceForAccessibility(text) }
+    }
     // A message whose time is up or that was tapped away fades out, then it is dismissed
     val leave = remember(messages) { MbMessageLeave(messages) }
     val scope = rememberCoroutineScope()

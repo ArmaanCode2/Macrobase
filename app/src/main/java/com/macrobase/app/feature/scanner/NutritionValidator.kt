@@ -188,7 +188,7 @@ class NutritionValidator {
 
         if (nameLower.contains("calories") || nameLower.contains("energy")) {
             if (unit.equals("kcal", ignoreCase = true) && isPer100g && value > 950.0) {
-                return "Calories exceed 950 kcal per 100g ($value kcal)"
+                return "Calories exceed 950 kcal per 100g (${wholeNumber(value)} kcal)"
             }
         }
 

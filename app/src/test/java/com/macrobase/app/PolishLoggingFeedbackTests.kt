@@ -105,7 +105,7 @@ class PolishLoggingFeedbackTests {
 
     @Test
     fun aFoodLoggedToYesterdaySaysSo() {
-        assertEquals("Logged to Breakfast, Yesterday", loggedToMessage(MealType.BREAKFAST, today.minusDays(1), today))
+        assertEquals("Logged to Breakfast, yesterday", loggedToMessage(MealType.BREAKFAST, today.minusDays(1), today))
     }
 
     @Test
@@ -117,7 +117,7 @@ class PolishLoggingFeedbackTests {
 
     @Test
     fun eachFinishedActionHasItsOwnConfirmation() {
-        assertEquals("Logged to PM snack, Yesterday", foodDetailDoneMessage(FoodDetailDone.Logged(MealType.PM_SNACK, today.minusDays(1), today)))
+        assertEquals("Logged to PM snack, yesterday", foodDetailDoneMessage(FoodDetailDone.Logged(MealType.PM_SNACK, today.minusDays(1), today)))
         assertEquals("Added to basket", foodDetailDoneMessage(FoodDetailDone.AddedToBasket))
         assertEquals("Basket updated", foodDetailDoneMessage(FoodDetailDone.BasketUpdated))
         assertEquals("Changes saved", foodDetailDoneMessage(FoodDetailDone.ChangesSaved))

@@ -567,7 +567,7 @@ class NutritionLabelParserUnitTests {
         // 1800 kJ is 430.2 kcal; the note said "from 540.0 kJ (129.1 kcal)", the serving's
         assertEquals(430.2, draft.calories!!.value, 0.5)
         assertEquals(1800.0, draft.caloriesKj!!.value, 0.01)
-        assertTrue(draft.warnings.contains("Calories converted from 1800.0 kJ (430.2 kcal)"))
+        assertTrue(draft.warnings.contains("Calories converted from 1,800 kJ (430 kcal)"))
         assertEquals(129.1, draft.perServingValues.getValue("calories").value, 0.1)
     }
 

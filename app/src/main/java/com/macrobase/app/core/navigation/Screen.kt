@@ -48,14 +48,16 @@ sealed class Screen(
         }
     }
 
-    data object FoodDetail : Screen("food_detail/{foodId}?mealType={mealType}&dateEpochDay={dateEpochDay}&entryId={entryId}&basketItemId={basketItemId}", "Food Detail") {
-        fun createRoute(foodId: Long, mealType: String? = null, dateEpochDay: Long? = null, entryId: Long? = null, basketItemId: String? = null) = buildString {
+    data object FoodDetail : Screen("food_detail/{foodId}?mealType={mealType}&dateEpochDay={dateEpochDay}&entryId={entryId}&basketItemId={basketItemId}&afterScan={afterScan}", "Food Detail") {
+        /** [afterScan] marks the page a scan ends on, in place of its form: a tab is not kept with it on top ([savesTabLeft]). */
+        fun createRoute(foodId: Long, mealType: String? = null, dateEpochDay: Long? = null, entryId: Long? = null, basketItemId: String? = null, afterScan: Boolean = false) = buildString {
             append("food_detail/$foodId")
             val params = mutableListOf<String>()
             if (mealType != null) params.add("mealType=$mealType")
             if (dateEpochDay != null) params.add("dateEpochDay=$dateEpochDay")
             if (entryId != null) params.add("entryId=$entryId")
             if (basketItemId != null) params.add("basketItemId=$basketItemId")
+            if (afterScan) params.add("afterScan=true")
             if (params.isNotEmpty()) {
                 append("?")
                 append(params.joinToString("&"))

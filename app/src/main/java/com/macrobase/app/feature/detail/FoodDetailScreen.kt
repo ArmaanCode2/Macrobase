@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.detail
 
+import com.macrobase.app.feature.dashboard.dayInSentence
 import kotlinx.coroutines.CancellationException
 import com.macrobase.app.domain.model.withTypedGrams
 import com.macrobase.app.domain.model.FoodPortion
@@ -197,10 +198,10 @@ sealed interface FoodDetailDone {
     data object ChangesSaved : FoodDetailDone
 }
 
-/** "Logged to Breakfast", or "Logged to Breakfast, Yesterday" for a day that is not today, as the basket words a day. */
+/** "Logged to Breakfast", or "Logged to Breakfast, yesterday" for a day that is not today, as Home's messages word a day. */
 internal fun loggedToMessage(mealType: MealType, date: LocalDate, today: LocalDate): String {
     val meal = mealLabel(mealType)
-    return if (date == today) "Logged to $meal" else "Logged to $meal, ${basketDateLabel(date, today)}"
+    return if (date == today) "Logged to $meal" else "Logged to $meal, ${dayInSentence(date, today)}"
 }
 
 /** The one-line confirmation for a finished action on Food Detail. */

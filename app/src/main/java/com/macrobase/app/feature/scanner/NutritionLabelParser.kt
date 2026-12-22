@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.scanner
 
+import com.macrobase.app.core.util.wholeNumber
 import kotlin.math.roundToInt
 import android.graphics.Rect
 import com.macrobase.app.domain.model.ServingUnit
@@ -383,7 +384,7 @@ class NutritionLabelParser {
                     if (kj100 != null) p.copy(isEstimated = true, sourceValue = kj100, sourceUnit = "kJ") else p
                 }
                 if (kj100 != null) {
-                    warnings.add("Calories converted from $kj100 kJ (${p100.value} kcal)")
+                    warnings.add("Calories converted from ${wholeNumber(kj100)} kJ (${wholeNumber(p100.value)} kcal)")
                 }
                 per100gMap["calories"] = p100
                 if (cellServ != null) {
@@ -522,7 +523,7 @@ class NutritionLabelParser {
                 rawMatch = "${caloriesKj.value} kJ",
                 sourceText = "${caloriesKj.value} kJ"
             )
-            warnings.add("Calories converted from ${caloriesKj.value} kJ (${calories.value} kcal)")
+            warnings.add("Calories converted from ${wholeNumber(caloriesKj.value)} kJ (${wholeNumber(calories.value)} kcal)")
             // The serving column's kJ in kcal too, as a label printed in kcal has it (BUG-032)
             val servingKj = perServingMap["caloriesKj"]
             if (servingKj != null && perServingMap["calories"] == null) {
@@ -717,7 +718,7 @@ class NutritionLabelParser {
             val high = calories?.takeIf { it.value > MAX_KCAL_PER_100G }
             if (high != null) {
                 calories = high.copy(needsReview = true, confidence = ConfidenceLevel.LOW)
-                warnings.add("${high.value} kcal per 100 g is more than any food contains. Check the energy value.")
+                warnings.add("${wholeNumber(high.value)} kcal per 100 g is more than any food contains. Check the energy value.")
             }
         }
 

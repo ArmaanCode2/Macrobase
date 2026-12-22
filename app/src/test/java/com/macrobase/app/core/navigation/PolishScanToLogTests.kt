@@ -54,7 +54,7 @@ class ScanToLogTests {
     @Test
     fun aFoodScannedToBeLoggedOpensItsOwnPageForThatMealAndDay() {
         assertEquals(
-            AfterCustomFoodSave.OpenFood("food_detail/100000042?mealType=LUNCH&dateEpochDay=${day.toEpochDay()}"),
+            AfterCustomFoodSave.OpenFood("food_detail/100000042?mealType=LUNCH&dateEpochDay=${day.toEpochDay()}&afterScan=true"),
             afterCustomFoodSave(CustomFoodFormStart.SCAN_TO_LOG, newFoodId, MealType.LUNCH.name, day.toEpochDay())
         )
     }
@@ -63,7 +63,7 @@ class ScanToLogTests {
     @Test
     fun aScanStartedOnTodayCarriesNoDay() {
         assertEquals(
-            AfterCustomFoodSave.OpenFood("food_detail/100000042?mealType=DINNER"),
+            AfterCustomFoodSave.OpenFood("food_detail/100000042?mealType=DINNER&afterScan=true"),
             afterCustomFoodSave(CustomFoodFormStart.SCAN_TO_LOG, newFoodId, MealType.DINNER.name, dateEpochDay = null)
         )
     }
@@ -110,7 +110,7 @@ class ScanToLogTests {
     private fun navController(): NavHostController {
         val navController = NavHostController(RuntimeEnvironment.getApplication())
         navController.navigatorProvider.addNavigator(ComposeNavigator())
-        val optionalText = listOf("mealType", "dateEpochDay", "entryId", "basketItemId")
+        val optionalText = listOf("mealType", "dateEpochDay", "entryId", "basketItemId", "afterScan")
         navController.graph = navController.createGraph(startDestination = Screen.Home.route) {
             composable(
                 Screen.Home.route,
@@ -228,6 +228,21 @@ class ScanToLogTests {
             assertEquals(tab.route, tab.route, navController.currentDestination?.route)
             assertEquals(tab.route, Screen.Home.route, navController.previousBackStackEntry?.destination?.route)
         }
+    }
+
+    // A diary entry being edited over a tab is not lost with a tap on another tab
+    @Test
+    fun aTabLeftOnADiaryEntrysPageComesBackToThatPage() {
+        val navController = navController()
+        navController.navigateToTopLevel(Screen.Statistics, homeViewModel = null)
+        navController.navigate(Screen.FoodDetail.createRoute(newFoodId, "LUNCH", day.toEpochDay(), entryId = 9L))
+        val page = navController.currentBackStackEntry!!.id
+
+        navController.navigateToTopLevel(Screen.Rank, homeViewModel = null)
+        navController.navigateToTopLevel(Screen.Statistics, homeViewModel = null)
+
+        assertEquals(page, navController.currentBackStackEntry!!.id)
+        assertEquals("9", navController.currentBackStackEntry!!.arguments?.getString("entryId"))
     }
 
     // A half-filled form pushed onto a tab, with or without the scanner over it, never comes back with the tab

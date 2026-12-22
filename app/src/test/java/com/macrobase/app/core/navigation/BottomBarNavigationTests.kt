@@ -157,10 +157,12 @@ class BottomBarNavigationTests {
     // Review: Profile's "+", Scan, Save left the new food's page over Profile, and switching tabs saved
     // it, so Profile came back as that page; a half-filled food form pushed onto a tab came back too
     @Test
-    fun aTabWithAFoodFormOrAFoodsPageOnTopIsNotSaved() {
+    fun aTabWithAFoodFormOrAScannedFoodsPageOnTopIsNotSaved() {
         for (tab in listOf(Screen.Statistics, Screen.Rank, Screen.Preferences)) {
             // The scan's ending: the food's page in place of the form
-            assertFalse(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.FoodDetail.route)))
+            assertFalse(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, ScannedFoodPage)))
+            // Any other food's page is kept, such as a diary entry being edited
+            assertTrue(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.FoodDetail.route)))
             // A form, alone or under the scanner
             assertFalse(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.EditCustomFood.route)))
             assertFalse(tab.route, savesTabLeft(listOf(null, Screen.Home.route, tab.route, Screen.EditCustomFood.route, Screen.NutritionLabelScanner.route)))

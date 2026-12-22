@@ -743,6 +743,22 @@ class HomeDeleteUndoTests {
         assertTrue(diary.has(dal))
     }
 
+    // A copy made while "Entry deleted" is up is not shown, as the Undo must stay; a screen reader still hears it, once
+    @Test
+    fun aMessageAnUndoKeepsOffTheScreenIsStillReadOut() = runTest(testDispatcher) {
+        val messages = MbMessages()
+        val heard = mutableListOf<String>()
+        backgroundScope.launch { messages.notShown.collect { heard += it } }
+
+        messages.show("Lunch copied to basket", "View") {}
+        messages.showUndo("Entry deleted", "Undo") {}
+        assertNull(messages.show("Added to basket", "View") {})
+        runCurrent()
+
+        assertEquals("Entry deleted", messages.current!!.text)
+        assertEquals(listOf("Added to basket"), heard)
+    }
+
     // ---------------------------------------------------------------------------------------
     // A whole meal waits for one Undo (Phase 6 step 6)
     // ---------------------------------------------------------------------------------------

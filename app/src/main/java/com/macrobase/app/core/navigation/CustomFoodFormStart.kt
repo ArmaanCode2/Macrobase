@@ -50,7 +50,7 @@ internal fun afterCustomFoodSave(
     dateEpochDay: Long?
 ): AfterCustomFoodSave =
     if (start == CustomFoodFormStart.SCAN_TO_LOG && savedFoodId > 0L) {
-        AfterCustomFoodSave.OpenFood(Screen.FoodDetail.createRoute(savedFoodId, mealType, dateEpochDay))
+        AfterCustomFoodSave.OpenFood(Screen.FoodDetail.createRoute(savedFoodId, mealType, dateEpochDay, afterScan = true))
     } else {
         AfterCustomFoodSave.GoBack
     }

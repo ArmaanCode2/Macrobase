@@ -469,15 +469,22 @@ fun NavHostController.navigateToTodayDashboard(homeViewModel: HomeViewModel?, ke
  * - the Foods tab, which is never restored, so a saved copy would only keep its ViewModels in memory;
  * - a custom food form anywhere on them (the "+" sheet's "Create custom food", or its scan), since
  *   a half-filled form must not come back, and the label scanner, which only opens over one;
- * - a food's page on top. The "+" sheet's scan ends on the new food's page in place of the form,
- *   right over the tab (Profile, Stats, Rank), and the tab must not come back as that page. A
- *   route cannot tell how its page was opened, so any food's page on top counts.
+ * - the food's page a scan ended on ([ScannedFoodPage]), on top. The "+" sheet's scan ends on it in
+ *   place of the form, right over the tab (Profile, Stats, Rank), and the tab must not come back as
+ *   that page. Any other food's page is kept: a diary entry being edited comes back with its tab.
  */
 internal fun savesTabLeft(openRoutes: List<String?>): Boolean =
     openRoutes.none { it == Screen.CustomFoods.route || it == Screen.EditCustomFood.route || it == Screen.NutritionLabelScanner.route } &&
-        openRoutes.lastOrNull() != Screen.FoodDetail.route
+        openRoutes.lastOrNull() != ScannedFoodPage
 
-internal fun NavHostController.openRoutes(): List<String?> = currentBackStack.value.map { it.destination.route }
+/** What [openRoutes] calls a food's page that a scan opened, which its plain route does not tell. */
+internal val ScannedFoodPage = "${Screen.FoodDetail.route}#afterScan"
+
+/** The route of every open screen, the first one first; a food's page opened by a scan is [ScannedFoodPage]. */
+internal fun NavHostController.openRoutes(): List<String?> = currentBackStack.value.map { entry ->
+    val route = entry.destination.route
+    if (route == Screen.FoodDetail.route && entry.arguments?.getString("afterScan") == "true") ScannedFoodPage else route
+}
 
 /**
  * Back from Stats, Rank or Profile: Home, as before, with the tab kept to come back to, like a tap
