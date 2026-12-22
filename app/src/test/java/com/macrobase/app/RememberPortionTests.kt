@@ -335,6 +335,29 @@ class RememberPortionDetailTests {
         assertEquals(111.0, item.calculatedNutrition.calories, 0.0)
     }
 
+    // Every entry logged before version 6 has no minerals; its copy is a new entry and gets the food's
+    @Test
+    fun aCopyOfAnOldEntryGetsTheMineralsItsFoodStates() = runTest(dispatcher) {
+        val basket = InMemoryBasketRepository()
+        val diary = PortionDiary(null)
+        val food = biscuit.copy(nutrition = biscuit.nutrition.copy(potassiumMg = 200.0, ironMg = 4.0))
+        val home = HomeViewModel(
+            getDailyDiaryUseCase = GetDailyDiaryUseCase(diary),
+            deleteDiaryEntryUseCase = DeleteDiaryEntryUseCase(diary),
+            addFoodToBasketUseCase = AddFoodToBasketUseCase(basket),
+            clock = MutableTestClock(PORTION_DAY),
+            getFoodDetailsUseCase = GetFoodDetailsUseCase(PortionFoods(food))
+        )
+
+        home.copyEntry(logged(food, "1 g", 1.0, 45.0, values = ownValues))
+        advanceUntilIdle()
+
+        val copied = basket.items.value.single().calculatedNutrition
+        assertEquals("what was logged stays", 111.0, copied.calories, 0.0)
+        assertEquals(90.0, copied.potassiumMg!!, 1e-9)
+        assertEquals(1.8, copied.ironMg!!, 1e-9)
+    }
+
     @Test
     fun aFoodLoggedUnderAnotherNameOpensAtItsDefault() = runTest(dispatcher) {
         val env = Env(rice, PortionDiary(logged(rice, "1 cup", 158.0, 3.0, name = "Poha")))

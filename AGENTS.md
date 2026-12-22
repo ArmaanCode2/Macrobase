@@ -170,7 +170,7 @@ To prevent primary key collisions across federated food sources within a unified
 ### Pipeline Rules:
 1. **New logs MUST pass through the Basket**: Direct insertion into `diary_entries` from Food Detail, Search, or Scanner is forbidden.
 2. **Edit Mode bypasses the Basket**: When a user taps an existing diary entry from the Dashboard, `FoodDetailScreen` operates in Edit Mode (`editingEntryId > 0`). Saving updates the existing record directly via `updateDiaryEntryUseCase(entry)`.
-3. **Food Detail Edit Mode Recalculation Guard**: If an existing logged entry has `null` (never recorded) secondary nutrients, fill only those from `catalogFood?.nutrition` when it exists and has a positive value, safely preserving historical snapshots when catalog food is absent. A logged `0.0` is a real zero and is never refilled.
+3. **Food Detail Edit Mode Recalculation Guard**: If an existing logged entry has `null` (never recorded) secondary nutrients, fill only those from `catalogFood?.nutrition` when it exists and has a positive value, safely preserving historical snapshots when catalog food is absent. A logged `0.0` is a real zero and is never refilled. Home's copies of an entry or a meal follow the same rule (`nutritionFilledFrom`).
 
 ---
 

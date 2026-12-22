@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.core.util.hasThousandsSeparator
 import com.macrobase.app.core.designsystem.components.MbChip
 import com.macrobase.app.feature.detail.formatQuantityForInput
 import com.macrobase.app.feature.customfoods.readFormNumber
@@ -142,7 +143,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Locale
 import java.util.UUID
-import kotlin.math.roundToInt
 
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -176,9 +176,17 @@ data class RecipeForm(
 private const val COOKED_WEIGHT_INPUT_ERROR = "Enter a weight above 0, or leave it empty"
 
 /** The amount the log sheet starts with for [serving]: 1 serving, or the grams in one. */
-internal fun recipeAmountText(serving: Serving, recipe: Recipe): String {
-    val grams = recipe.gramsPerServing
-    return if (grams == null || serving.unit != ServingUnit.GRAMS) "1" else grams.roundToInt().coerceAtLeast(1).toString()
+internal fun recipeAmountText(serving: Serving, recipe: Recipe): String =
+    formatQuantityForInput(Recipe.oneServingIn(serving, recipe.gramsPerServing))
+
+/**
+ * The amount typed in the log sheet, or why it is refused. "1,200" grams would be read as 1.2, and
+ * the sheet shows no calories that would give it away.
+ */
+internal fun recipeAmountInput(text: String, byGrams: Boolean): FormNumber {
+    if (byGrams && hasThousandsSeparator(text)) return FormNumber(null, "Leave out the thousands separator")
+    val amount = parsePositiveQuantity(text)
+    return FormNumber(amount, if (amount == null) QUANTITY_INPUT_ERROR else null)
 }
 
 internal const val SERVINGS_INPUT_ERROR = "Enter a whole number of servings, 1 or more"
@@ -461,7 +469,7 @@ class RecipesViewModel(
     private fun stageRecipe(recipe: Recipe, mealType: MealType, date: LocalDate, amount: Double, serving: Serving): String {
         // The recipe's own servings ("Serving", as in diary entries logged by earlier versions, and
         // "1 g" when it was weighed) so basket edits scale it
-        val recipeFood = recipe.toFood()
+        val recipeFood = recipe.toFood().copy(servings = recipe.servingsToLog)
         return addFoodToBasketUseCase(
             food = recipeFood,
             serving = serving,
@@ -480,8 +488,8 @@ class RecipesViewModel(
         recipe: Recipe,
         mealType: MealType,
         date: LocalDate,
-        amount: Double = 1.0,
-        serving: Serving = recipe.servingsToLog.first(),
+        amount: Double,
+        serving: Serving,
         onComplete: () -> Unit,
         onError: (String) -> Unit = {}
     ) {
@@ -507,7 +515,7 @@ class RecipesViewModel(
         mealType: MealType,
         date: LocalDate,
         amount: Double,
-        serving: Serving = recipe.servingsToLog.first(),
+        serving: Serving,
         onComplete: () -> Unit
     ) {
         if (!amount.isFinite() || amount <= 0.0) return
@@ -681,7 +689,8 @@ private fun LogRecipeSheet(
     // Set once an action has worked and the sheet is sliding away
     var closing by remember { mutableStateOf(false) }
     var logError by remember { mutableStateOf<String?>(null) }
-    val amount = parsePositiveQuantity(amountText)
+    val amountInput = recipeAmountInput(amountText, byGrams)
+    val amount = amountInput.value
     val today = LocalDate.now()
     val submittedNow by rememberUpdatedState(submitted)
     val sheetState = rememberModalBottomSheetState(
@@ -784,7 +793,7 @@ private fun LogRecipeSheet(
             onValueChange = { amountText = it },
             label = if (byGrams) "Grams" else "Number of servings",
             helpText = recipe.gramsPerServing?.let { "1 serving weighs about ${wholeNumber(it)} g" },
-            errorText = if (amount == null) QUANTITY_INPUT_ERROR else null,
+            errorText = amountInput.error,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )

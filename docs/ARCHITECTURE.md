@@ -12,7 +12,7 @@
    - **Built-in Food Data (`built_in_foods.db`)**: Read-only static catalog loaded from bundled asset storage (`app/src/main/assets/databases/built_in_foods.db`). Never mutated by user actions.
    - **User Data (`macrobase_user.db`) & Preferences (DataStore)**: Read/write user personal data (meal diary, custom foods, recipes, body weight logs, water intake) stored in AndroidX Room; user preferences and daily macro/calorie goals persisted via AndroidX DataStore.
 4. **Historical Correctness for Diary Entries (Hybrid Snapshot Strategy)**:
-   - When a user logs a food or recipe to their diary, `DiaryEntryEntity` stores the stable food reference (`foodId`, `uuid`) **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`) and portion description (`servingDescription`, `gramWeight`, `userQuantity`). If `built_in_foods.db` is updated, or if a custom food / recipe / daily goal is later edited or deleted, historical diary logs remain 100% immutable, readable, and accurate.
+   - When a user logs a food or recipe to their diary, `DiaryEntryEntity` stores the stable food reference (`foodId`, `uuid`) **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `loggedPotassium`, `loggedCalcium`, `loggedIron`) and portion description (`servingDescription`, `gramWeight`, `userQuantity`). If `built_in_foods.db` is updated, or if a custom food / recipe / daily goal is later edited or deleted, historical diary logs remain 100% immutable, readable, and accurate.
 5. **No Direct Storage Access in UI**: Composables observe immutable `StateFlow<UiState>` emitted by ViewModels. UI never queries SQLite, Room, or DataStore directly.
 6. **Explicit Nullability for Missing Nutrients**: Unanalyzed or missing micronutrient data points are represented as nullable (`null`), never silently coerced to `0.0`.
 
@@ -98,6 +98,9 @@ loggedSodium REAL,
 loggedSaturatedFat REAL,
 loggedTransFat REAL,
 loggedCholesterol REAL,
+loggedPotassium REAL,
+loggedCalcium REAL,
+loggedIron REAL,
 servingDescription TEXT NOT NULL,
 gramWeight REAL NOT NULL,
 userQuantity REAL NOT NULL

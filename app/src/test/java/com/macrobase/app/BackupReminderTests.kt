@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.testutil.ViewModelsInUse
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import com.macrobase.app.data.database.UserDatabase
@@ -147,6 +148,7 @@ class BackupReminderFlowTests {
     private val context get() = RuntimeEnvironment.getApplication()
     private val clock = MutableTestClock(REMINDER_DAY)
     private lateinit var db: UserDatabase
+    private val viewModels = ViewModelsInUse()
     private lateinit var preferences: PreferencesRepositoryImpl
     private lateinit var goals: GoalsRepositoryImpl
 
@@ -164,6 +166,7 @@ class BackupReminderFlowTests {
 
     @After
     fun tearDown() {
+        viewModels.awaitWork()
         scope.cancel()
         db.close()
         Dispatchers.resetMain()
@@ -280,6 +283,6 @@ class BackupReminderFlowTests {
             override suspend fun validateBackupArchive(inputStream: InputStream) = BackupValidationResult(isValid = false, errorMessage = "not a backup")
             override suspend fun importUserData(backupData: MacroBaseBackupData, mode: ImportMode) = ImportResult(true, mode)
         }
-        return ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo), prefs, clock)
+        return viewModels.keep(ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo), prefs, clock))
     }
 }

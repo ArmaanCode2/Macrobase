@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.detail
 
+import com.macrobase.app.domain.model.Recipe
+import com.macrobase.app.domain.usecase.nutritionFilledFrom
 import com.macrobase.app.feature.dashboard.dayInSentence
 import kotlinx.coroutines.CancellationException
 import com.macrobase.app.domain.model.withTypedGrams
@@ -397,49 +399,8 @@ class FoodDetailViewModel(
                     val initialQty = diaryEntry.quantity
                     val initialQtyText = formatQuantityForInput(initialQty)
                     val rawCalculated = diaryEntry.calculatedNutrition
-                    val catalogNutrition = catalogFood?.nutrition
-                    // Only null means "not recorded"; a logged 0.0 is a real zero and stays (BUG-037)
-                    fun missing(logged: Double?, catalog: Double?) = logged == null && (catalog ?: 0.0) > 0.0
-                    val hasMissingSecondaryNutrients = catalogNutrition != null && (
-                        missing(rawCalculated.fiberGrams, catalogNutrition.fiberGrams) ||
-                        missing(rawCalculated.sugarGrams, catalogNutrition.sugarGrams) ||
-                        missing(rawCalculated.sodiumMg, catalogNutrition.sodiumMg) ||
-                        missing(rawCalculated.saturatedFatGrams, catalogNutrition.saturatedFatGrams) ||
-                        missing(rawCalculated.transFatGrams, catalogNutrition.transFatGrams) ||
-                        missing(rawCalculated.cholesterolMg, catalogNutrition.cholesterolMg) ||
-                        missing(rawCalculated.potassiumMg, catalogNutrition.potassiumMg) ||
-                        missing(rawCalculated.calciumMg, catalogNutrition.calciumMg) ||
-                        missing(rawCalculated.ironMg, catalogNutrition.ironMg)
-                    )
-                    // Fill in only the secondary nutrients older versions did not record; calories
-                    // and macros stay the logged snapshot even if the food changed since (AGENTS.md 1.4).
-                    // Each nutrient follows the same rule as the check above, never a catalog 0.0.
-                    val calculated = if (hasMissingSecondaryNutrients) {
-                        // A portion of the same name that weighs something else now was re-weighed since
-                        // (cooked water, catalog 2.5.0): its grams are not the food's grams any more, so the
-                        // fill is scaled by the entry's own calories, as the rank fills old entries. Per gram
-                        // it would give an old, drier dosa half of each nutrient
-                        val reweighed = selectedServing !in catalogServings && selectedServing.hasKnownWeight &&
-                            catalogServings.any { it.hasKnownWeight && it.description.trim().equals(selectedServing.description.trim(), ignoreCase = true) }
-                        val byCalories = catalogNutrition?.takeIf { reweighed && it.calories > 0.0 && rawCalculated.calories > 0.0 }
-                            ?.let { it.scale(rawCalculated.calories / it.calories) }
-                        val current = byCalories ?: calculateNutritionForServingUseCase(food, selectedServing, initialQty)
-                        fun fill(logged: Double?, catalog: Double?, recalculated: Double?) =
-                            if (missing(logged, catalog)) recalculated else logged
-                        rawCalculated.copy(
-                            fiberGrams = fill(rawCalculated.fiberGrams, catalogNutrition?.fiberGrams, current.fiberGrams),
-                            sugarGrams = fill(rawCalculated.sugarGrams, catalogNutrition?.sugarGrams, current.sugarGrams),
-                            sodiumMg = fill(rawCalculated.sodiumMg, catalogNutrition?.sodiumMg, current.sodiumMg),
-                            saturatedFatGrams = fill(rawCalculated.saturatedFatGrams, catalogNutrition?.saturatedFatGrams, current.saturatedFatGrams),
-                            transFatGrams = fill(rawCalculated.transFatGrams, catalogNutrition?.transFatGrams, current.transFatGrams),
-                            cholesterolMg = fill(rawCalculated.cholesterolMg, catalogNutrition?.cholesterolMg, current.cholesterolMg),
-                            potassiumMg = fill(rawCalculated.potassiumMg, catalogNutrition?.potassiumMg, current.potassiumMg),
-                            calciumMg = fill(rawCalculated.calciumMg, catalogNutrition?.calciumMg, current.calciumMg),
-                            ironMg = fill(rawCalculated.ironMg, catalogNutrition?.ironMg, current.ironMg)
-                        )
-                    } else {
-                        rawCalculated
-                    }
+                    // Only what older versions did not record is filled in, and only from the food that was logged
+                    val calculated = catalogFood?.let { nutritionFilledFrom(it, rawCalculated, selectedServing, initialQty) } ?: rawCalculated
                     val split = MacroCalorieSplit.fromNutrition(calculated)
                     val targetDate = diaryEntry.date
                     val targetMealType = diaryEntry.mealType
@@ -586,10 +547,16 @@ class FoodDetailViewModel(
 
     fun onServingSelected(serving: Serving) {
         val food = _uiState.value.food ?: return
-        // 45 remembered for "1 g" is not 45 scoops: another serving starts at 1, as on a food never logged
-        val startsAtOne = amountIsRemembered && serving != _uiState.value.selectedServing
-        if (startsAtOne) amountIsRemembered = false
-        val qty = if (startsAtOne) 1.0 else _uiState.value.enteredQuantity
+        // 45 remembered for "1 g" is not 45 scoops: another serving starts at 1, as on a food never logged.
+        // Nor are 225 g of a recipe 225 servings: it starts at one serving, as in its log sheet
+        val isRecipe = food.source == FoodSource.RECIPE
+        val startsAgain = (amountIsRemembered || isRecipe) && serving != _uiState.value.selectedServing
+        if (startsAgain) amountIsRemembered = false
+        val qty = when {
+            !startsAgain -> _uiState.value.enteredQuantity
+            isRecipe -> Recipe.oneServingIn(serving, food.defaultServing?.gramWeight)
+            else -> 1.0
+        }
 
         val calculated = nutritionFor(food, serving, qty)
         val split = MacroCalorieSplit.fromNutrition(calculated)
@@ -597,7 +564,7 @@ class FoodDetailViewModel(
         _uiState.update {
             it.copy(
                 enteredQuantity = qty,
-                quantityInputText = if (startsAtOne) formatQuantityForInput(qty) else it.quantityInputText,
+                quantityInputText = if (startsAgain) formatQuantityForInput(qty) else it.quantityInputText,
                 selectedServing = serving,
                 calculatedNutrition = calculated,
                 macroCalorieSplit = split

@@ -141,7 +141,7 @@ Managed via **AndroidX Room** in `com.macrobase.app.data.database.UserDatabase`.
 - **Update Mechanism**: Asset database updates are handled atomically via `BuiltInDatabaseManager`. The database is opened strictly in read-only mode (`SQLiteDatabase.OPEN_READONLY`).
 
 ### 3.2. User Database Schema & Migration History
-The Room user database is versioned via `DatabaseConfig.USER_DATABASE_VERSION = 5`. Every schema change keeps every row:
+The Room user database is versioned via `DatabaseConfig.USER_DATABASE_VERSION = 6`. Every schema change keeps every row:
 
 - **Version 1 (Initial Release)**:
   - Base schema with `diary_entries`, `custom_foods`, `recipes`, `weight_entries`, and `water_logs`.

@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.domain.usecase.nutritionFilledFrom
 import androidx.room.Room
 import com.macrobase.app.data.database.UserDatabase
 import com.macrobase.app.data.database.entity.DiaryEntryEntity
@@ -160,10 +161,35 @@ class DiaryMineralsTests {
         }
     }
 
+    // An entry from an older version, copied or edited: what it never recorded comes from the food,
+    // for the amount logged; what it did record stays, also a real zero
+    @Test
+    fun whatAnOldEntryNeverRecordedIsFilledFromItsFood() {
+        val per100 = Nutrition(
+            calories = 100.0, proteinGrams = 1.0, carbsGrams = 2.0, fatGrams = 3.0, fiberGrams = 4.0, sugarGrams = 5.0, sodiumMg = 6.0,
+            saturatedFatGrams = 7.0, transFatGrams = 8.0, cholesterolMg = 9.0, potassiumMg = 10.0, calciumMg = 11.0, ironMg = 12.0
+        )
+        val hundred = Serving(id = 1, description = "100 g", gramWeight = 100.0, quantity = 1.0)
+        val food = Food(id = 1_900_000_000_000_000L, uuid = "dal", name = "Dal", nutrition = per100, servings = listOf(hundred))
+        val macrosOnly = Nutrition(calories = 190.0, proteinGrams = 2.0, carbsGrams = 4.0, fatGrams = 6.0)
+
+        val filled = nutritionFilledFrom(food, macrosOnly, hundred, 2.0)
+        assertEquals(per100.scale(2.0).copy(calories = 190.0), filled)
+
+        val zeroIron = nutritionFilledFrom(food, macrosOnly.copy(ironMg = 0.0, fiberGrams = 1.0), hundred, 2.0)
+        assertEquals(0.0, zeroIron.ironMg!!, 0.0)
+        assertEquals(1.0, zeroIron.fiberGrams!!, 0.0)
+        assertEquals(22.0, zeroIron.calciumMg!!, 0.0)
+
+        val statesNone = food.copy(nutrition = per100.copy(potassiumMg = null, calciumMg = 0.0))
+        assertNull(nutritionFilledFrom(statesNone, macrosOnly, hundred, 2.0).potassiumMg)
+        assertNull(nutritionFilledFrom(statesNone, macrosOnly, hundred, 2.0).calciumMg)
+    }
+
     // The rank's score reads none of them
     @Test
     fun theRankDoesNotScoreThem() {
-        val folder = listOf(File("src/main/java/com/macrobase/app/domain"), File("app/src/main/java/com/macrobase/app/domain")).first { it.isDirectory }
+        val folder = listOf(File("src/main/java/com/macrobase/app"), File("app/src/main/java/com/macrobase/app")).first { it.isDirectory }
         val rank = folder.walkTopDown().filter { it.isFile && it.path.replace('\\', '/').contains("/rank/") }.joinToString("\n") { it.readText() }
         assertTrue(rank.isNotEmpty())
         for (word in listOf("potassium", "calcium", "ironMg", "loggedIron")) assertTrue(word, !rank.contains(word, ignoreCase = true))

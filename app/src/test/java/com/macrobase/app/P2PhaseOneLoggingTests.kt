@@ -496,7 +496,7 @@ class P2PhaseOneLoggingTests {
     fun recipeLogToDiaryLogsRightAway() = runTest(testDispatcher) {
         val env = RecipesEnv()
         var done = false
-        env.viewModel.logRecipeToDiary(dal, MealType.DINNER, day, 1.5, onComplete = { done = true })
+        env.viewModel.logRecipeToDiary(dal, MealType.DINNER, day, 1.5, dal.servingsToLog.first(), onComplete = { done = true })
         advanceUntilIdle()
 
         assertTrue(done)
@@ -514,7 +514,7 @@ class P2PhaseOneLoggingTests {
     fun recipeAddToBasketOnlyStages() = runTest(testDispatcher) {
         val env = RecipesEnv()
         var done = false
-        env.viewModel.addRecipeToBasket(dal, MealType.LUNCH, day, 2.0) { done = true }
+        env.viewModel.addRecipeToBasket(dal, MealType.LUNCH, day, 2.0, dal.servingsToLog.first()) { done = true }
         advanceUntilIdle()
 
         assertTrue(done)
@@ -530,8 +530,8 @@ class P2PhaseOneLoggingTests {
         for (bad in listOf(0.0, -2.0, Double.NaN, Double.POSITIVE_INFINITY)) {
             var error: String? = null
             var done = false
-            env.viewModel.logRecipeToDiary(dal, MealType.LUNCH, day, bad, onComplete = { done = true }, onError = { error = it })
-            env.viewModel.addRecipeToBasket(dal, MealType.LUNCH, day, bad) { done = true }
+            env.viewModel.logRecipeToDiary(dal, MealType.LUNCH, day, bad, dal.servingsToLog.first(), onComplete = { done = true }, onError = { error = it })
+            env.viewModel.addRecipeToBasket(dal, MealType.LUNCH, day, bad, dal.servingsToLog.first()) { done = true }
             advanceUntilIdle()
             assertEquals(QUANTITY_INPUT_ERROR, error)
             assertFalse(done)
@@ -546,13 +546,13 @@ class P2PhaseOneLoggingTests {
         env.diary.failNextInserts = 1
         var error: String? = null
         var done = 0
-        env.viewModel.logRecipeToDiary(dal, MealType.LUNCH, day, 1.0, onComplete = { done++ }, onError = { error = it })
+        env.viewModel.logRecipeToDiary(dal, MealType.LUNCH, day, 1.0, dal.servingsToLog.first(), onComplete = { done++ }, onError = { error = it })
         advanceUntilIdle()
         assertNotNull(error)
         assertEquals(0, done)
         assertTrue(env.basket.items.value.isEmpty())
 
-        env.viewModel.logRecipeToDiary(dal, MealType.LUNCH, day, 1.0, onComplete = { done++ }, onError = { error = it })
+        env.viewModel.logRecipeToDiary(dal, MealType.LUNCH, day, 1.0, dal.servingsToLog.first(), onComplete = { done++ }, onError = { error = it })
         advanceUntilIdle()
         assertEquals(1, done)
         assertEquals(1, env.diary.entries.size)

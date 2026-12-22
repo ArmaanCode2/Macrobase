@@ -1,5 +1,6 @@
 package com.macrobase.app.domain.model
 
+import kotlin.math.roundToInt
 import java.time.Instant
 
 /**
@@ -115,6 +116,13 @@ data class Recipe(
 
         /** Food id for a restored recipe entry whose recipe could not be identified. */
         const val UNLINKED_FOOD_ID = FOOD_ID_OFFSET
+
+        /**
+         * The amount of [serving] that is one serving of a recipe: 1, or the grams one serving
+         * weighs. Never 0, which could not be logged.
+         */
+        fun oneServingIn(serving: Serving, gramsPerServing: Double?): Double =
+            if (serving.unit != ServingUnit.GRAMS || gramsPerServing == null) 1.0 else gramsPerServing.roundToInt().coerceAtLeast(1).toDouble()
 
         /** Recipe row id for a food id in the recipe range, or null for any other food id. */
         fun rowIdOrNull(foodId: Long): Long? =

@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.domain.model.Recipe
+import com.macrobase.app.domain.model.FoodSource
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.core.util.PendingDelete
@@ -136,9 +138,16 @@ class BasketViewModel(
         val currentItems = items.value
         val item = currentItems.firstOrNull { it.id == itemId } ?: return
 
-        val newNutrition = calculateNutritionForServingUseCase(item.food, newServing, item.quantity)
+        // 225 g of a recipe are not 225 servings: changing between the two starts at one serving again
+        val quantity = if (item.food.source == FoodSource.RECIPE && newServing != item.serving) {
+            Recipe.oneServingIn(newServing, item.food.defaultServing?.gramWeight)
+        } else {
+            item.quantity
+        }
+        val newNutrition = calculateNutritionForServingUseCase(item.food, newServing, quantity)
         val updatedItem = item.copy(
             serving = newServing,
+            quantity = quantity,
             calculatedNutrition = newNutrition
         )
         updateBasketItemUseCase(updatedItem)

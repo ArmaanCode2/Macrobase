@@ -5,7 +5,7 @@
 MacroBase provides 100% offline data portability. Users own and control their personal nutrition and biometric data without accounts, servers, or cloud dependencies.
 
 - **Format Name**: `MacroBaseBackup`
-- **Format Version**: `1.6.0`
+- **Format Version**: `1.7.0`
 - **MIME Type**: `application/zip`
 - **Default Filename**: `MacroBase_Backup_YYYY-MM-DD.zip`
 - **Storage Strategy**: Decoupled from AndroidX Room internal SQLite schemas. Serialized as structured JSON documents within a standard ZIP archive.

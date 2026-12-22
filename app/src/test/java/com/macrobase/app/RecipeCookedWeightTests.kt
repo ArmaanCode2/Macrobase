@@ -1,5 +1,16 @@
 package com.macrobase.app
 
+import com.macrobase.app.domain.usecase.CalculateNutritionForServingUseCase
+import com.macrobase.app.domain.usecase.basket.CommitBasketUseCase
+import com.macrobase.app.domain.usecase.basket.ClearBasketUseCase
+import com.macrobase.app.domain.usecase.basket.UpdateAllBasketItemsUseCase
+import com.macrobase.app.domain.usecase.basket.UpdateBasketItemUseCase
+import com.macrobase.app.domain.usecase.basket.GetBasketItemsUseCase
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+import com.macrobase.app.feature.basket.BasketViewModel
+import java.io.File
+import com.macrobase.app.feature.recipes.recipeAmountInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.room.Room
 import com.macrobase.app.data.database.UserDatabase
@@ -120,6 +131,36 @@ class RecipeCookedWeightTests {
     }
 }
 
+/** What the recipe screens hand on, which nothing else would miss: the weight on a save, the chosen serving on a log. */
+class RecipeCookedWeightWiringTests {
+
+    private val screen = listOf(File("src/main/java/com/macrobase/app/feature/recipes/RecipesScreen.kt"), File("app/src/main/java/com/macrobase/app/feature/recipes/RecipesScreen.kt"))
+        .first { it.isFile }.readText().replace("\r\n", "\n")
+
+    @Test
+    fun aSaveCarriesTheFormsWeight() {
+        assertTrue(screen.contains("cookedWeightGrams = form.cookedWeightInput.value\n    )"))
+        assertTrue(screen.contains("viewModel.saveRecipe(tempRecipe"))
+    }
+
+    @Test
+    fun aLogGoesByTheServingChosenInTheSheet() {
+        assertTrue(screen.contains("viewModel.addRecipeToBasket(recipe, selectedMeal, logDate ?: LocalDate.now(), qty, serving) {"))
+        assertTrue(screen.contains("amount = qty,\n                        serving = serving,\n"))
+    }
+
+    // "1,200" g read as 1.2 g would be logged unseen
+    @Test
+    fun gramsWithAThousandsSeparatorAreRefused() {
+        assertEquals("Leave out the thousands separator", recipeAmountInput("1,200", byGrams = true).error)
+        assertNull(recipeAmountInput("1,200", byGrams = true).value)
+        assertEquals(1200.0, recipeAmountInput("1200", byGrams = true).value!!, 0.0)
+        assertEquals(180.5, recipeAmountInput("180,5", byGrams = true).value!!, 0.0)
+        assertEquals(1.5, recipeAmountInput("1,5", byGrams = false).value!!, 0.0)
+        assertTrue(recipeAmountInput("0", byGrams = false).error != null)
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RecipeCookedWeightStorageTests {
@@ -191,6 +232,46 @@ class RecipeCookedWeightStorageTests {
         val item = basket.items.value.single()
         assertEquals(130.0, item.calculatedNutrition.calories, 1e-9)
         assertEquals(325.0, item.food.nutritionFor(item.food.defaultServing!!, 1.0).calories, 1e-9)
+    }
+
+    // 225 g must not become 225 servings, nor 1 serving 1 g
+    @Test
+    fun anotherServingInTheBasketStartsAtOneServing() = runBlocking {
+        val pot = storedPot(900.0)
+        val (serving, gram) = pot.servingsToLog
+        viewModel().addRecipeToBasket(pot, MealType.LUNCH, day, 90.0, gram) {}
+        val vm = BasketViewModel(
+            GetBasketItemsUseCase(basket), RemoveBasketItemUseCase(basket), UpdateBasketItemUseCase(basket), UpdateAllBasketItemsUseCase(basket),
+            ClearBasketUseCase(basket), CommitBasketUseCase(basket, diary), CalculateNutritionForServingUseCase()
+        )
+        // The screen is open
+        val watching = CoroutineScope(Dispatchers.Unconfined).launch { vm.items.collect {} }
+        val id = basket.items.value.single().id
+        fun state() = basket.items.value.single().let { Triple(it.serving, it.quantity, it.calculatedNutrition.calories) }
+
+        vm.onServingChange(id, serving)
+        assertEquals(Triple(serving, 1.0, 325.0), state())
+        vm.onServingChange(id, gram)
+        assertEquals(gram, state().first)
+        assertEquals(225.0, state().second, 0.0)
+        assertEquals(325.0, state().third, 1e-9)
+        // The serving already chosen changes nothing
+        vm.onQuantityChange(id, "90")
+        vm.onServingChange(id, gram)
+        assertEquals(90.0, state().second, 0.0)
+        watching.cancel()
+    }
+
+    // The basket's serving menu offers what is logged, not the made-up 100 g
+    @Test
+    fun aRecipeThatWasNotWeighedHasNoWeightInTheBasketEither() = runBlocking {
+        val pot = storedPot(null)
+        viewModel().addRecipeToBasket(pot, MealType.LUNCH, day, 1.5, pot.servingsToLog.single()) {}
+
+        val item = basket.items.value.single()
+        assertEquals(item.serving, item.food.servings.single())
+        assertEquals(0.0, item.serving.gramWeight, 0.0)
+        assertEquals(487.5, item.food.nutritionFor(item.food.servings.single(), 1.5).calories, 1e-9)
     }
 
     @Test

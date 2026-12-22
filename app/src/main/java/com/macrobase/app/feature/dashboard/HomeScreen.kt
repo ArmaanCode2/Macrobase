@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.domain.usecase.nutritionFilledFrom
 import java.io.IOException
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.Channel
@@ -737,7 +738,8 @@ class HomeViewModel(
             food = fullFood,
             serving = matchedServing,
             quantity = entry.quantity,
-            calculatedNutrition = entry.calculatedNutrition,
+            // A copy is a new entry: what an older version did not record is filled in, as Food Detail's Copy does
+            calculatedNutrition = nutritionFilledFrom(fullFood, entry.calculatedNutrition, matchedServing, entry.quantity),
             date = date,
             mealType = mealType
         )
