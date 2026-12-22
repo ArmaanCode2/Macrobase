@@ -62,6 +62,20 @@ class NutritionLabelParser {
 
         private val COMBINING_MARKS = Regex("""\p{Mn}+""")
 
+        /** Accents on Latin letters only: a vowel sign of an Indian script is part of its letter. */
+        private val LATIN_ACCENTS = Regex("""(?<=\p{IsLatin})\p{Mn}+""")
+
+        /**
+         * [text] without accents on its Latin letters, and with "ss" for a German sharp s, in the same
+         * case: the word lists have none, while a label prints "Prot\u00E9ines", "\u00C9nergie",
+         * "Mati\u00E8res grasses" and "Eiwei\u00DF".
+         */
+        internal fun withoutLatinAccents(text: String): String {
+            if (text.all { it.code < 128 }) return text
+            val parted = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(LATIN_ACCENTS, "")
+            return java.text.Normalizer.normalize(parted, java.text.Normalizer.Form.NFC).replace("\u00DF", "ss")
+        }
+
         /**
          * Whether a gram figure printed after [prefix] (the line's text before it) is a nutrient's,
          * not the serving's weight: a nutrient's word, in any language the parser reads, ends the text
@@ -1880,7 +1894,7 @@ class NutritionLabelParser {
     )
 
     private fun normalizeOcrMisreads(text: String): String {
-        var normalized = NutritionDigitCorrector.correctRowText(text)
+        var normalized = NutritionDigitCorrector.correctRowText(withoutLatinAccents(text))
         // Text corrections
         normalized = normalized.replace(Regex("""\bProte1n\b""", RegexOption.IGNORE_CASE), "Protein")
         normalized = normalized.replace(Regex("""\bCarbohydrat\s+e\b""", RegexOption.IGNORE_CASE), "Carbohydrate")

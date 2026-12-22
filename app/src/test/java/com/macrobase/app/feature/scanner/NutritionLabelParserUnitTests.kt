@@ -748,6 +748,28 @@ class NutritionLabelParserUnitTests {
         assertEquals(mapOf("fat" to 8.0), values("Per portion: Fat 8 g"))
     }
 
+    // Real labels print the accents; the word lists have none, so these were never read
+    @Test
+    fun accentedNutrientNamesAreRead() {
+        val french = parser.parseText(
+            "Valeurs nutritionnelles pour 100 g\n\u00c9nergie 350 kcal\nMati\u00e8res grasses 12 g\nGlucides 40 g\nProt\u00e9ines 8,5 g"
+        )
+        assertEquals(350.0, french.calories?.value ?: -1.0, 0.01)
+        assertEquals(12.0, french.fat?.value ?: -1.0, 0.01)
+        assertEquals(40.0, french.carbs?.value ?: -1.0, 0.01)
+        assertEquals(8.5, french.protein?.value ?: -1.0, 0.01)
+
+        val german = parser.parseText("N\u00e4hrwerte pro 100 g\nBrennwert 350 kcal\nFett 12 g\nEiwei\u00df 8,5 g")
+        assertEquals(8.5, german.protein?.value ?: -1.0, 0.01)
+        // On the serving line too
+        val servingLine = parser.parseText("Valeurs nutritionnelles\nPar portion (30 g): Prot\u00e9ines 6 g")
+        assertEquals(30.0, servingLine.servingGrams ?: 0.0, 0.01)
+        assertTrue((servingLine.protein?.value ?: 0.0) > 0.0)
+        // Units and other scripts keep their signs
+        assertEquals("12 \u00b5g", NutritionLabelParser.withoutLatinAccents("12 \u00b5g"))
+        assertEquals("\u0926\u0941\u0927", NutritionLabelParser.withoutLatinAccents("\u0926\u0941\u0927"))
+    }
+
     // A weight in ounces, or one the camera misread, is not the nutrient the serving is named after
     @Test
     fun aServingWithoutAGramWeightGivesItsNutrientNoValue() {
