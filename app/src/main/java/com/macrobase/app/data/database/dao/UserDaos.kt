@@ -215,6 +215,10 @@ interface CustomFoodDao {
     @Query("SELECT * FROM custom_foods WHERE uuid = :uuid LIMIT 1")
     suspend fun getCustomFoodByUuid(uuid: String): CustomFoodEntity?
 
+    // The spellings of one barcode; the food saved last when two have it
+    @Query("SELECT * FROM custom_foods WHERE barcode IN (:spellings) ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getCustomFoodByBarcode(spellings: List<String>): CustomFoodEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCustomFood(food: CustomFoodEntity): Long
 

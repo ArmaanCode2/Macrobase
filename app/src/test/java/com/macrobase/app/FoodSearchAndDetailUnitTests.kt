@@ -871,6 +871,7 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun getAllCustomFoods() = customDb.values.toList()
             override suspend fun getCustomFoodById(id: Long) = customDb[id]
             override suspend fun getCustomFoodByUuid(uuid: String) = customDb.values.firstOrNull { it.uuid == uuid }
+            override suspend fun getCustomFoodByBarcode(spellings: List<String>) = customDb.values.firstOrNull { it.barcode in spellings }
             override suspend fun insertCustomFood(food: com.macrobase.app.data.database.entity.CustomFoodEntity): Long {
                 val assignedId = if (food.id > 0) food.id else (customDb.keys.maxOrNull() ?: 0L) + 1
                 val entity = food.copy(id = assignedId)

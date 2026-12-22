@@ -84,14 +84,15 @@ sealed class Screen(
     data object Statistics : Screen("statistics", "Statistics", Icons.Default.Assessment, isBottomNavTab = true)
     data object CustomFoods : Screen("custom_foods", "Custom Foods", Icons.Default.Fastfood, isBottomNavTab = true, isDrawerItem = true)
     data object EditCustomFood : Screen(
-        "edit_custom_food?foodId={foodId}&thenLog={thenLog}&mealType={mealType}&dateEpochDay={dateEpochDay}",
+        "edit_custom_food?foodId={foodId}&thenLog={thenLog}&mealType={mealType}&dateEpochDay={dateEpochDay}&barcode={barcode}",
         "Edit Custom Food"
     ) {
         /**
          * [logAfterSave] is for a form opened by a label scan that was started from Home to log a
          * food (its scan button, its "+" sheet): saving it opens the new food's page for that meal and day.
+         * [barcode] starts the form with a barcode no food had, its digits only.
          */
-        fun createRoute(foodId: Long? = null, logAfterSave: LogContext? = null) = buildString {
+        fun createRoute(foodId: Long? = null, logAfterSave: LogContext? = null, barcode: String? = null) = buildString {
             append("edit_custom_food")
             val params = mutableListOf<String>()
             if (foodId != null) params.add("foodId=$foodId")
@@ -101,6 +102,7 @@ sealed class Screen(
                 // No day in the route means today when it is logged (BUG-040)
                 logAfterSave.date?.let { params.add("dateEpochDay=${it.toEpochDay()}") }
             }
+            if (barcode != null) params.add("barcode=$barcode")
             if (params.isNotEmpty()) {
                 append("?")
                 append(params.joinToString("&"))
@@ -121,6 +123,11 @@ sealed class Screen(
                 append(params.joinToString("&"))
             }
         }
+    }
+    data object Barcode : Screen("barcode?mealType={mealType}&dateEpochDay={dateEpochDay}", "Scan barcode") {
+        /** No day means today when the food is logged (BUG-040). */
+        fun createRoute(mealType: String, dateEpochDay: Long? = null) =
+            "barcode?mealType=$mealType" + if (dateEpochDay != null) "&dateEpochDay=$dateEpochDay" else ""
     }
     data object NutritionLabelScanner : Screen("nutrition_label_scanner", "Scan Nutrition Label")
     data object Recipes : Screen("recipes", "My Recipes", Icons.Default.RestaurantMenu, isDrawerItem = true)

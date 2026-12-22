@@ -66,7 +66,7 @@ class AppShortcutTests {
         // What a screen keeps on its own entry lives here
         setViewModelStore(ViewModelStore())
         graph = createGraph(startDestination = Screen.Home.route) {
-            for (screen in listOf(Screen.Home, Screen.Search, Screen.EditCustomFood, Screen.NutritionLabelScanner, Screen.Water, Screen.ImportExport, Screen.Basket, Screen.FoodDetail)) {
+            for (screen in listOf(Screen.Home, Screen.Search, Screen.EditCustomFood, Screen.NutritionLabelScanner, Screen.Water, Screen.ImportExport, Screen.Basket, Screen.FoodDetail, Screen.Barcode)) {
                 composable(
                     screen.route,
                     arguments = Regex("""\{(\w+)\}""").findAll(screen.route).map { match ->
@@ -200,6 +200,45 @@ class AppShortcutTests {
         nav.navigate(Screen.EditCustomFood.createRoute())
         nav.fillInTheForm()
         assertNull(nav.formLeftOpen())
+    }
+
+    // Phase 6 step 14: the food's page takes the barcode screen's place, so Back is where the scan was started
+    @Test
+    fun aFoundBarcodeOpensItsFoodInPlaceOfTheScan() {
+        val nav = navController()
+        val lunch = LogContext(java.time.LocalDate.of(2026, 12, 20), MealType.LUNCH)
+        nav.navigate(lunch.searchRoute)
+        nav.navigate(lunch.barcodeRoute)
+        val scan = nav.currentBackStackEntry!!
+        nav.openScannedFood(scan, 221_146_044_269_319L, lunch)
+
+        assertEquals(listOf(Screen.Home.route, Screen.Search.route, Screen.FoodDetail.route), nav.routes())
+        val page = nav.currentBackStackEntry!!.arguments!!
+        assertEquals("221146044269319", page.getString("foodId"))
+        assertEquals("LUNCH", page.getString("mealType"))
+        assertEquals(lunch.date!!.toEpochDay().toString(), page.getString("dateEpochDay"))
+        // Answered late, after Back or a second time: nothing more opens
+        nav.openScannedFood(scan, 1L, lunch)
+        assertEquals("221146044269319", nav.currentBackStackEntry!!.arguments!!.getString("foodId"))
+    }
+
+    @Test
+    fun aBarcodeNoFoodHasGoesIntoTheNewFoodsForm() {
+        for (scanLabel in listOf(false, true)) {
+            val nav = navController()
+            val today = LogContext(null, MealType.DINNER)
+            nav.navigate(today.barcodeRoute)
+            nav.openFormForBarcode(nav.currentBackStackEntry!!, "4006381333931", today, scanLabel)
+
+            val expected = listOf(Screen.Home.route, Screen.EditCustomFood.route) + listOfNotNull(Screen.NutritionLabelScanner.route.takeIf { scanLabel })
+            assertEquals(expected, nav.routes())
+            val form = nav.getBackStackEntry(Screen.EditCustomFood.route).arguments!!
+            assertEquals("4006381333931", form.getString("barcode"))
+            // Saving it opens the food's page for this meal, today
+            assertEquals("true", form.getString("thenLog"))
+            assertEquals("DINNER", form.getString("mealType"))
+            assertNull(form.getString("dateEpochDay"))
+        }
     }
 
     // The scan fills the form under it, and a second scanner would fight the first for the camera

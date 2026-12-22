@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.barcode.BarcodeViewModel
 import com.macrobase.app.feature.quickcalories.QuickCaloriesViewModel
 import org.koin.core.parameter.parametersOf
 import kotlinx.coroutines.withTimeout
@@ -119,6 +120,7 @@ class P4DependencyWiringTests {
             all.get<HomeViewModel>(parameters = saved),
             all.get<SearchViewModel>(parameters = saved),
             all.get<QuickCaloriesViewModel>(parameters = saved),
+            all.get<BarcodeViewModel>(parameters = saved),
             all.get<FoodDetailViewModel>(parameters = saved),
             all.get<BasketViewModel>(parameters = saved),
             all.get<CalendarViewModel>(parameters = saved),

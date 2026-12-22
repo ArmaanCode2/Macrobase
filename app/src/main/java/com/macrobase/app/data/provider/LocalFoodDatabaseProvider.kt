@@ -1,5 +1,7 @@
 package com.macrobase.app.data.provider
 
+import java.io.IOException
+import com.macrobase.app.domain.model.Barcode
 import com.macrobase.app.core.util.searchWordsOf
 import com.macrobase.app.core.util.foldSearchText
 import android.database.Cursor
@@ -213,9 +215,29 @@ class LocalFoodDatabaseProvider(
         }
     }
 
-    override suspend fun getFoodByBarcode(barcode: String): Food? {
-        // Neither catalog is looked up by barcode yet
-        return null
+    /**
+     * The packaged product with this barcode, however either side writes the zeros in front
+     * ([Barcode.spellings]). The packaged catalog keeps each product's number as its source id,
+     * "OFF:8901234567894"; the main one holds no products. A catalog that cannot be read is an
+     * error and not "no such product": the caller would offer to add a food that is there.
+     */
+    override suspend fun getFoodByBarcode(barcode: String): Food? = withContext(Dispatchers.IO) {
+        if (brandedManager == null) return@withContext null
+        val manager = branded() ?: throw IOException("The packaged foods could not be read a moment ago")
+        val sourceIds = Barcode.spellings(barcode).map { "OFF:$it" }
+        val id = try {
+            manager.getDatabase().rawQuery(
+                "SELECT id FROM foods WHERE source_id IN (${sourceIds.joinToString { "?" }}) AND (is_active = 1 OR is_active IS NULL) ORDER BY id LIMIT 1",
+                sourceIds.toTypedArray()
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            noteReadFailure(manager, e)
+            throw e
+        }
+        noteBrandedRead(manager)
+        id?.let { getFoodById(it) }
     }
 
     override suspend fun getFoodServings(foodId: Long): List<Serving> = withContext(Dispatchers.IO) {

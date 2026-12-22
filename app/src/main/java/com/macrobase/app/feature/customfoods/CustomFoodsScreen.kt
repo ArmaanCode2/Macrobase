@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.customfoods
 
+import com.macrobase.app.feature.barcode.barcodeInputError
+import com.macrobase.app.domain.model.Barcode
 import com.macrobase.app.core.util.ownFoodSearchWords
 import com.macrobase.app.core.util.nameHoldsWords
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -209,8 +211,19 @@ class CustomFoodsViewModel(
         }
     }
 
-    /** True when leaving now would lose something the user entered. */
-    fun hasUnsavedChanges(): Boolean = form.value != (_existingFood.value?.let { CustomFoodForm.from(it) } ?: CustomFoodForm())
+    /**
+     * Starts a new food's form with [barcode], which no food had. Once only: asked again after a
+     * rotation or when the app was closed, it does not bring back a number the user took out.
+     */
+    fun startWithBarcode(barcode: String) {
+        if (savedState.contains(START_BARCODE_KEY)) return
+        savedState[START_BARCODE_KEY] = barcode
+        updateForm { it.copy(barcode = barcode) }
+    }
+
+    /** True when leaving now would lose something the user entered; the barcode the form was opened with is not. */
+    fun hasUnsavedChanges(): Boolean =
+        form.value != (_existingFood.value?.let { CustomFoodForm.from(it) } ?: CustomFoodForm(barcode = savedState[START_BARCODE_KEY] ?: ""))
 
     /**
      * True when the food being edited was found deleted and nothing is typed in the form: the
@@ -287,6 +300,8 @@ class CustomFoodsViewModel(
         potassium: Double? = null,
         calcium: Double? = null,
         iron: Double? = null,
+        /** The digits of the product's barcode; left out, an edited food keeps the one it has. */
+        barcode: String? = existingFood.value?.barcode,
         onComplete: () -> Unit
     ) {
         // Not before the food being edited has loaded, nor after it could not be read: its id is not
@@ -322,8 +337,7 @@ class CustomFoodsViewModel(
                     calciumMg = calcium,
                     ironMg = iron
                 ),
-                // The form does not show it, and a save writes the whole row
-                barcode = _existingFood.value?.barcode
+                barcode = barcode
             )
             lastSavedFoodId = foodRepository.saveCustomFood(customFood)
         }
@@ -357,6 +371,7 @@ class CustomFoodsViewModel(
     private companion object {
         const val FORM_KEY = "custom_food_form"
         const val EDIT_ID_KEY = "custom_food_edit_id"
+        const val START_BARCODE_KEY = "custom_food_start_barcode"
     }
 }
 
@@ -767,9 +782,10 @@ fun EditCustomFoodScreen(
         servingSizeInput, caloriesInput, proteinInput, carbsInput, fatInput,
         saturatedFatInput, fiberInput, sugarInput, sodiumInput, potassiumInput, calciumInput, ironInput
     )
+    val barcodeError = form.barcode.takeIf { it.isNotBlank() }?.let(::barcodeInputError)
     val isCustomUnitValid = form.servingUnit != ServingUnit.CUSTOM || form.customUnitName.isNotBlank()
     val isFormValid = form.name.isNotBlank() && caloriesInput.value != null && (servingSizeInput.value ?: 0.0) > 0.0 &&
-        numberInputs.none { it.error != null } && isCustomUnitValid
+        numberInputs.none { it.error != null } && isCustomUnitValid && barcodeError == null
     // An edit form brought back after the app was closed shows its fields before its food has loaded
     val writesAllowed = customFoodWritesAllowed(editState)
     // Deleted, with nothing typed: what happened and Go back, in place of empty fields
@@ -945,6 +961,15 @@ fun EditCustomFoodScreen(
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )
+                MbTextField(
+                    value = form.barcode,
+                    onValueChange = { text -> viewModel.updateForm { it.copy(barcode = text) } },
+                    label = "Barcode (optional)",
+                    helpText = "Scanning it then finds this food",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    errorText = barcodeError,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
@@ -1104,6 +1129,7 @@ fun EditCustomFoodScreen(
                         potassium = potassiumInput.value,
                         calcium = calciumInput.value,
                         iron = ironInput.value,
+                        barcode = Barcode.digitsOf(form.barcode),
                         onComplete = {
                             viewModel.clearScannedDraft()
                             onSaved(viewModel.lastSavedFoodId)

@@ -337,6 +337,9 @@ dependencies {
     // Google ML Kit On-Device Text Recognition (Bundled offline model)
     implementation(libs.mlkit.text.recognition)
 
+    // ZXing core: reads product barcodes from the camera's pictures, on the phone
+    implementation(libs.zxing.core)
+
     // Installs the startup profile, so a release install starts precompiled
     implementation(libs.androidx.profileinstaller)
 

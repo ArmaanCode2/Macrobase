@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.model.Barcode
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.withContext
 import com.macrobase.app.core.util.ownFoodSearchWords
@@ -111,9 +112,10 @@ class FoodRepositoryImpl(
         return customFoodDao.getCustomFoodById(customId)?.toDomainFood()
     }
 
-    override suspend fun getFoodByBarcode(barcode: String): Food? {
-        return localDatabaseProvider.getFoodByBarcode(barcode)
-    }
+    /** One of the user's own foods first: they made it for this product, over what the catalog says. */
+    override suspend fun getFoodByBarcode(barcode: String): Food? =
+        customFoodDao.getCustomFoodByBarcode(Barcode.spellings(barcode))?.toDomainFood()
+            ?: localDatabaseProvider.getFoodByBarcode(barcode)
 
     override suspend fun getFoodServings(foodId: Long): List<Serving> {
         val builtInServings = localDatabaseProvider.getFoodServings(foodId)

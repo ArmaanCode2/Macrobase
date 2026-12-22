@@ -1,5 +1,7 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.feature.barcode.BarcodeViewModel
+import com.macrobase.app.domain.usecase.FindFoodByBarcodeUseCase
 import com.macrobase.app.domain.usecase.GetIntakeDaysUseCase
 import com.macrobase.app.domain.usecase.rank.NoticeRankUpUseCase
 import com.macrobase.app.core.util.RunningDeletes
@@ -256,6 +258,7 @@ val useCaseModule = module {
     singleOf(::DeleteWeightEntryUseCase)
     singleOf(::GetWaterForDateUseCase)
     singleOf(::GetIntakeDaysUseCase)
+    singleOf(::FindFoodByBarcodeUseCase)
     singleOf(::GetWaterEntriesUseCase)
     singleOf(::AddWaterEntryUseCase)
     singleOf(::UpdateWaterEntryUseCase)
@@ -303,6 +306,7 @@ val viewModelModule = module {
     viewModelOf(::HomeViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::QuickCaloriesViewModel)
+    viewModelOf(::BarcodeViewModel)
     viewModelOf(::FoodDetailViewModel)
     viewModel { CalendarViewModel(get(), get(), get()) }
     viewModel { WeightViewModel(get(), get(), get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher, runningDeletes = get()) }

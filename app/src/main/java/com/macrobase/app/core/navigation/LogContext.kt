@@ -13,6 +13,7 @@ data class LogContext(val date: LocalDate?, val meal: MealType) {
 
     /** Quick calories for this meal and day, named [name] when it was searched for first. */
     fun quickCaloriesRoute(name: String? = null): String = Screen.QuickCalories.createRoute(meal.name, date?.toEpochDay(), name)
+    val barcodeRoute: String get() = Screen.Barcode.createRoute(meal.name, date?.toEpochDay())
     val waterRoute: String get() = Screen.Water.createRoute(date?.toEpochDay())
     val weightLogRoute: String get() = Screen.Weight.createRoute(date?.toEpochDay(), openLog = true)
 }

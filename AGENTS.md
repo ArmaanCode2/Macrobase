@@ -119,6 +119,7 @@ To prevent primary key collisions across federated food sources within a unified
 - **Recipes**: IDs offset by `Recipe.FOOD_ID_OFFSET = 200_000_000L`, up to `Recipe.FOOD_ID_RANGE_END` (`300_000_000L`):
   $$\text{foodId} = 200\_000\_000\text{L} + \text{recipeEntity.id}$$
 - **Unlinked entries**: the first id of each range (`100_000_000L`, `200_000_000L`) names no food. A diary entry has it when its custom food or recipe is gone or replaced: a restore writes it, and so does logging a basket item whose food has since been renamed, deleted or replaced. Calories logged without a food (Quick calories, `quickCaloriesFood`) have the first one too. The entry keeps its own name and values.
+- **Barcodes**: a custom food's `barcode` holds digits only; a packaged product's is its `source_id` in `branded_foods.db`, `OFF:<digits>`. Compare numbers through `Barcode.spellings`, since the zeros in front are written differently by each source, and look in the user's own foods first (`FindFoodByBarcodeUseCase`).
 - Use `isUserOwned` and `FoodSource` (`BUILT_IN`, `CUSTOM_USER`, `RECIPE`) to check origin.
 
 ---

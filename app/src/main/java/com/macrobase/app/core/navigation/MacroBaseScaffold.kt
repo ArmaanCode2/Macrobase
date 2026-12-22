@@ -269,6 +269,7 @@ fun MacroBaseScaffold(
                 },
                 onSearch = { meal -> navController.navigate(logContext(meal).searchRoute) },
                 onScanLabelFor = { meal -> openScanner(logContext(meal)) },
+                onScanBarcode = { meal -> navController.navigate(logContext(meal).barcodeRoute) },
                 onQuickCalories = { meal -> navController.navigate(logContext(meal).quickCaloriesRoute()) },
                 onCreateCustomFood = { navController.navigate(Screen.EditCustomFood.createRoute()) },
                 onLogRecipe = { meal ->
@@ -369,6 +370,7 @@ private fun getScreenTitle(route: String?): String {
         route.startsWith("import_export") -> "Data & backup"
         route.startsWith("basket") -> "Basket"
         route.startsWith("quick_calories") -> "Quick calories"
+        route.startsWith("barcode") -> "Scan barcode"
         else -> "MacroBase"
     }
 }

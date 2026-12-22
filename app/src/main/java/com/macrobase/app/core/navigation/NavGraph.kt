@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import com.macrobase.app.feature.barcode.BarcodeScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import com.macrobase.app.feature.quickcalories.QuickCaloriesScreen
@@ -265,6 +266,9 @@ fun NavGraph(
                 onQuickCalories = { name, targetMealType, dateEp ->
                     navController.navigate(LogContext(dateEp?.let { LocalDate.ofEpochDay(it) }, targetMealType).quickCaloriesRoute(name))
                 },
+                onScanBarcode = {
+                    navController.navigate(LogContext(dateEpochDayArg?.let { LocalDate.ofEpochDay(it) }, viewModel.uiState.value.targetMealType).barcodeRoute)
+                },
                 // A usual that is a recipe: the recipes screen, with that recipe's log sheet open for this meal and day
                 onRecipeClick = { recipeId, targetMealType, dateEp ->
                     navController.navigate(Screen.Recipes.route) { launchSingleTop = true }
@@ -295,6 +299,29 @@ fun NavGraph(
                 mealType = backStackEntry.arguments?.getString("mealType")?.let { name -> MealType.entries.firstOrNull { it.name == name } },
                 date = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) },
                 onDone = { navController.popIfCurrent(backStackEntry) }
+            )
+        }
+
+        // A product's barcode, read by the camera or typed
+        screen(
+            navController = navController,
+            route = Screen.Barcode.route,
+            arguments = listOf("mealType", "dateEpochDay").map { name ->
+                navArgument(name) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            }
+        ) { backStackEntry ->
+            val meal = backStackEntry.arguments?.getString("mealType")?.let { name -> MealType.entries.firstOrNull { it.name == name } }
+            val day = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
+            val logContext = LogContext(day, meal ?: homeViewModel.currentMeal())
+            BarcodeScreen(
+                viewModel = koinViewModel(),
+                onFoodFound = { foodId -> navController.openScannedFood(backStackEntry, foodId, logContext) },
+                onScanLabel = { barcode -> navController.openFormForBarcode(backStackEntry, barcode, logContext, scanLabel = true) },
+                onCreateFood = { barcode -> navController.openFormForBarcode(backStackEntry, barcode, logContext, scanLabel = false) }
             )
         }
 
@@ -464,6 +491,12 @@ fun NavGraph(
                     type = NavType.LongType
                     defaultValue = 0L
                 },
+                // A barcode no food had, for the new food to keep
+                navArgument("barcode") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
                 // Set by a scan that was started to log a food, with the meal and day to log it to
                 navArgument("thenLog") {
                     type = NavType.BoolType
@@ -486,6 +519,8 @@ fun NavGraph(
             val logMealArg = backStackEntry.arguments?.getString("mealType")
             val logDayArg = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()
             val viewModel: CustomFoodsViewModel = koinViewModel()
+            val barcodeArg = backStackEntry.arguments?.getString("barcode")
+            LaunchedEffect(viewModel, barcodeArg) { if (barcodeArg != null) viewModel.startWithBarcode(barcodeArg) }
             // Kept on the entry for the screens above this one, which cannot ask its ViewModel
             LaunchedEffect(viewModel, backStackEntry) {
                 combine(viewModel.form, viewModel.existingFood) { _, _ -> viewModel.hasUnsavedChanges() }

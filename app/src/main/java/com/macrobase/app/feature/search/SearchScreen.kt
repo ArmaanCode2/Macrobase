@@ -247,7 +247,9 @@ fun SearchScreen(
     /** A usual that is a recipe: Food Detail cannot show one, so it opens the recipe's own log sheet. */
     onRecipeClick: (recipeId: Long, MealType, Long?) -> Unit = { _, _, _ -> },
     /** No food was found: logs calories under the name searched for, without a food. */
-    onQuickCalories: (name: String, MealType, Long?) -> Unit = { _, _, _ -> }
+    onQuickCalories: (name: String, MealType, Long?) -> Unit = { _, _, _ -> },
+    /** Finds a packaged food by its barcode instead, for the meal and day this search is for. */
+    onScanBarcode: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val date = if (dateEpochDay != null) LocalDate.ofEpochDay(dateEpochDay) else LocalDate.now()
@@ -282,7 +284,8 @@ fun SearchScreen(
             onClear = { viewModel.onClearQuery() },
             onBack = onNavigateBack,
             basketCount = basketCount,
-            onOpenBasket = onOpenBasket
+            onOpenBasket = onOpenBasket,
+            onScanBarcode = onScanBarcode
         )
 
         // 2. Results / Empty / No-Results States driven by explicit SearchContentState
@@ -424,7 +427,8 @@ private fun SearchHeader(
     onClear: () -> Unit,
     onBack: () -> Unit,
     basketCount: Int,
-    onOpenBasket: () -> Unit
+    onOpenBasket: () -> Unit,
+    onScanBarcode: () -> Unit
 ) {
     // Opened to search: the field takes focus and the keyboard opens without a second tap
     val searchFocus = rememberSearchFocus()
@@ -515,6 +519,14 @@ private fun SearchHeader(
                     onClick = onClear,
                     size = 38.dp,
                     iconSize = 16.dp
+                )
+            } else {
+                MbIconButton(
+                    icon = Ph.Barcode.light,
+                    contentDescription = "Scan barcode",
+                    onClick = onScanBarcode,
+                    size = 38.dp,
+                    iconSize = 20.dp
                 )
             }
         }
