@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.importexport
 
+import java.time.Clock
+import com.macrobase.app.core.util.DeviceClock
+import com.macrobase.app.domain.repository.PreferencesRepository
 import java.time.ZoneId
 import java.time.Instant
 import com.macrobase.app.core.util.AppDates
@@ -104,7 +107,10 @@ data class ImportExportUiState(
 class ImportExportViewModel(
     private val exportUserDataUseCase: ExportUserDataUseCase,
     private val validateBackupUseCase: ValidateBackupUseCase,
-    private val importUserDataUseCase: ImportUserDataUseCase
+    private val importUserDataUseCase: ImportUserDataUseCase,
+    /** Remembers the day of the last export, for Profile and Home's reminder. */
+    private val preferencesRepository: PreferencesRepository? = null,
+    private val clock: Clock = DeviceClock
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ImportExportUiState())
@@ -141,6 +147,7 @@ class ImportExportViewModel(
                         writeStarted = true
                         out.write(archive)
                     }
+                    rememberBackupDay()
                     _uiState.update {
                         it.copy(
                             isExporting = false,
@@ -163,6 +170,15 @@ class ImportExportViewModel(
                     }
                 }
             }
+        }
+    }
+
+    /** The backup is written and closed. A day that cannot be kept does not make it a failed export. */
+    private suspend fun rememberBackupDay() {
+        try {
+            preferencesRepository?.setLastBackupDay(LocalDate.now(clock))
+        } catch (e: Exception) {
+            android.util.Log.w("ImportExport", "The day of this backup was not kept: ${e.message}")
         }
     }
 

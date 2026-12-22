@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.domain.model.BackupReminder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -35,13 +36,14 @@ internal fun homeChangeIsCounted(from: HomeDay, to: HomeDay): Boolean =
     from.loaded && to.loaded && from.summary.date == to.summary.date
 
 /**
- * What Home's page has on screen: the day, whether the first-run card is there (null while that is
- * not known yet) and what its rows carry ([MbRowMotion]).
+ * What Home's page has on screen: the day, whether the first-run card is there and whether the
+ * backup reminder is (each null while that is not known yet), and what its rows carry ([MbRowMotion]).
  */
 internal data class HomeShown(
     val day: HomeDay,
     val setTargetCard: Boolean? = null,
-    val rows: MbRowMotion = MbRowMotion.None
+    val rows: MbRowMotion = MbRowMotion.None,
+    val backupReminder: BackupReminder? = BackupReminder.Hidden
 )
 
 /**
@@ -95,7 +97,8 @@ internal fun homeDayToShow(shownDay: HomeDay, current: HomeDay, selectedDate: Lo
 
 /**
  * What Home's page shows one frame after [shown], given the diary's [current] day, the day picked
- * and whether the first-run card shows ([setTargetCard], null while not known). The rows step as
+ * and whether the first-run card ([setTargetCard]) and the backup reminder ([backupReminder]) show,
+ * each null while not known. The rows step as
  * every list's do (`mbListShownNext`, [MbRowMotion]):
  *
  * - A food logged, edited or deleted on the day on screen: shown at once; with moving rows the rows
@@ -109,18 +112,25 @@ internal fun homeDayToShow(shownDay: HomeDay, current: HomeDay, selectedDate: Lo
  * The page is never more than two frames behind the day picked (the frame without the node, then
  * the swap); its rows move again two frames after that.
  */
-internal fun homeShownNext(shown: HomeShown, current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?): HomeShown {
+internal fun homeShownNext(
+    shown: HomeShown,
+    current: HomeDay,
+    selectedDate: LocalDate,
+    setTargetCard: Boolean?,
+    backupReminder: BackupReminder? = BackupReminder.Hidden
+): HomeShown {
     val day = homeDayToShow(shown.day, current, selectedDate)
-    val settled = day.loaded && setTargetCard != null
+    val settled = day.loaded && setTargetCard != null && backupReminder != null
+    val sameCards = setTargetCard == shown.setTargetCard && backupReminder == shown.backupReminder
     return when {
-        day == shown.day && setTargetCard == shown.setTargetCard -> {
+        day == shown.day && sameCards -> {
             val rows = mbRowMotionNext(shown.rows, settled)
             if (rows == shown.rows) shown else shown.copy(rows = rows)
         }
-        setTargetCard == shown.setTargetCard && homeChangeIsCounted(shown.day, day) ->
+        sameCards && homeChangeIsCounted(shown.day, day) ->
             if (shown.rows == MbRowMotion.Still) shown.copy(rows = MbRowMotion.Moving) else shown.copy(day = day)
         shown.rows != MbRowMotion.None -> shown.copy(rows = MbRowMotion.None)
-        else -> HomeShown(day = day, setTargetCard = setTargetCard, rows = MbRowMotion.None)
+        else -> HomeShown(day = day, setTargetCard = setTargetCard, rows = MbRowMotion.None, backupReminder = backupReminder)
     }
 }
 
@@ -133,12 +143,12 @@ internal class HomePage(first: HomeShown) {
         private set
 
     /** True while a [step] would change what is on screen. */
-    fun isBehind(current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?): Boolean =
-        homeShownNext(shown, current, selectedDate, setTargetCard) != shown
+    fun isBehind(current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?, backupReminder: BackupReminder? = BackupReminder.Hidden): Boolean =
+        homeShownNext(shown, current, selectedDate, setTargetCard, backupReminder) != shown
 
     /** One frame's step ([homeShownNext]). False when the page already shows what it should. */
-    fun step(current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?): Boolean {
-        val next = homeShownNext(shown, current, selectedDate, setTargetCard)
+    fun step(current: HomeDay, selectedDate: LocalDate, setTargetCard: Boolean?, backupReminder: BackupReminder? = BackupReminder.Hidden): Boolean {
+        val next = homeShownNext(shown, current, selectedDate, setTargetCard, backupReminder)
         if (next == shown) return false
         shown = next
         return true

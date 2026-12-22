@@ -115,15 +115,22 @@ internal fun rememberHomeShown(viewModel: HomeViewModel): HomeShown {
     val current by viewModel.day.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
     val setTargetCard by viewModel.showSetTargetCard.collectAsState()
+    val backupReminder by viewModel.backupReminder.collectAsState()
     val page = remember {
-        HomePage(HomeShown(day = homeDayOnOpen(viewModel.lastDrawnDay, current, selectedDate), setTargetCard = setTargetCard))
+        HomePage(
+            HomeShown(
+                day = homeDayOnOpen(viewModel.lastDrawnDay, current, selectedDate),
+                setTargetCard = setTargetCard,
+                backupReminder = backupReminder
+            )
+        )
     }
     LaunchedEffect(page) {
         while (true) {
             // Asleep until the page is behind; then one step a frame, each with the newest values
-            snapshotFlow { page.isBehind(current, selectedDate, setTargetCard) }.first { it }
+            snapshotFlow { page.isBehind(current, selectedDate, setTargetCard, backupReminder) }.first { it }
             withFrameNanos { }
-            page.step(current, selectedDate, setTargetCard)
+            page.step(current, selectedDate, setTargetCard, backupReminder)
         }
     }
     SideEffect { viewModel.lastDrawnDay = page.shown.day }

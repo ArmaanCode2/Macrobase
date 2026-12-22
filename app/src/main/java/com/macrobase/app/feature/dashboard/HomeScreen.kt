@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.domain.usecase.BackupReminderUseCase
+import com.macrobase.app.domain.model.BackupReminder
 import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.mbRowMotionShown
 import com.macrobase.app.core.designsystem.components.LocalMbMessages
@@ -243,7 +245,8 @@ class HomeViewModel(
     private val moveDiaryEntriesUseCase: MoveDiaryEntriesUseCase? = null,
     private val preferencesRepository: PreferencesRepository? = null,
     private val getGoalsUseCase: GetGoalsUseCase? = null,
-    private val addWaterEntryUseCase: AddWaterEntryUseCase? = null
+    private val addWaterEntryUseCase: AddWaterEntryUseCase? = null,
+    private val backupReminderUseCase: BackupReminderUseCase? = null
 ) : ViewModel() {
 
     private val _selectedDate = MutableStateFlow(LocalDate.now(clock))
@@ -347,8 +350,29 @@ class HomeViewModel(
         initialValue = null
     )
 
+    /**
+     * Home's backup reminder, and null until it has been read. It waits while the first-run card is
+     * there: a new user is asked one thing at a time. Followed while Home is away, as that card is.
+     */
+    val backupReminder: StateFlow<BackupReminder?> = combine(
+        showSetTargetCard,
+        backupReminderUseCase?.invoke()?.catch { emit(BackupReminder.Hidden) } ?: flowOf(BackupReminder.Hidden)
+    ) { setTarget, reminder ->
+        when (setTarget) {
+            null -> null
+            true -> BackupReminder.Hidden
+            false -> reminder
+        }
+    }.stateIn(scope = viewModelScope, started = SharingStarted.Lazily, initialValue = null)
+
     /** Saves, deletes and copies, and the message of the last one that failed (BUG-022). */
     val writes = SafeWrites(viewModelScope)
+
+    /** "Not now" on the backup reminder: it stays away for a month. */
+    fun dismissBackupReminder() {
+        val reminder = backupReminderUseCase ?: return
+        writes.launch { reminder.dismiss() }
+    }
 
     /**
      * Logs the quick-add amount of water to the day on screen, through the same use case as the
@@ -672,7 +696,8 @@ fun HomeScreen(
     onScanLabel: () -> Unit = {},
     onOpenBasket: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
-    onLogWeight: (Long) -> Unit = {}
+    onLogWeight: (Long) -> Unit = {},
+    onOpenBackup: () -> Unit = {}
 ) {
     // Read before the first frame records what it draws
     val returnsToItsDay = remember { homeReturnsToItsDay(viewModel.lastDrawnDay, viewModel.selectedDate.value) }
@@ -767,6 +792,19 @@ fun HomeScreen(
                     SetTargetCard(
                         calorieGoal = summary.calorieGoal,
                         onSetTarget = onOpenProfile,
+                        modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.sectionGap)
+                    )
+                }
+            }
+
+            // A month without a backup, or none at all: the way to make one
+            shown.backupReminder?.takeIf { it.shows }?.let { reminder ->
+                item(key = "backup", contentType = "backup") {
+                    BackupCard(
+                        lastBackup = reminder.lastBackup,
+                        today = viewModel.today(),
+                        onBackUp = onOpenBackup,
+                        onNotNow = viewModel::dismissBackupReminder,
                         modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.sectionGap)
                     )
                 }

@@ -449,7 +449,8 @@ class ProfileLayoutTests {
         assertTrue(screen.contains("subtitle = \"Log your weight and see the trend\""))
         assertTrue(screen.contains("subtitle = \"Log water and see each day's total\""))
         assertTrue(screen.contains("subtitle = \"Your rank and lifestyle score\""))
-        assertTrue(screen.contains("subtitle = \"Export and restore your offline database.\""))
+        // How old the last backup is, once that has been read
+        assertTrue(screen.contains("lastBackupText("))
         // Not a link to a screen: it stays under "More", after the form
         assertTrue(screen.indexOf("title = \"Home screen widget\"") > screen.indexOf("ProfileSection(title = \"Hydration target\")"))
     }

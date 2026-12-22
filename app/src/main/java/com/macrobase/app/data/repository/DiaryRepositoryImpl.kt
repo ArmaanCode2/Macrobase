@@ -267,6 +267,8 @@ class DiaryRepositoryImpl(
             .map { epochDay -> epochDay?.let(LocalDate::ofEpochDay) }
             .distinctUntilChanged()
 
+    override fun observeLoggedDayCount(): Flow<Int> = userDatabase.diaryDao().observeLoggedDayCount().distinctUntilChanged()
+
     override fun observeMealNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedMealNutrients>> {
         return userDatabase.diaryDao().observeMealNutrients(startDate.toEpochDay(), endDate.toEpochDay()).map { rows ->
             rows.map {

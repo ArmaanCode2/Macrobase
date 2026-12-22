@@ -1,5 +1,6 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.domain.usecase.BackupReminderUseCase
 import com.macrobase.app.feature.quickcalories.QuickCaloriesViewModel
 import com.macrobase.app.domain.usecase.GetUsualFoodsUseCase
 import com.macrobase.app.domain.usecase.GetLastPortionUseCase
@@ -262,6 +263,7 @@ val useCaseModule = module {
     singleOf(::GetNutrientHistoryUseCase)
     singleOf(::GetMostLoggedFoodsUseCase)
     singleOf(::GetUsualFoodsUseCase)
+    singleOf(::BackupReminderUseCase)
     singleOf(::ExportUserDataUseCase)
     singleOf(::ValidateBackupUseCase)
     singleOf(::ImportUserDataUseCase)

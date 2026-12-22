@@ -213,6 +213,17 @@ interface PreferencesRepository {
      */
     suspend fun getStatsChoices(): Map<StatsChoice, String> = emptyMap()
     suspend fun setStatsChoice(choice: StatsChoice, value: String) {}
+
+    /**
+     * The day a backup was last exported from this phone, or null. Kept outside the profile and out
+     * of the backups themselves: it says something about this phone, not about the data.
+     */
+    fun observeLastBackupDay(): Flow<LocalDate?> = flowOf(null)
+    suspend fun setLastBackupDay(day: LocalDate) {}
+
+    /** The day Home's backup reminder was last put off, or null. Kept like [observeLastBackupDay]. */
+    fun observeBackupReminderDismissedDay(): Flow<LocalDate?> = flowOf(null)
+    suspend fun setBackupReminderDismissedDay(day: LocalDate) {}
 }
 
 /**

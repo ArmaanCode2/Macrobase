@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.preferences
 
+import java.time.LocalDate
+import kotlinx.coroutines.flow.map
+import com.macrobase.app.domain.model.lastBackupText
 import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.macrobase.app.core.navigation.ReportPinnedBottomBar
@@ -170,6 +173,10 @@ class PreferencesViewModel(
     /** The saved name, for the profile card; the form keeps what is being typed. */
     val savedPreferences: StateFlow<UserPreferences> = preferencesRepository.observePreferences()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
+
+    /** The day of the last backup in a one-item list, so "never" (a null) differs from "not read yet" (no item). */
+    val lastBackupDay: StateFlow<List<LocalDate?>> = preferencesRepository.observeLastBackupDay().map { listOf(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _form = MutableStateFlow(PreferencesFormState())
     val form: StateFlow<PreferencesFormState> = _form.asStateFlow()
@@ -708,6 +715,7 @@ fun PreferencesScreen(
 ) {
     val goals by viewModel.goals.collectAsState()
     val savedPreferences by viewModel.savedPreferences.collectAsState()
+    val lastBackupDay by viewModel.lastBackupDay.collectAsState()
     val form by viewModel.form.collectAsState()
     val check = remember(form) { viewModel.check(form) }
     val context = LocalContext.current
@@ -800,7 +808,8 @@ fun PreferencesScreen(
                 )
                 MbRowTile(
                     title = "Data & backup",
-                    subtitle = "Export and restore your offline database.",
+                    // How old the last backup is, once that is known
+                    subtitle = if (lastBackupDay.isEmpty()) "Export and restore your data" else lastBackupText(lastBackupDay.first(), LocalDate.now()),
                     icon = Ph.Database.light,
                     onClick = onNavigateToImportExport
                 )

@@ -96,6 +96,10 @@ interface DiaryDao {
     @Query("SELECT MIN(dateEpochDay) FROM diary_entries WHERE loggedCalories > 0")
     fun observeFirstEntryEpochDay(): Flow<Long?>
 
+    // How many days have food, for the backup reminder
+    @Query("SELECT COUNT(DISTINCT dateEpochDay) FROM diary_entries")
+    fun observeLoggedDayCount(): Flow<Int>
+
     // Each day's calories and secondary nutrients, for Stats' Averages view. SUM() over a column is
     // NULL only when every entry of the day left it NULL (not stated), and otherwise adds the stated
     // values, as addNullable does (AGENTS.md 2.4). Read from the logged snapshot columns only

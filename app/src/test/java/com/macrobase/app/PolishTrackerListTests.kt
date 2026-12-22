@@ -290,7 +290,7 @@ class TrackerListMotionTests {
     @Test
     fun everyItemOfHomesWeightsAndWatersListCarriesTheRowMotion() {
         val lists = mapOf(
-            "feature/dashboard/HomeScreen.kt" to Pair("// Where the header row centres it", 9),
+            "feature/dashboard/HomeScreen.kt" to Pair("// Where the header row centres it", 10),
             "feature/weight/WeightScreen.kt" to Pair("// From / To date picker", 10),
             "feature/water/WaterScreen.kt" to Pair("// 5. Custom Amount Dialog", 7)
         )

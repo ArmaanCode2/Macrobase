@@ -200,6 +200,7 @@ fun NavGraph(
                 },
                 onOpenBasket = { navController.openBasket() },
                 onOpenProfile = { navController.navigateToTopLevel(Screen.Preferences, homeViewModel) },
+                onOpenBackup = { navController.navigate(Screen.ImportExport.route) { launchSingleTop = true } },
                 onLogWeight = { dateEpochDay ->
                     navController.navigate(Screen.Weight.createRoute(dateEpochDay, openLog = true))
                 },

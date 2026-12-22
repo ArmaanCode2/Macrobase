@@ -314,10 +314,11 @@ class PolishHomeFirstRunTests {
         assertFalse(card.contains("onDismiss"))
         assertTrue(home.contains("showsSetTargetCard(profileSaved = preferences.hasSavedPreferences(), goalsSaved = goals.hasSaved())"))
         // The profile's saved check still leaves out exactly the keys that are not a profile: the
-        // rank notices, the finished days, the Stats switch, and Stats' remembered view and ranges
+        // rank notices, the finished days, the Stats switch, Stats' remembered view and ranges, and the
+        // backup reminder's two days
         assertTrue(
             source("data/repository/PreferencesRepositoryImpl.kt")
-                .contains("val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY, STATS_VIEW, STATS_WEIGHT_RANGE, STATS_CONSISTENCY_RANGE, STATS_AVERAGES_RANGE)")
+                .contains("val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY, STATS_VIEW, STATS_WEIGHT_RANGE, STATS_CONSISTENCY_RANGE, STATS_AVERAGES_RANGE, LAST_BACKUP_DAY, BACKUP_REMINDER_DISMISSED_DAY)")
         )
     }
 

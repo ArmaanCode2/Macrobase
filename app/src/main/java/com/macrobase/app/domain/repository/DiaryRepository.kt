@@ -128,6 +128,9 @@ interface DiaryRepository {
      */
     fun observeFirstLogDate(): Flow<LocalDate?>
 
+    /** How many days have food logged. A store that cannot count answers none. */
+    fun observeLoggedDayCount(): Flow<Int> = flowOf(0)
+
     /**
      * How many times the data behind the calendar months has changed: a month the calendar kept
      * from an older count shows as reloading until the new one arrives. A store that keeps no

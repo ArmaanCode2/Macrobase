@@ -58,9 +58,12 @@ class PreferencesRepositoryImpl(
         val STATS_WEIGHT_RANGE = stringPreferencesKey("stats_weight_range")
         val STATS_CONSISTENCY_RANGE = stringPreferencesKey("stats_consistency_range")
         val STATS_AVERAGES_RANGE = stringPreferencesKey("stats_averages_range")
+        /** ISO dates: when a backup was last exported from this phone, and when its reminder was put off. */
+        val LAST_BACKUP_DAY = stringPreferencesKey("last_backup_day")
+        val BACKUP_REMINDER_DISMISSED_DAY = stringPreferencesKey("backup_reminder_dismissed_day")
 
         /** Stored here but not part of the profile, so they do not count as a saved one. */
-        val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY, STATS_VIEW, STATS_WEIGHT_RANGE, STATS_CONSISTENCY_RANGE, STATS_AVERAGES_RANGE)
+        val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY, STATS_VIEW, STATS_WEIGHT_RANGE, STATS_CONSISTENCY_RANGE, STATS_AVERAGES_RANGE, LAST_BACKUP_DAY, BACKUP_REMINDER_DISMISSED_DAY)
 
         fun of(choice: StatsChoice): Preferences.Key<String> = when (choice) {
             StatsChoice.VIEW -> STATS_VIEW
@@ -190,5 +193,18 @@ class PreferencesRepositoryImpl(
 
     override suspend fun setStatsChoice(choice: StatsChoice, value: String) {
         store.edit { it[Keys.of(choice)] = value }
+    }
+
+    override fun observeLastBackupDay(): Flow<LocalDate?> = data.map { it[Keys.LAST_BACKUP_DAY]?.let(::parseDay) }
+
+    override suspend fun setLastBackupDay(day: LocalDate) {
+        store.edit { it[Keys.LAST_BACKUP_DAY] = day.toString() }
+    }
+
+    override fun observeBackupReminderDismissedDay(): Flow<LocalDate?> =
+        data.map { it[Keys.BACKUP_REMINDER_DISMISSED_DAY]?.let(::parseDay) }
+
+    override suspend fun setBackupReminderDismissedDay(day: LocalDate) {
+        store.edit { it[Keys.BACKUP_REMINDER_DISMISSED_DAY] = day.toString() }
     }
 }
