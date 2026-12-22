@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,9 +29,13 @@ import java.time.LocalDate
 /** The note under the heading while the switch counts finished days only: water is not tied to them. */
 internal const val WATER_EVERY_DAY_NOTE = "Water counts every day of the range, not only finished days."
 
-/** "Goal met on 3 of 7 days"; null without a water goal. */
+/** "Counted from 2 Dec, your first day with water": the range starts before any water was logged. Null when it does not. */
+internal fun waterCountedFromText(history: WaterHistory, today: LocalDate): String? =
+    history.countedFrom?.let { "Counted from ${AppDates.day(it, today)}, your first day with water." }
+
+/** "Goal met on 3 of 7 days"; null without a water goal, or before any day counts. */
 internal fun waterGoalMetText(history: WaterHistory, goalMl: Double): String? =
-    if (goalMl <= 0.0) null else "Goal met on ${history.daysGoalMet(goalMl)} of ${history.days.size} ${if (history.days.size == 1) "day" else "days"}"
+    if (goalMl <= 0.0 || history.days.isEmpty()) null else "Goal met on ${history.daysGoalMet(goalMl)} of ${history.days.size} ${if (history.days.size == 1) "day" else "days"}"
 
 /** The small title over the chart: "Water per day", or "Water per day, a bar a week" over 30 and 90 days. */
 internal fun waterChartTitle(weekly: Boolean): String = "Water per day" + if (weekly) ", a bar a week" else ""
@@ -79,7 +84,8 @@ internal fun WaterHistorySection(
         MbPanel(modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = waterAmountNumber(history.averageMl, isImperial),
+                    // No day counted is no average, not an average of nothing
+                    text = if (history.days.isEmpty()) "-" else waterAmountNumber(history.averageMl, isImperial),
                     style = AppTypography.BigStat,
                     color = AppColors.TextPrimary,
                     modifier = Modifier.alignByBaseline()
@@ -99,6 +105,9 @@ internal fun WaterHistorySection(
                     color = AppColors.TextSecondary,
                     modifier = Modifier.padding(top = 4.dp)
                 )
+            }
+            waterCountedFromText(history, today)?.let { line ->
+                Text(text = line, style = AppTypography.Caption, color = AppColors.TextMuted, modifier = Modifier.padding(top = 4.dp))
             }
             if (!anyWater) {
                 Text(

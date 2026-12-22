@@ -1,5 +1,6 @@
 package com.macrobase.app.domain.usecase
 
+import kotlinx.coroutines.flow.combine
 import com.macrobase.app.domain.model.WaterDayTotal
 import com.macrobase.app.domain.model.WaterHistory
 import kotlinx.coroutines.flow.map
@@ -125,19 +126,29 @@ class GetWaterHistoryUseCase(
 
     /**
      * Section 4 of the Averages view: every calendar day from [startDate] to [endDate] with its
-     * water added up, 0 for a day with none. Water counts every day, logged or finished or not.
+     * water added up, 0 for a day with none. Water counts every day, logged or finished or not,
+     * from the first day any water was logged ([waterHistory]).
      */
     fun observeDailyTotals(startDate: LocalDate, endDate: LocalDate): Flow<WaterHistory> =
-        invoke(startDate, endDate).map { entries -> waterHistory(entries, startDate, endDate) }
+        combine(invoke(startDate, endDate), waterRepository.observeFirstWaterDate()) { entries, firstDay ->
+            waterHistory(entries, startDate, endDate, firstDay)
+        }
 }
 
-/** [entries] as one total per calendar day from [startDate] to [endDate], oldest first; an entry outside them is left out. */
-fun waterHistory(entries: List<WaterEntry>, startDate: LocalDate, endDate: LocalDate): WaterHistory {
+/**
+ * [entries] as one total per calendar day from [startDate] to [endDate], oldest first; an entry
+ * outside them is left out. The days before [firstDay], the first day water was ever logged, are
+ * not days without water but days before the user kept count, so they are left out too, as the
+ * Consistency view leaves out the days before the first food. No day at all when none was logged.
+ */
+fun waterHistory(entries: List<WaterEntry>, startDate: LocalDate, endDate: LocalDate, firstDay: LocalDate?): WaterHistory {
+    if (firstDay == null) return WaterHistory()
+    val from = maxOf(startDate, firstDay)
     val byDay = entries.groupBy { it.date }.mapValues { (_, day) -> day.sumOf { it.amountMl } }
-    val days = generateSequence(startDate) { it.plusDays(1) }.takeWhile { !it.isAfter(endDate) }
+    val days = generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(endDate) }
         .map { WaterDayTotal(it, byDay[it] ?: 0.0) }
         .toList()
-    return WaterHistory(days)
+    return WaterHistory(days, countedFrom = firstDay.takeIf { it.isAfter(startDate) && days.isNotEmpty() })
 }
 
 class GetGoalsUseCase(

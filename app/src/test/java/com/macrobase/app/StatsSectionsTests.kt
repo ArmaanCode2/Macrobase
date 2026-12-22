@@ -1,5 +1,9 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.statistics.waterCountedFromText
+import com.macrobase.app.feature.statistics.mostLoggedFoodDescription
+import com.macrobase.app.feature.statistics.mostLoggedFoodNote
+import com.macrobase.app.core.util.AppDates
 import kotlinx.coroutines.CoroutineScope
 import com.macrobase.app.data.cache.FiguresCache
 import com.macrobase.app.data.cache.CachedDiaryRepository
@@ -180,6 +184,7 @@ private class SectionsWater(entries: List<WaterEntry>) : WaterRepository {
     override fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate): Flow<List<WaterEntry>> =
         entries.map { list -> list.filter { !it.date.isBefore(startDate) && !it.date.isAfter(endDate) } }
     override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate) = observeWaterHistory(startDate, endDate).first()
+    override fun observeFirstWaterDate(): Flow<LocalDate?> = entries.map { list -> list.filter { it.amountMl > 0.0 }.minOfOrNull { it.date } }
     override suspend fun addWaterEntry(entry: WaterEntry): Long = 0L
     override suspend fun updateWaterEntry(entry: WaterEntry) {}
     override suspend fun deleteWaterEntry(entryId: Long) {}
@@ -509,6 +514,12 @@ class MostLoggedFoodsTests {
         assertFalse(top.getValue("Deleted shake").canOpen)
         assertFalse(top.getValue("Soup recipe").canOpen)
         assertFalse(top.getValue("Lookup fails").canOpen)
+        // A recipe has no food page, but it is still there: only the deleted food is gone
+        assertEquals("1 time \u2022 Recipe", mostLoggedFoodNote(top.getValue("Soup recipe")))
+        assertTrue(mostLoggedFoodDescription(top.getValue("Soup recipe")).endsWith(", a recipe"))
+        assertEquals("1 time \u2022 No longer in your foods", mostLoggedFoodNote(top.getValue("Deleted shake")))
+        assertTrue(mostLoggedFoodDescription(top.getValue("Deleted shake")).endsWith(", no longer in your foods"))
+        assertEquals("1 time", mostLoggedFoodNote(top.getValue("Catalog oats")))
         assertEquals("1 time", timesLoggedText(1))
         assertEquals("12 times", timesLoggedText(12))
     }
@@ -524,9 +535,10 @@ class WaterHistorySectionTests {
                 WaterEntry(date = DAY1, amountMl = 1000.0), WaterEntry(date = DAY1, amountMl = 1500.0),
                 WaterEntry(date = DAY3, amountMl = 2000.0), WaterEntry(date = DAY3.plusDays(1), amountMl = 9000.0)
             ),
-            DAY1, DAY3
+            DAY1, DAY3, firstDay = DAY1
         )
 
+        assertNull(history.countedFrom)
         assertEquals(listOf(2500.0, 0.0, 2000.0), history.days.map { it.totalMl })
         assertEquals(1500.0, history.averageMl, 1e-9)
         assertEquals(1, history.daysGoalMet(2500.0))
@@ -539,17 +551,47 @@ class WaterHistorySectionTests {
 
     @Test
     fun theUseCaseListsTheWholeRangeWhateverTheFinishedDays() = runBlocking {
-        val water = SectionsWater(listOf(WaterEntry(date = DAY2, amountMl = 700.0)))
+        // Water kept since before the range: every one of its days counts
+        val water = SectionsWater(listOf(WaterEntry(date = DAY1.minusDays(9), amountMl = 250.0), WaterEntry(date = DAY2, amountMl = 700.0)))
 
         val history = GetWaterHistoryUseCase(water).observeDailyTotals(DAY1, DAY1.plusDays(6)).first()
 
         assertEquals(7, history.days.size)
         assertEquals(100.0, history.averageMl, 1e-9)
+        assertNull(waterCountedFromText(history, DAY1.plusDays(7)))
+    }
+
+    // Ten days of keeping count read as a tenth of the truth over 90 days
+    @Test
+    fun theDaysBeforeWaterWasEverLoggedDoNotCount() = runBlocking {
+        val end = DAY1.plusDays(89)
+        val first = end.minusDays(9)
+        val water = SectionsWater((0L..9L).map { WaterEntry(date = first.plusDays(it), amountMl = 2000.0) })
+
+        val history = GetWaterHistoryUseCase(water).observeDailyTotals(DAY1, end).first()
+
+        assertEquals(10, history.days.size)
+        assertEquals(2000.0, history.averageMl, 1e-9)
+        assertEquals("Goal met on 10 of 10 days", waterGoalMetText(history, 2000.0))
+        assertEquals(first, history.countedFrom)
+        assertEquals("Counted from ${AppDates.day(first, end)}, your first day with water.", waterCountedFromText(history, end))
+    }
+
+    @Test
+    fun withoutAnyWaterBeforeTheRangesEndNoDayCounts() = runBlocking {
+        val never = GetWaterHistoryUseCase(SectionsWater(emptyList())).observeDailyTotals(DAY1, DAY3).first()
+        val onlyToday = GetWaterHistoryUseCase(SectionsWater(listOf(WaterEntry(date = DAY3.plusDays(1), amountMl = 500.0)))).observeDailyTotals(DAY1, DAY3).first()
+
+        listOf(never, onlyToday).forEach {
+            assertTrue(it.days.isEmpty())
+            assertNull(waterGoalMetText(it, 2500.0))
+            assertNull(waterCountedFromText(it, DAY3.plusDays(1)))
+        }
     }
 
     @Test
     fun theChartAndTheAmountsUseTheWaterScreensUnit() {
-        val history = waterHistory(listOf(WaterEntry(date = DAY1, amountMl = 2957.35)), DAY1, DAY1.plusDays(6))
+        val history = waterHistory(listOf(WaterEntry(date = DAY1, amountMl = 2957.35)), DAY1, DAY1.plusDays(6), firstDay = DAY1)
         val request = AveragesSectionsRequest(MacroInterval.DAYS_7, DAY1, DAY1.plusDays(6), finishedOnly = false, generation = 0L)
 
         val imperial = waterChart(history, request, goalMl = 2957.35, isImperial = true)
@@ -642,7 +684,13 @@ class AveragesSectionsViewModelTests {
                 Logged(SECTIONS_TODAY, MealType.LUNCH, 5000.0)
             )
         )
-        val water = SectionsWater(listOf(WaterEntry(date = yesterday, amountMl = 3000.0), WaterEntry(date = SECTIONS_TODAY, amountMl = 9000.0)))
+        val water = SectionsWater(
+            listOf(
+                WaterEntry(date = yesterday.minusDays(200), amountMl = 100.0),
+                WaterEntry(date = yesterday, amountMl = 3000.0),
+                WaterEntry(date = SECTIONS_TODAY, amountMl = 9000.0)
+            )
+        )
         val prefs = FinishedDaysPrefs(days = setOf(yesterday), finishedOnly = false)
         prefs.profile.value = UserPreferences(unitSystem = UnitSystem.IMPERIAL, dailyWaterGoalMl = 2000.0)
         val vm = viewModel(diary, water, prefs)

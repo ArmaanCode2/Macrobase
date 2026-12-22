@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.flow.Flow
 import com.macrobase.app.data.repository.basket.InMemoryBasketRepository
 import com.macrobase.app.domain.model.CustomFood
 import com.macrobase.app.domain.model.DiaryEntry
@@ -260,6 +261,7 @@ class TrackerDayRolloverTests {
         override suspend fun getWaterEntriesForDate(date: LocalDate) = emptyList<WaterEntry>()
         override fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate) = flowOf(emptyList<WaterEntry>())
         override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate) = emptyList<WaterEntry>()
+        override fun observeFirstWaterDate(): Flow<LocalDate?> = flowOf(null)
     }
 
     private class Weight : WeightRepository {

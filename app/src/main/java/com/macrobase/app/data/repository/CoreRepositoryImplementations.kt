@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.macrobase.app.core.util.settledOnLane
 import com.macrobase.app.core.util.onLane
 import kotlin.math.roundToInt
@@ -226,6 +227,9 @@ class WaterRepositoryImpl(
     override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate): List<WaterEntry> {
         return observeWaterHistory(startDate, endDate).first()
     }
+
+    override fun observeFirstWaterDate(): Flow<LocalDate?> =
+        userDatabase.waterDao().observeFirstWaterDay().map { day -> day?.let(LocalDate::ofEpochDay) }.distinctUntilChanged()
 
     private fun WaterLogEntity.toDomain(): WaterEntry {
         return WaterEntry(

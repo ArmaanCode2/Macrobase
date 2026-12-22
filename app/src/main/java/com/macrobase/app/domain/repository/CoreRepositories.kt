@@ -64,6 +64,9 @@ interface WaterRepository {
     fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate): Flow<List<WaterEntry>>
     suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate): List<WaterEntry>
 
+    /** The first day with any water logged, or null when there is none. */
+    fun observeFirstWaterDate(): Flow<LocalDate?>
+
     fun observeWaterForDate(date: LocalDate): Flow<Double> = observeWaterTotalForDate(date)
     suspend fun getWaterForDate(date: LocalDate): Double = getWaterTotalForDate(date)
 }

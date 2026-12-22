@@ -96,13 +96,20 @@ data class MostLoggedFood(
     val totalCalories: Double,
     /** The food detail page can open it: the food still exists and is one the page shows (not a recipe). */
     val canOpen: Boolean
-)
+) {
+    /** A recipe, logged as one food: it has no food detail page, which does not mean it is gone. */
+    val isRecipe: Boolean get() = foodId >= Recipe.FOOD_ID_OFFSET && foodId < Recipe.FOOD_ID_RANGE_END
+}
 
 /** One calendar day's water, every log of it added up (0 for a day with none). */
 data class WaterDayTotal(val date: LocalDate, val totalMl: Double)
 
-/** Every calendar day of a range with its water, oldest first: water does not depend on logged or finished days. */
-data class WaterHistory(val days: List<WaterDayTotal> = emptyList()) {
+/**
+ * Every calendar day of a range with its water, oldest first: water does not depend on logged or
+ * finished days. [countedFrom] is the first day water was ever logged when that is inside the
+ * range: the days before it are not in [days].
+ */
+data class WaterHistory(val days: List<WaterDayTotal> = emptyList(), val countedFrom: LocalDate? = null) {
     /** The average water per calendar day of the range, days with none included; 0 for no days. */
     val averageMl: Double get() = if (days.isEmpty()) 0.0 else days.sumOf { it.totalMl } / days.size
 

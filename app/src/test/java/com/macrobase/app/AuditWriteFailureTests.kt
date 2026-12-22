@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.flow.Flow
 import androidx.lifecycle.SavedStateHandle
 import com.macrobase.app.core.util.WRITE_FAILED_MESSAGE
 import com.macrobase.app.data.repository.RecipeIngredientsJson
@@ -86,6 +87,7 @@ class WriteFailureTests {
         override suspend fun getWaterEntriesForDate(date: LocalDate) = emptyList<WaterEntry>()
         override fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate) = flowOf(emptyList<WaterEntry>())
         override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate) = emptyList<WaterEntry>()
+        override fun observeFirstWaterDate(): Flow<LocalDate?> = flowOf(null)
     }
 
     private class Weight(var failing: Boolean = true) : WeightRepository {

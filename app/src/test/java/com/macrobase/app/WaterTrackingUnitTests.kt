@@ -237,6 +237,9 @@ class WaterTrackingUnitTests {
  * In-memory fake implementation of WaterRepository for unit tests.
  */
 private class FakeWaterRepository : WaterRepository {
+    override fun observeFirstWaterDate(): Flow<LocalDate?> =
+        entriesFlow.map { map -> map.values.filter { it.amountMl > 0.0 }.minOfOrNull { it.date } }
+
     private val entriesFlow = MutableStateFlow<Map<Long, WaterEntry>>(emptyMap())
 
     override suspend fun addWaterEntry(entry: WaterEntry): Long {

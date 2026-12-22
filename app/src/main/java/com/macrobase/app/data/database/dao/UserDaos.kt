@@ -298,6 +298,10 @@ interface WaterDao {
 
     @Query("SELECT * FROM water_logs WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay ORDER BY dateEpochDay ASC, timestamp ASC")
     fun getWaterLogsBetween(startEpochDay: Long, endEpochDay: Long): Flow<List<WaterLogEntity>>
+
+    /** The first day with any water logged, or null when there is none. */
+    @Query("SELECT MIN(dateEpochDay) FROM water_logs WHERE amountMl > 0")
+    fun observeFirstWaterDay(): Flow<Long?>
 }
 
 /** A food the diary logged recently, as [DiaryDao.getRecentCatalogFoods] returns it. */

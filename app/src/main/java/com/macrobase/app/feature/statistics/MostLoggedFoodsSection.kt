@@ -34,10 +34,20 @@ internal fun timesLoggedText(times: Int): String = if (times == 1) "1 time" else
 /** A food's total kcal over the counted days: "3,450 kcal". */
 internal fun mostLoggedCaloriesText(food: MostLoggedFood): String = "${statsWholeNumber(food.totalCalories)} kcal"
 
-/** What a screen reader says for a row: its name, how often, its kcal, and whether it opens. */
+/** The line under a food's name: how often, and why a row that does not open is only text: "12 times, Recipe". */
+internal fun mostLoggedFoodNote(food: MostLoggedFood): String = timesLoggedText(food.timesLogged) + when {
+    food.isRecipe -> " \u2022 Recipe"
+    !food.canOpen -> " \u2022 No longer in your foods"
+    else -> ""
+}
+
+/** What a screen reader says for a row: its name, how often, its kcal, and what it is when it does not open. */
 internal fun mostLoggedFoodDescription(food: MostLoggedFood): String =
-    "${food.foodName}, logged ${timesLoggedText(food.timesLogged)}, ${mostLoggedCaloriesText(food)} in all" +
-        if (food.canOpen) "" else ", no longer in the app"
+    "${food.foodName}, logged ${timesLoggedText(food.timesLogged)}, ${mostLoggedCaloriesText(food)} in all" + when {
+        food.isRecipe -> ", a recipe"
+        !food.canOpen -> ", no longer in your foods"
+        else -> ""
+    }
 
 /**
  * Section 3, most logged foods: the five foods logged most often over the counted days (ties by
@@ -89,7 +99,7 @@ private fun MostLoggedFoodRow(food: MostLoggedFood, onOpen: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(text = timesLoggedText(food.timesLogged), style = AppTypography.Caption, color = AppColors.TextSecondary)
+            Text(text = mostLoggedFoodNote(food), style = AppTypography.Caption, color = AppColors.TextSecondary)
         }
         Text(
             text = mostLoggedCaloriesText(food),
