@@ -1,5 +1,7 @@
 package com.macrobase.app.data.repository
 
+import java.util.Locale
+import com.macrobase.app.data.provider.LocalFoodDatabaseProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import com.macrobase.app.core.util.onLane
 import com.macrobase.app.data.database.dao.CustomFoodDao
@@ -57,7 +59,7 @@ class FoodRepositoryImpl(
      */
     override suspend fun searchFoods(query: String, limit: Int): List<Food> {
         if (limit <= 0) return emptyList()
-        val customMatches = customFoodDao.searchCustomFoods(query, limit)
+        val customMatches = customMatches(query, limit)
         val catalogMatches = try {
             localDatabaseProvider.searchFoods(query, limit - minOf(customMatches.size, customShare(limit)))
         } catch (e: CancellationException) {
@@ -68,6 +70,26 @@ class FoodRepositoryImpl(
         }
         val customKept = customMatches.take(limit - catalogMatches.size).map { it.toDomainFood() }
         return customKept + catalogMatches.take(limit - customKept.size)
+    }
+
+    /**
+     * The custom foods for [query]: those whose name holds it as typed, then those with a word
+     * starting with each of its words, in any order and whatever the accents, as the catalog is
+     * searched. So "creme brulee" finds a "Cr\u00E8me br\u00FBl\u00E9e" and "grilled chicken" a
+     * "Chicken, grilled". A query with a sign in it ("100% whey", "_") is only looked for as typed.
+     */
+    private suspend fun customMatches(query: String, limit: Int): List<CustomFoodEntity> {
+        val asTyped = customFoodDao.searchCustomFoods(query, limit)
+        if (asTyped.size >= limit || !query.all { it.isLetterOrDigit() || it.isWhitespace() }) return asTyped
+        val words = LocalFoodDatabaseProvider.searchWords(query)
+        if (words.isEmpty()) return asTyped
+        val found = asTyped.mapTo(HashSet()) { it.id }
+        val byWords = customFoodDao.getAllCustomFoods()
+            .filter { food ->
+                food.id !in found && LocalFoodDatabaseProvider.searchWords(food.name).let { name -> words.all { word -> name.any { it.startsWith(word) } } }
+            }
+            .sortedWith(compareBy({ it.name.length }, { it.name.lowercase(Locale.ROOT) }, { it.id }))
+        return (asTyped + byWords).take(limit)
     }
 
     /** The custom matches a list of [limit] always keeps room for: half, rounded up. */
