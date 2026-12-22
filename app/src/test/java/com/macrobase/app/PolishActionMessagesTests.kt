@@ -108,7 +108,7 @@ class PolishActionMessagesTests {
     @Test
     fun aMealMovedToAnotherMealAndDayNamesBoth() {
         assertEquals("Breakfast moved to Lunch, yesterday", mealMovedMessage(MealType.BREAKFAST, today, MealType.LUNCH, today.minusDays(1), today))
-        // The same meal and day as Food Detail's "Logged to Lunch, Yesterday" names, the day in lower case
+        // The same meal and day as Food Detail's "Logged to Lunch, yesterday" names, the day in lower case
         assertTrue(
             loggedToMessage(MealType.LUNCH, today.minusDays(1), today).removePrefix("Logged to ").equals(
                 mealMovedMessage(MealType.BREAKFAST, today, MealType.LUNCH, today.minusDays(1), today).removePrefix("Breakfast moved to "),

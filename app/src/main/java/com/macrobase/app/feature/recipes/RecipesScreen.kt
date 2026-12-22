@@ -1,5 +1,10 @@
 package com.macrobase.app.feature.recipes
 
+import com.macrobase.app.core.designsystem.components.MbChip
+import com.macrobase.app.feature.detail.formatQuantityForInput
+import com.macrobase.app.feature.customfoods.readFormNumber
+import com.macrobase.app.feature.customfoods.FormNumber
+import com.macrobase.app.domain.model.ServingUnit
 import androidx.compose.foundation.layout.width
 import com.macrobase.app.domain.model.servingsWithSingleUnit
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -150,14 +155,30 @@ import kotlinx.coroutines.flow.stateIn
 data class RecipeForm(
     val name: String = "",
     val servingsProduced: String = "4",
-    val ingredients: List<RecipeIngredient> = emptyList()
+    val ingredients: List<RecipeIngredient> = emptyList(),
+    /** What the whole dish weighs once cooked, in grams; empty when it was not weighed. */
+    val cookedWeight: String = ""
 ) {
     /** The servings as a whole number of at least 1, or null: blank, "0" and "2.5" are refused (BUG-018). */
     val servingsCount: Int?
         get() = servingsProduced.trim().toIntOrNull()?.takeIf { it > 0 }
 
+    /** The cooked weight, nothing when it is left empty, or why it is refused. */
+    internal val cookedWeightInput: FormNumber
+        get() = readFormNumber(cookedWeight, largeAmount = true).let {
+            if (it.value == 0.0) FormNumber(null, COOKED_WEIGHT_INPUT_ERROR) else it
+        }
+
     val canSave: Boolean
-        get() = name.isNotBlank() && servingsCount != null && ingredients.isNotEmpty()
+        get() = name.isNotBlank() && servingsCount != null && ingredients.isNotEmpty() && cookedWeightInput.error == null
+}
+
+private const val COOKED_WEIGHT_INPUT_ERROR = "Enter a weight above 0, or leave it empty"
+
+/** The amount the log sheet starts with for [serving]: 1 serving, or the grams in one. */
+internal fun recipeAmountText(serving: Serving, recipe: Recipe): String {
+    val grams = recipe.gramsPerServing
+    return if (grams == null || serving.unit != ServingUnit.GRAMS) "1" else grams.roundToInt().coerceAtLeast(1).toString()
 }
 
 internal const val SERVINGS_INPUT_ERROR = "Enter a whole number of servings, 1 or more"
@@ -227,7 +248,8 @@ class RecipesViewModel(
         RecipeForm(
             name = savedState[FORM_NAME_KEY] ?: "",
             servingsProduced = savedState[FORM_SERVINGS_KEY] ?: "4",
-            ingredients = savedState.get<String>(FORM_INGREDIENTS_KEY)?.let { recipeRepository.decodeIngredients(it) } ?: emptyList()
+            ingredients = savedState.get<String>(FORM_INGREDIENTS_KEY)?.let { recipeRepository.decodeIngredients(it) } ?: emptyList(),
+            cookedWeight = savedState[FORM_COOKED_WEIGHT_KEY] ?: ""
         )
     )
     /** The edit screen's form; see [RecipeForm]. */
@@ -269,6 +291,7 @@ class RecipesViewModel(
         _form.value = after
         savedState[FORM_NAME_KEY] = after.name
         savedState[FORM_SERVINGS_KEY] = after.servingsProduced
+        savedState[FORM_COOKED_WEIGHT_KEY] = after.cookedWeight
         if (after.ingredients != before.ingredients) {
             savedState[FORM_INGREDIENTS_KEY] = recipeRepository.encodeIngredients(after.ingredients)
         }
@@ -312,7 +335,7 @@ class RecipesViewModel(
         }
     }
 
-    private fun Recipe.toForm() = RecipeForm(name, servingsProduced.toString(), ingredients)
+    private fun Recipe.toForm() = RecipeForm(name, servingsProduced.toString(), ingredients, cookedWeightGrams?.let { formatQuantityForInput(it) } ?: "")
 
     /** What the edit screen shows now ([recipeEditView]); the screen draws it for its route's id from the first frame. */
     internal fun editView(recipeId: Long = editRecipeId): RecipeEditView =
@@ -434,16 +457,16 @@ class RecipesViewModel(
         closeIngredientPicker()
     }
 
-    /** Puts [servings] of the recipe in the basket and returns the basket item id. */
-    private fun stageRecipe(recipe: Recipe, mealType: MealType, date: LocalDate, servings: Double): String {
-        // The recipe's own default serving ("Serving", as in diary entries logged by earlier
-        // versions) so basket edits scale it; a recipe serving has no gram weight
+    /** Puts [amount] of the recipe in the basket, in one of its [Recipe.servingsToLog], and returns the basket item id. */
+    private fun stageRecipe(recipe: Recipe, mealType: MealType, date: LocalDate, amount: Double, serving: Serving): String {
+        // The recipe's own servings ("Serving", as in diary entries logged by earlier versions, and
+        // "1 g" when it was weighed) so basket edits scale it
         val recipeFood = recipe.toFood()
         return addFoodToBasketUseCase(
             food = recipeFood,
-            serving = recipeFood.servings.first().copy(gramWeight = 0.0),
-            quantity = servings,
-            calculatedNutrition = recipe.nutritionPerServing.scale(servings),
+            serving = serving,
+            quantity = amount,
+            calculatedNutrition = recipeFood.nutritionFor(serving, amount),
             date = date,
             mealType = mealType
         )
@@ -457,16 +480,17 @@ class RecipesViewModel(
         recipe: Recipe,
         mealType: MealType,
         date: LocalDate,
-        servingsToLog: Double = 1.0,
+        amount: Double = 1.0,
+        serving: Serving = recipe.servingsToLog.first(),
         onComplete: () -> Unit,
         onError: (String) -> Unit = {}
     ) {
-        if (!servingsToLog.isFinite() || servingsToLog <= 0.0) {
+        if (!amount.isFinite() || amount <= 0.0) {
             onError(com.macrobase.app.feature.detail.QUANTITY_INPUT_ERROR)
             return
         }
         viewModelScope.launch {
-            val itemId = stageRecipe(recipe, mealType, date, servingsToLog)
+            val itemId = stageRecipe(recipe, mealType, date, amount, serving)
             commitSingleBasketItemUseCase(itemId)
                 .onSuccess { onComplete() }
                 .onFailure {
@@ -478,15 +502,23 @@ class RecipesViewModel(
     }
 
     /** "Add to Basket": stages the recipe so it can be logged together with other foods. */
-    fun addRecipeToBasket(recipe: Recipe, mealType: MealType, date: LocalDate, servings: Double, onComplete: () -> Unit) {
-        if (!servings.isFinite() || servings <= 0.0) return
-        stageRecipe(recipe, mealType, date, servings)
+    fun addRecipeToBasket(
+        recipe: Recipe,
+        mealType: MealType,
+        date: LocalDate,
+        amount: Double,
+        serving: Serving = recipe.servingsToLog.first(),
+        onComplete: () -> Unit
+    ) {
+        if (!amount.isFinite() || amount <= 0.0) return
+        stageRecipe(recipe, mealType, date, amount, serving)
         onComplete()
     }
 
     private companion object {
         const val FORM_NAME_KEY = "recipe_form_name"
         const val FORM_SERVINGS_KEY = "recipe_form_servings"
+        const val FORM_COOKED_WEIGHT_KEY = "recipe_form_cooked_weight"
         const val FORM_INGREDIENTS_KEY = "recipe_form_ingredients"
         const val EDIT_ID_KEY = "recipe_edit_id"
     }
@@ -619,13 +651,14 @@ fun RecipesScreen(
 }
 
 /**
- * The recipe's log sheet: the meal, the number of servings, then "Add to basket" or "Log to diary".
+ * The recipe's log sheet: the meal, the number of servings (or grams, for a recipe that was weighed
+ * once cooked), then "Add to basket" or "Log to diary".
  * The log goes to [logDate], or to today when it has none. It stays open while logging, so a failure
  * is shown here rather than lost.
  *
  * Once an action has worked the sheet slides away, then calls [onDismiss], then [onAddedToBasket]
  * or [onLogged]: they say what follows and must not take the sheet off the screen themselves.
- * [onLogged] is given the confirmation, "Logged to Dinner" or "Logged to Dinner, Yesterday", in
+ * [onLogged] is given the confirmation, "Logged to Dinner" or "Logged to Dinner, yesterday", in
  * Food Detail's words ([loggedToMessage]), and the day.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -640,12 +673,15 @@ private fun LogRecipeSheet(
     onAddedToBasket: (String) -> Unit
 ) {
     var selectedMeal by remember { mutableStateOf(logMeal ?: mealForTime(LocalTime.now())) }
-    var servingsCount by remember { mutableStateOf("1") }
+    val servingsToLog = remember(recipe) { recipe.servingsToLog }
+    var serving by remember { mutableStateOf(servingsToLog.first()) }
+    val byGrams = serving.unit == ServingUnit.GRAMS
+    var amountText by remember { mutableStateOf("1") }
     var submitted by remember { mutableStateOf(false) }
     // Set once an action has worked and the sheet is sliding away
     var closing by remember { mutableStateOf(false) }
     var logError by remember { mutableStateOf<String?>(null) }
-    val servings = parsePositiveQuantity(servingsCount)
+    val amount = parsePositiveQuantity(amountText)
     val today = LocalDate.now()
     val submittedNow by rememberUpdatedState(submitted)
     val sheetState = rememberModalBottomSheetState(
@@ -669,23 +705,23 @@ private fun LogRecipeSheet(
             MbButton(
                 text = "Add to basket",
                 kind = MbButtonKind.Secondary,
-                enabled = !submitted && servings != null,
+                enabled = !submitted && amount != null,
                 onClick = {
-                    val qty = servings
+                    val qty = amount
                     if (submitted || qty == null) return@MbButton
                     submitted = true
                     val recipeName = recipe.name
-                    viewModel.addRecipeToBasket(recipe, selectedMeal, logDate ?: LocalDate.now(), qty) {
+                    viewModel.addRecipeToBasket(recipe, selectedMeal, logDate ?: LocalDate.now(), qty, serving) {
                         slideAwayThen { onAddedToBasket(recipeName) }
                     }
                 }
             )
             MbButton(
                 text = "Log to diary",
-                enabled = !submitted && servings != null,
+                enabled = !submitted && amount != null,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    val qty = servings
+                    val qty = amount
                     if (submitted || qty == null) return@MbButton
                     submitted = true
                     logError = null
@@ -696,7 +732,8 @@ private fun LogRecipeSheet(
                         recipe = recipe,
                         mealType = meal,
                         date = day,
-                        servingsToLog = qty,
+                        amount = qty,
+                        serving = serving,
                         // Called once the log is saved, so the write never waits for the slide. Today
                         // is read then, as Food Detail reads it once its log is saved (BUG-040)
                         onComplete = { slideAwayThen { onLogged(loggedToMessage(meal, day, LocalDate.now()), day) } },
@@ -710,7 +747,7 @@ private fun LogRecipeSheet(
         }
     ) {
         Text(
-            "Choose meal slot and servings to log:",
+            "Choose meal slot and amount to log:",
             style = AppTypography.Body2,
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
@@ -725,11 +762,29 @@ private fun LogRecipeSheet(
             showDays = false
         )
         Spacer(modifier = Modifier.height(AppSpacing.lg))
+        recipe.gramsPerServing?.let {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                servingsToLog.forEach { choice ->
+                    MbChip(
+                        text = if (choice.unit == ServingUnit.GRAMS) "Grams" else "Servings",
+                        selected = choice == serving,
+                        onClick = {
+                            if (choice != serving) {
+                                serving = choice
+                                amountText = recipeAmountText(choice, recipe)
+                            }
+                        }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(AppSpacing.md))
+        }
         MbTextField(
-            value = servingsCount,
-            onValueChange = { servingsCount = it },
-            label = "Number of servings",
-            errorText = if (servings == null) QUANTITY_INPUT_ERROR else null,
+            value = amountText,
+            onValueChange = { amountText = it },
+            label = if (byGrams) "Grams" else "Number of servings",
+            helpText = recipe.gramsPerServing?.let { "1 serving weighs about ${wholeNumber(it)} g" },
+            errorText = if (amount == null) QUANTITY_INPUT_ERROR else null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )
@@ -867,8 +922,7 @@ fun EditRecipeScreen(
         servingsProduced = servingsCount ?: 1,
         ingredients = ingredients,
         savedNutritionPerServing = existingRecipe?.savedNutritionPerServing,
-        // The form does not show it, and a save writes the whole row
-        cookedWeightGrams = existingRecipe?.cookedWeightGrams
+        cookedWeightGrams = form.cookedWeightInput.value
     )
 
     val totalNutr = tempRecipe.totalNutrition
@@ -937,7 +991,19 @@ fun EditRecipeScreen(
                 onValueChange = { text -> viewModel.updateForm { it.copy(servingsProduced = text) } },
                 label = "Servings produced *",
                 errorText = if (servingsCount == null) SERVINGS_INPUT_ERROR else null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.md))
+
+            MbTextField(
+                value = form.cookedWeight,
+                onValueChange = { text -> viewModel.updateForm { it.copy(cookedWeight = text) } },
+                label = "Cooked weight (optional)",
+                suffix = "g",
+                helpText = "Weigh the whole dish once cooked to log it by grams",
+                errorText = form.cookedWeightInput.error,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth()
             )
 

@@ -144,7 +144,7 @@ class PolishSheetTests {
         assertTrue(sheet.contains("slideSheetAway(hide = { sheetState.hide() }, dismiss = onDismiss, then = then)"))
         // Both buttons keep their one-action guard (BUG-011)
         assertEquals(2, Regex("""if \(submitted \|\| qty == null\) return@MbButton""").findAll(sheet).count())
-        assertEquals(2, Regex("""enabled = !submitted && servings != null""").findAll(sheet).count())
+        assertEquals(2, Regex("""enabled = !submitted && amount != null""").findAll(sheet).count())
     }
 
     // Removing the sheet from the caller is what made it vanish in one frame

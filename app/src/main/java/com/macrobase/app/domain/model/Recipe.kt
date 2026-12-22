@@ -64,8 +64,20 @@ data class Recipe(
             return totalNutrition.scale(1.0 / servingsDivisor)
         }
 
+    /** What one serving weighs, or null when the cooked recipe was not weighed. */
+    val gramsPerServing: Double?
+        get() = cookedWeightGrams?.takeIf { it.isFinite() && it > 0.0 }?.let { it / servingsDivisor }
+
     /**
-     * Converts Recipe into standard Food model for diary logging.
+     * What this recipe is logged in: servings, and "1 g" when the cooked recipe was weighed. A
+     * serving of a recipe that was not weighed has no gram weight, as in every entry logged before.
+     */
+    val servingsToLog: List<Serving>
+        get() = toFood().servings.map { if (gramsPerServing == null) it.copy(gramWeight = 0.0) else it }
+
+    /**
+     * Converts Recipe into standard Food model for diary logging. With a cooked weight its serving
+     * weighs its share of the pot and "1 g" is offered too (AGENTS.md section 2.1 does the rest).
      */
     fun toFood(): Food {
         val serving = Serving(
@@ -74,9 +86,10 @@ data class Recipe(
             description = "Serving",
             unit = ServingUnit.SERVING,
             quantity = 1.0,
-            gramWeight = 100.0,
+            gramWeight = gramsPerServing ?: 100.0,
             isDefault = true
         )
+        val gram = Serving(id = 2, description = "1 g", unit = ServingUnit.GRAMS, quantity = 1.0, gramWeight = 1.0)
 
         return Food(
             id = FOOD_ID_OFFSET + id,
@@ -87,7 +100,7 @@ data class Recipe(
             foodType = FoodType.RECIPE_COMPOSITE,
             isUserOwned = true,
             nutrition = nutritionPerServing,
-            servings = listOf(serving)
+            servings = if (gramsPerServing == null) listOf(serving) else listOf(serving, gram)
         )
     }
 

@@ -69,6 +69,7 @@ $$\text{Net Carbs} = \max(0.0, \text{Carbohydrates} - \text{Dietary Fiber})$$
   $$\text{Total Nutrition} = \sum_{i=1}^{N} \text{CalculateNutritionForServingUseCase}(\text{food}_i, \text{serving}_i, \text{quantity}_i)$$
 - Per-serving nutrition divides total nutrition by `servingsProduced`:
   $$\text{Nutrition Per Serving} = \frac{\text{Total Nutrition}}{\text{servingsProduced}}$$
+- A recipe may state its cooked weight $W$ (`cookedWeightGrams`, optional). Its `Serving` then weighs $W / \text{servingsProduced}$ and a `"1 g"` serving is added, so section 2.1's rule for user-owned foods logs it by grams. Without a cooked weight a logged serving has no gram weight.
 - A recipe is logged into the basket/diary as a single atomic `Food` item; never explode recipe ingredients into individual diary logs.
 
 ---
