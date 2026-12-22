@@ -1,5 +1,10 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.Dispatchers
+import com.macrobase.app.core.navigation.openShortcut
+import com.macrobase.app.core.shortcuts.shortcutToOpen
+import com.macrobase.app.core.shortcuts.publishAppShortcuts
+import com.macrobase.app.core.shortcuts.AppShortcut
 import org.koin.android.ext.android.get
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -45,6 +50,9 @@ class MainActivity : ComponentActivity() {
     // Buffered, so a tap that arrives before the UI collects is kept until it does (BUG-030)
     private val openTodayRequests = Channel<Unit>(Channel.BUFFERED)
 
+    // A tap on one of the app icon's shortcuts, kept the same way
+    private val shortcutRequests = Channel<AppShortcut>(Channel.BUFFERED)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Dark only: by default the bars follow the phone's theme, so Light mode drew dark icons on
@@ -54,7 +62,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
 
-        handleWidgetIntent(intent, isRecreated = savedInstanceState != null)
+        handleLaunchIntent(intent, isRecreated = savedInstanceState != null)
+        lifecycleScope.launch(Dispatchers.Default) { publishAppShortcuts(applicationContext) }
 
         // A few seconds after the screen opens, the rank starts in the background: the saved
         // profile when nothing changed, and from then on each change once it settles, so the Rank
@@ -80,6 +89,13 @@ class MainActivity : ComponentActivity() {
                     navController.currentBackStackEntryFlow.first()
                     openTodayRequests.receiveAsFlow().collect {
                         navController.navigateToTodayDashboard(homeViewModel)
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    navController.currentBackStackEntryFlow.first()
+                    shortcutRequests.receiveAsFlow().collect { shortcut ->
+                        navController.openShortcut(shortcut, homeViewModel.currentMeal())
                     }
                 }
 
@@ -115,14 +131,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleWidgetIntent(intent, isRecreated = false)
+        handleLaunchIntent(intent, isRecreated = false)
     }
 
-    private fun handleWidgetIntent(intent: Intent?, isRecreated: Boolean) {
+    private fun handleLaunchIntent(intent: Intent?, isRecreated: Boolean) {
         if (intent == null) return
         val launchedFromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-        if (!shouldOpenTodayFromWidget(intent.action, isRecreated, launchedFromHistory)) return
-        openTodayRequests.trySend(Unit)
+        val shortcut = shortcutToOpen(intent.action, isRecreated, launchedFromHistory)
+        when {
+            shouldOpenTodayFromWidget(intent.action, isRecreated, launchedFromHistory) -> openTodayRequests.trySend(Unit)
+            shortcut != null -> shortcutRequests.trySend(shortcut)
+            else -> return
+        }
         // Handled once: a later recreation of this activity must not leave its screen again
         intent.action = null
     }

@@ -1,0 +1,117 @@
+package com.macrobase.app.core.navigation
+
+import android.content.Intent
+import android.content.pm.ShortcutManager
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.ComposeNavigator
+import androidx.navigation.compose.composable
+import androidx.navigation.createGraph
+import androidx.navigation.navArgument
+import com.macrobase.app.core.shortcuts.AppShortcut
+import com.macrobase.app.core.shortcuts.publishAppShortcuts
+import com.macrobase.app.core.shortcuts.shortcutToOpen
+import com.macrobase.app.domain.model.MealType
+import com.macrobase.app.shouldOpenTodayFromWidget
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Phase 6 step 4: the app icon's shortcuts, handled once like a widget tap (BUG-030). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AppShortcutTests {
+
+    private val app get() = RuntimeEnvironment.getApplication()
+
+    @Test
+    fun theLauncherGetsTheThreeShortcutsForThisInstallsOwnPackage() {
+        publishAppShortcuts(app)
+
+        val shortcuts = app.getSystemService(ShortcutManager::class.java).dynamicShortcuts.sortedBy { it.rank }
+        assertEquals(listOf("Search foods", "Scan label", "Log water"), shortcuts.map { it.shortLabel.toString() })
+        for ((shortcut, info) in AppShortcut.entries.zip(shortcuts)) {
+            val intent = info.intent!!
+            assertEquals(shortcut.action, intent.action)
+            // The debug and fast builds have other package names, so it is never written down
+            assertEquals(app.packageName, intent.component!!.packageName)
+            assertEquals("com.macrobase.app.MainActivity", intent.component!!.className)
+            // The running activity keeps its screens
+            assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            assertTrue(intent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
+        }
+    }
+
+    @Test
+    fun aShortcutOpensOnAFreshStartOrANewIntentOnly() {
+        for (shortcut in AppShortcut.entries) {
+            assertEquals(shortcut, shortcutToOpen(shortcut.action, isRecreated = false, launchedFromHistory = false))
+            // A rotation, and the task brought back from Recents, still carry the intent
+            assertNull(shortcutToOpen(shortcut.action, isRecreated = true, launchedFromHistory = false))
+            assertNull(shortcutToOpen(shortcut.action, isRecreated = false, launchedFromHistory = true))
+            assertTrue(!shouldOpenTodayFromWidget(shortcut.action, isRecreated = false, launchedFromHistory = false))
+        }
+        assertNull(shortcutToOpen(Intent.ACTION_MAIN, isRecreated = false, launchedFromHistory = false))
+        assertNull(shortcutToOpen(null, isRecreated = false, launchedFromHistory = false))
+    }
+
+    private fun navController(): NavHostController = NavHostController(app).apply {
+        navigatorProvider.addNavigator(ComposeNavigator())
+        graph = createGraph(startDestination = Screen.Home.route) {
+            for (screen in listOf(Screen.Home, Screen.Search, Screen.EditCustomFood, Screen.NutritionLabelScanner, Screen.Water, Screen.ImportExport)) {
+                composable(
+                    screen.route,
+                    arguments = Regex("""\{(\w+)\}""").findAll(screen.route).map { match ->
+                        navArgument(match.groupValues[1]) {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        }
+                    }.toList()
+                ) {}
+            }
+        }
+    }
+
+    private fun NavHostController.routes() = currentBackStack.value.mapNotNull { it.destination.route }
+
+    @Test
+    fun eachShortcutOpensItsScreenOverTheOneInUse() {
+        val nav = navController()
+        nav.navigate(Screen.ImportExport.route)
+
+        nav.openShortcut(AppShortcut.SEARCH, MealType.DINNER)
+        assertEquals(listOf(Screen.Home.route, Screen.ImportExport.route, Screen.Search.route), nav.routes())
+        assertEquals("DINNER", nav.currentBackStackEntry!!.arguments!!.getString("mealType"))
+        // No day, so it logs to the day it is logged on
+        assertNull(nav.currentBackStackEntry!!.arguments!!.getString("dateEpochDay"))
+
+        nav.openShortcut(AppShortcut.LOG_WATER, MealType.DINNER)
+        assertEquals(Screen.Water.route, nav.currentDestination!!.route)
+    }
+
+    @Test
+    fun aScreenOnTopIsNotStackedAgain() {
+        val nav = navController()
+        nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
+        nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
+        assertEquals(listOf(Screen.Home.route, Screen.Search.route), nav.routes())
+    }
+
+    // The scan fills the form under it, and a second scanner would fight the first for the camera
+    @Test
+    fun theScannerOpensOverItsFormOnce() {
+        val nav = navController()
+        nav.openShortcut(AppShortcut.SCAN_LABEL, MealType.LUNCH)
+        nav.openShortcut(AppShortcut.SCAN_LABEL, MealType.LUNCH)
+
+        assertEquals(listOf(Screen.Home.route, Screen.EditCustomFood.route, Screen.NutritionLabelScanner.route), nav.routes())
+        assertEquals("true", nav.previousBackStackEntry!!.arguments!!.getString("thenLog"))
+        assertEquals("LUNCH", nav.previousBackStackEntry!!.arguments!!.getString("mealType"))
+    }
+}
