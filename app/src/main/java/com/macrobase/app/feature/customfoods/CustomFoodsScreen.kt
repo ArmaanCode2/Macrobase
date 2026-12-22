@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.customfoods
 
+import androidx.compose.foundation.layout.imePadding
 import com.macrobase.app.feature.barcode.barcodeInputError
 import com.macrobase.app.domain.model.Barcode
 import com.macrobase.app.core.util.ownFoodSearchWords
@@ -800,6 +801,7 @@ fun EditCustomFoodScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(scrollState)
             .padding(horizontal = AppSpacing.screenMargin, vertical = AppSpacing.sm)
     ) {

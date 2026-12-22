@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.quickcalories
 
+import com.macrobase.app.core.navigation.rememberBarIsShown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,10 +73,14 @@ fun QuickCaloriesScreen(
     // A log that failed shows its line above the button, and is felt
     LaunchedEffect(uiState.error) { if (uiState.error != null) haptics.reject() }
 
+    var areaHeightPx by remember { mutableIntStateOf(0) }
+    var barHeightPx by remember { mutableIntStateOf(0) }
+    val barIsShown = rememberBarIsShown(areaHeightPx, barHeightPx)
     Column(
         modifier = modifier
             .fillMaxSize()
             .imePadding()
+            .onSizeChanged { areaHeightPx = it.height }
     ) {
         Column(
             modifier = Modifier
@@ -121,9 +126,8 @@ fun QuickCaloriesScreen(
             )
         }
 
-        var barHeightPx by remember { mutableIntStateOf(0) }
-        ReportPinnedBottomBar(with(LocalDensity.current) { barHeightPx.toDp() }, ridesKeyboard = true)
-        Column(
+        if (barIsShown) ReportPinnedBottomBar(with(LocalDensity.current) { barHeightPx.toDp() }, ridesKeyboard = true)
+        if (barIsShown) Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .onSizeChanged { barHeightPx = it.height }

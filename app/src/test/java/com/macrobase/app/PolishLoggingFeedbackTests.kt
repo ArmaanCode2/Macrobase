@@ -585,7 +585,7 @@ class PolishLoggingFeedbackTests {
         assertTrue(host.contains("bottom = messageBottomInset("))
         assertTrue(host.contains("pinnedBar = chrome.pinnedBottomBarFor(navBackStackEntry?.id),"))
         for (path in listOf("feature/detail/FoodDetailScreen.kt", "feature/basket/BasketScreen.kt")) {
-            assertTrue(path, source(path).contains("ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })"))
+            assertTrue(path, source(path).contains("if (barIsShown) ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() }, ridesKeyboard = true)"))
             assertTrue(path, source(path).contains(".onSizeChanged { actionBarHeightPx = it.height }"))
         }
     }

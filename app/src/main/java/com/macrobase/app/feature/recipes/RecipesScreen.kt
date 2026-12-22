@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import androidx.compose.foundation.layout.imePadding
 import com.macrobase.app.core.util.hasThousandsSeparator
 import com.macrobase.app.core.designsystem.components.MbChip
 import com.macrobase.app.feature.detail.formatQuantityForInput
@@ -943,6 +944,7 @@ fun EditRecipeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(scrollState)
             .padding(horizontal = AppSpacing.screenMargin, vertical = AppSpacing.sm)
     ) {

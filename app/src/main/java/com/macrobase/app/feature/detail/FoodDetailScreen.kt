@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.detail
 
+import com.macrobase.app.core.navigation.rememberBarIsShown
+import com.macrobase.app.core.navigation.keyboardBarInset
+import androidx.compose.foundation.layout.imePadding
 import com.macrobase.app.domain.model.Recipe
 import com.macrobase.app.domain.usecase.nutritionFilledFrom
 import com.macrobase.app.feature.dashboard.dayInSentence
@@ -877,12 +880,16 @@ fun FoodDetailScreen(
             applyStatusBarInset = false
         )
 
-        Box(modifier = Modifier.weight(1f)) {
+        var areaHeightPx by remember { mutableStateOf(0) }
+        // All of it moves up with the keyboard, the action bar too
+        Box(modifier = Modifier.weight(1f).imePadding().onSizeChanged { areaHeightPx = it.height }) {
             // The pinned action bar's measured height: the content leaves that much room at its end
             var actionBarHeightPx by remember { mutableStateOf(0) }
+            val barIsShown = rememberBarIsShown(areaHeightPx, actionBarHeightPx)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = if (barIsShown) keyboardBarInset(with(LocalDensity.current) { actionBarHeightPx.toDp() }) else 0.dp)
                     .verticalScroll(scrollState)
                     .padding(horizontal = AppSpacing.screenMargin)
             ) {
@@ -990,8 +997,8 @@ fun FoodDetailScreen(
 
             // The action bar, pinned at the bottom over a short fade. The scaffold is told its
             // height, so a message sits above it and never on its buttons
-            ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })
-            Column(
+            if (barIsShown) ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() }, ridesKeyboard = true)
+            if (barIsShown) Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()

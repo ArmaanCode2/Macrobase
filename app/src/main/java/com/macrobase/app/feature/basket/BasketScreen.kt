@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.core.navigation.rememberBarIsShown
+import com.macrobase.app.core.navigation.keyboardBarInset
+import androidx.compose.foundation.layout.imePadding
 import com.macrobase.app.core.navigation.pinnedBarContentSpace
 import com.macrobase.app.core.util.wholeNumber
 import com.macrobase.app.core.designsystem.components.MbEmptyState
@@ -198,12 +201,16 @@ fun BasketScreen(
             }
             val today = LocalDate.now()
 
-            Box(modifier = Modifier.weight(1f)) {
+            var areaHeightPx by remember { mutableStateOf(0) }
+            // All of it moves up with the keyboard, the action bar too
+            Box(modifier = Modifier.weight(1f).imePadding().onSizeChanged { areaHeightPx = it.height }) {
                 // The pinned action bar's measured height: the content leaves that much room at its end
                 var actionBarHeightPx by remember { mutableStateOf(0) }
+                val barIsShown = rememberBarIsShown(areaHeightPx, actionBarHeightPx)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(bottom = if (barIsShown) keyboardBarInset(with(LocalDensity.current) { actionBarHeightPx.toDp() }) else 0.dp)
                         .verticalScroll(scrollState)
                         .padding(horizontal = AppSpacing.screenMargin)
                 ) {
@@ -295,8 +302,8 @@ fun BasketScreen(
 
                 // 5. Clear and "Log N foods", pinned at the bottom over a short fade. The scaffold
                 // is told its height, so a message sits above it and never on its buttons
-                ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() })
-                Column(
+                if (barIsShown) ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() }, ridesKeyboard = true)
+                if (barIsShown) Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
