@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.domain.model.MealType
+import com.macrobase.app.core.designsystem.components.UNDO_LABEL
 import com.macrobase.app.core.designsystem.components.MbMessages
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -16,7 +18,14 @@ import kotlinx.coroutines.flow.first
 
 /** What Home says once a swiped food is deleted, and the action that takes the delete back. */
 internal const val ENTRY_DELETED_MESSAGE = "Entry deleted"
-internal const val ENTRY_DELETED_UNDO = "Undo"
+internal const val ENTRY_DELETED_UNDO = UNDO_LABEL
+
+/** A whole meal whose delete waits for its Undo: every one of [entryIds] goes, or comes back. */
+internal data class PendingMealDelete(val meal: MealType, val entryIds: List<Long>)
+
+/** "Entry deleted" for a food, "Lunch deleted" for a whole meal. */
+internal fun deletedMessage(pendingMeal: PendingMealDelete?): String =
+    if (pendingMeal == null) ENTRY_DELETED_MESSAGE else homeDoneMessage(HomeDone.MealDeleted(pendingMeal.meal))
 
 /**
  * [summary] as it reads without the entries in [entryIds]: their rows are gone from their meals
@@ -59,12 +68,12 @@ internal fun DailyNutritionSummary.hasEntry(entryId: Long): Boolean =
 internal class HomeDeleteUndo(private val viewModel: HomeViewModel, private val messages: MbMessages) {
 
     /**
-     * Shows "Entry deleted" with Undo for the entry [entryId] and returns the message's id. As an
+     * Shows "Entry deleted" (or "Lunch deleted") with Undo for the entry [entryId] and returns the message's id. As an
      * Undo it always shows, and while it is up no other message replaces it but the next delete's
      * ([MbMessages.showUndo]): a copy's "Added to basket" does not end it.
      */
     fun show(entryId: Long): Long =
-        messages.showUndo(ENTRY_DELETED_MESSAGE, ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }
+        messages.showUndo(deletedMessage(viewModel.pendingMealDelete), ENTRY_DELETED_UNDO) { viewModel.undoDelete(entryId) }
 
     /** True once the message [messageId] is no longer the one on screen: its time is up, it was tapped away, acted on or replaced by the next delete's. */
     fun hasLeft(messageId: Long): Boolean = messages.current?.id != messageId

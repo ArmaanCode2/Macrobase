@@ -184,21 +184,23 @@ class PolishActionMessagesTests {
     }
 
     @Test
-    fun aDeletedMealIsConfirmedOnceItIsGoneAndAFailedDeleteIsNot() = runTest(testDispatcher) {
+    fun aDeletedMealWaitsForItsUndoAndAFailedDeleteBringsItBack() = runTest(testDispatcher) {
         val env = HomeEnv()
         val lunch = env.lunch()
-        var deleted = 0
 
         env.diary.failWrites = true
-        env.vm.deleteMeal(lunch) { deleted++ }
+        env.vm.deleteMealWithUndo(lunch, env.vm.selectedDate.value)
         advanceUntilIdle()
-        assertEquals(0, deleted)
+        assertEquals(2, env.diary.entries.size)
+        env.vm.commitPendingDelete()
+        advanceUntilIdle()
+        assertTrue(env.vm.writes.error.value != null)
         assertEquals(2, env.diary.entries.size)
 
         env.diary.failWrites = false
-        env.vm.deleteMeal(lunch) { deleted++ }
+        env.vm.deleteMealWithUndo(lunch, env.vm.selectedDate.value)
+        env.vm.commitPendingDelete()
         advanceUntilIdle()
-        assertEquals(1, deleted)
         assertTrue(env.diary.entries.isEmpty())
     }
 
@@ -211,7 +213,8 @@ class PolishActionMessagesTests {
 
         env.vm.copyMeal(empty) { said++ }
         env.vm.moveMeal(empty, today, MealType.LUNCH) { said++ }
-        env.vm.deleteMeal(empty) { said++ }
+        env.vm.deleteMealWithUndo(empty, today)
+        if (env.vm.pendingDeleteId.value != null) said++
         advanceUntilIdle()
 
         assertEquals(0, said)
@@ -232,8 +235,9 @@ class PolishActionMessagesTests {
 
         assertTrue(announce.contains("messages.show(homeDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)"))
         assertTrue(announce.contains("haptics.confirm()"))
-        // Called from each action's own "saved", never from the composition
-        assertEquals(4, Regex("""\{ announce\(HomeDone\.""").findAll(home).count())
+        // Called from each action's own "saved", never from the composition. A meal's delete says so in its Undo's
+        // message instead (PolishHomeDeleteUndoTests)
+        assertEquals(3, Regex("""\{ announce\(HomeDone\.""").findAll(home).count())
         assertTrue(home.contains("onCopy = { viewModel.copyEntry(entry) { announce(HomeDone.EntryCopied) } },"))
         // Home's "View" is the basket button's own way there, which NavGraph gives through the one helper
         assertTrue(source("core/navigation/NavGraph.kt").contains("onOpenBasket = { navController.openBasket() },\n                onOpenProfile"))

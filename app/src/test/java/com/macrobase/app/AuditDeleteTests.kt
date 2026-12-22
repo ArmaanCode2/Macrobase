@@ -57,7 +57,7 @@ import org.junit.Test
 import java.io.File
 import java.time.LocalDate
 
-/** BUG-005: one tap asks; only the answer deletes. */
+/** BUG-005: one tap never destroys a row. It asks first, or it waits for an Undo (water and weight, Phase 6). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeleteConfirmationTests {
 
@@ -84,11 +84,11 @@ class DeleteConfirmationTests {
     }
 
     private class Weight : WeightRepository {
-        val deleted = mutableListOf<LocalDate>()
+        val deleted = mutableListOf<Long>()
         override suspend fun addWeightEntry(entry: WeightEntry) = 0L
         override suspend fun updateWeightEntry(entry: WeightEntry) {}
-        override suspend fun deleteWeightEntry(entryId: Long) {}
-        override suspend fun deleteWeightEntryForDate(date: LocalDate) { deleted += date }
+        override suspend fun deleteWeightEntry(entryId: Long) { deleted += entryId }
+        override suspend fun deleteWeightEntryForDate(date: LocalDate) {}
         override fun observeWeightForDate(date: LocalDate) = flowOf<WeightEntry?>(null)
         override suspend fun getWeightForDate(date: LocalDate): WeightEntry? = null
         override fun observeWeightHistory() = flowOf(emptyList<WeightEntry>())
@@ -224,27 +224,27 @@ class DeleteConfirmationTests {
     }
 
     @Test
-    fun aWaterLogGoesOnlyAfterItIsConfirmed() {
+    fun aWaterLogGoesOnlyOnceItsUndoHasPassed() {
         val repo = Water()
         val vm = water(repo)
 
-        vm.pendingDelete.ask(5L, "250 mL at 08:15 AM")
+        vm.undoableDelete.request(5L)
         assertEquals(emptyList<Long>(), repo.deleted)
-        vm.confirmDelete()
+        vm.undoableDelete.commit()
 
         assertEquals(listOf(5L), repo.deleted)
     }
 
     @Test
-    fun aWeighInGoesOnlyAfterItIsConfirmed() {
+    fun aWeighInGoesOnlyOnceItsUndoHasPassed() {
         val repo = Weight()
         val vm = weight(repo)
 
-        vm.pendingDelete.ask(day, "79.6 kg on Tuesday, 10/20")
-        assertEquals(emptyList<LocalDate>(), repo.deleted)
-        vm.confirmDelete()
+        vm.undoableDelete.request(5L)
+        assertEquals(emptyList<Long>(), repo.deleted)
+        vm.undoableDelete.commit()
 
-        assertEquals(listOf(day), repo.deleted)
+        assertEquals(listOf(5L), repo.deleted)
     }
 
     @Test

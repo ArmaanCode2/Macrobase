@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.water
 
+import kotlinx.coroutines.flow.first
+import com.macrobase.app.core.designsystem.components.UndoDeleteMessage
+import com.macrobase.app.core.util.UndoableDelete
+import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.domain.model.waterGoalIsMet
 import androidx.compose.ui.graphics.SolidColor
 import com.macrobase.app.core.designsystem.components.MbMotion
@@ -68,7 +72,6 @@ import com.macrobase.app.core.designsystem.AppShapes
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Ph
-import com.macrobase.app.core.designsystem.components.MbConfirmDialog
 import com.macrobase.app.core.designsystem.components.MbIcon
 import com.macrobase.app.core.designsystem.components.MbIconButton
 import com.macrobase.app.core.designsystem.components.MbPanel
@@ -78,7 +81,6 @@ import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.mbClickable
 import com.macrobase.app.core.navigation.ReportContentScrolled
 import com.macrobase.app.core.util.hasThousandsSeparator
-import com.macrobase.app.core.util.PendingDelete
 import com.macrobase.app.core.util.TrackedDay
 import com.macrobase.app.core.util.parseDecimalInput
 import com.macrobase.app.feature.detail.formatQuantityForInput
@@ -134,13 +136,15 @@ class WaterViewModel(
     private val updateWaterEntryUseCase: UpdateWaterEntryUseCase,
     private val deleteWaterEntryUseCase: DeleteWaterEntryUseCase,
     private val preferencesRepository: PreferencesRepository,
-    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock
+    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
+    runningDeletes: RunningDeletes = RunningDeletes()
 ) : ViewModel() {
 
     private val day = TrackedDay(clock)
     val selectedDate: StateFlow<LocalDate> = day.selected
 
-    val uiState: StateFlow<WaterUiState> = day.selected.flatMapLatest { date ->
+    /** The day as it is stored, a log whose delete waits for its Undo included. */
+    private val storedState: StateFlow<WaterUiState> = day.selected.flatMapLatest { date ->
         combine(
             getWaterForDateUseCase(date),
             getWaterEntriesUseCase(date),
@@ -162,21 +166,45 @@ class WaterViewModel(
         initialValue = WaterUiState()
     )
 
-    fun onSelectDate(date: LocalDate) = day.select(date)
-
-    fun onPreviousDay() = day.shift(-1)
-
-    fun onNextDay() = day.shift(1)
-
-    /** The screen is shown again: left on today, it moves to the new day (BUG-006). */
-    fun refreshDay() = day.refresh()
-
     /** Saves and deletes, and the message of the last one that failed (BUG-022). */
     val writes = SafeWrites(viewModelScope)
 
+    /** The log whose delete waits for its Undo, by row id. */
+    val undoableDelete = UndoableDelete<Long>(
+        scope = viewModelScope,
+        writes = writes,
+        running = runningDeletes,
+        awaitDropped = { id -> storedState.first { state -> state.entries.none { it.id == id } } },
+        delete = { id -> deleteWaterEntryUseCase(id) }
+    )
+
+    val uiState: StateFlow<WaterUiState> = combine(storedState, undoableDelete.hidden, ::waterWithoutEntries).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = WaterUiState()
+    )
+
+    fun onSelectDate(date: LocalDate) = changeDay { day.select(date) }
+
+    fun onPreviousDay() = changeDay { day.shift(-1) }
+
+    fun onNextDay() = changeDay { day.shift(1) }
+
+    /** The screen is shown again: left on today, it moves to the new day (BUG-006). */
+    fun refreshDay() = changeDay { day.refresh() }
+
+    /** On another day the log that waits is no longer on screen, so its delete is made real, as on Home. */
+    private fun changeDay(change: () -> Unit) {
+        val before = day.selected.value
+        change()
+        if (day.selected.value != before) undoableDelete.commit()
+    }
+
+    override fun onCleared() = undoableDelete.commitOnCleared()
+
     fun addWater(amountMl: Double, onSaved: () -> Unit = {}, onFailed: () -> Unit = {}) {
         if (amountMl <= 0.0) return
-        day.refresh()
+        refreshDay()
         val date = day.selected.value
         writes.launch(onSaved, onFailed) { addWaterEntryUseCase(date, amountMl) }
     }
@@ -186,9 +214,6 @@ class WaterViewModel(
         writes.launch(onSaved) { updateWaterEntryUseCase(entry) }
     }
 
-    /** The entry a delete button asked about, by row id. */
-    val pendingDelete = PendingDelete<Long>()
-
     /**
      * The log being edited. Held here and not in saved state: a rotation keeps the dialog, a save
      * that ends after one still closes it, and a restarted app comes back with none open.
@@ -197,15 +222,17 @@ class WaterViewModel(
 
     /** Names this ViewModel's lifetime: text typed in the dialog is restored only while it lives. */
     val dialogSession: String = java.util.UUID.randomUUID().toString()
+}
 
-    /** [onDeleted] runs once the entry is gone; a delete that failed shows its message instead. */
-    fun confirmDelete(onDeleted: () -> Unit = {}) {
-        pendingDelete.confirm()?.let { deleteWaterEntry(it, onDeleted) }
-    }
-
-    fun deleteWaterEntry(entryId: Long, onDeleted: () -> Unit = {}) {
-        writes.launch(onSaved = onDeleted) { deleteWaterEntryUseCase(entryId) }
-    }
+/**
+ * [state] without the logs in [hidden]: their rows are gone and the total is what the others add up
+ * to. The total is read apart from the rows, and drops first once a log is really deleted, so with
+ * a hidden row in the list it is added up from the rows that are left, never taken off twice.
+ */
+internal fun waterWithoutEntries(state: WaterUiState, hidden: Set<Long>): WaterUiState {
+    if (state.entries.none { it.id in hidden }) return state
+    val left = state.entries.filterNot { it.id in hidden }
+    return state.copy(entries = left, totalIntakeMl = left.sumOf { it.amountMl })
 }
 
 /**
@@ -233,17 +260,8 @@ fun WaterScreen(
     val deleteHaptics = rememberMbHaptics()
     // A quick add is felt once it is saved, as Home's water quick add is
     val addHaptics = rememberMbHaptics()
-    val deleteRequest by viewModel.pendingDelete.request.collectAsState()
-    deleteRequest?.let {
-        MbConfirmDialog(
-            title = "Delete ${it.label}?",
-            text = "This cannot be undone.",
-            confirmText = "Delete",
-            // Deleted: felt once it is gone
-            onConfirm = { viewModel.confirmDelete { deleteHaptics.confirm() } },
-            onDismiss = { viewModel.pendingDelete.cancel() }
-        )
-    }
+    // "Water log deleted" with its Undo, and what makes a waiting delete real
+    UndoDeleteMessage(viewModel.undoableDelete, "Water log deleted")
 
     // Adding a custom amount writes a new log, so its dialog is not kept across a rotation: a tap
     // after one could add the amount twice
@@ -408,7 +426,11 @@ fun WaterScreen(
                         MbIconButton(
                             icon = Ph.Trash.light,
                             contentDescription = "Delete $entryAmountDisplay at $entryTime",
-                            onClick = { viewModel.pendingDelete.ask(entry.id, "$entryAmountDisplay at $entryTime") },
+                            onClick = {
+                                // The row is gone for the user now, so the delete is felt now, as on Home
+                                deleteHaptics.confirm()
+                                viewModel.undoableDelete.request(entry.id)
+                            },
                             iconSize = 19.dp,
                             tint = AppColors.Error
                         )

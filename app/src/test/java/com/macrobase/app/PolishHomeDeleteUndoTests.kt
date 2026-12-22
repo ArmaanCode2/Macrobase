@@ -744,6 +744,82 @@ class HomeDeleteUndoTests {
     }
 
     // ---------------------------------------------------------------------------------------
+    // A whole meal waits for one Undo (Phase 6 step 6)
+    // ---------------------------------------------------------------------------------------
+
+    private fun HomeViewModel.lunch() = day.value.summary.meals.single { it.type == MealType.LUNCH }
+
+    @Test
+    fun aDeletedMealIsEmptyAtOnceAndOneUndoBringsAllOfItBack() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        val before = vm.day.value.summary
+
+        vm.deleteMealWithUndo(vm.lunch(), today)
+        advanceUntilIdle()
+        assertEquals(listOf("Oats"), vm.foods())
+        assertEquals(250.0, vm.day.value.summary.totalCaloriesIntake, 0.0)
+        assertTrue(diary.deleted.isEmpty())
+
+        val messages = MbMessages()
+        val shown = HomeDeleteUndo(vm, messages).show(vm.pendingDeleteId.value!!)
+        assertEquals("Lunch deleted", messages.current!!.text)
+        messages.act(shown)
+        advanceUntilIdle()
+
+        assertSame(before, vm.day.value.summary)
+        vm.commitPendingDelete()
+        advanceUntilIdle()
+        assertTrue(diary.deleted.isEmpty())
+    }
+
+    @Test
+    fun aMealsMessageLeavingDeletesEveryFoodOfItAndNoOther() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        vm.deleteMealWithUndo(vm.lunch(), today)
+        advanceUntilIdle()
+
+        vm.commitPendingDelete(vm.pendingDeleteId.value)
+        advanceUntilIdle()
+
+        assertEquals(setOf(rice.id, dal.id), diary.deleted.toSet())
+        assertEquals(listOf("Oats"), vm.foods())
+        assertNull(vm.pendingDeleteId.value)
+        assertNull(vm.pendingMealDelete)
+    }
+
+    // A food of the meal was deleted a moment before: it becomes real, and the meal's Undo is for the rest
+    @Test
+    fun aFoodAlreadyWaitingIsNotPartOfTheMealsUndo() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        vm.deleteEntryWithUndo(dal.id)
+        advanceUntilIdle()
+
+        vm.deleteMealWithUndo(vm.lunch(), today)
+        advanceUntilIdle()
+        assertEquals(listOf(dal.id), diary.deleted)
+        vm.undoDelete(rice.id)
+        advanceUntilIdle()
+        assertEquals(listOf("Oats", "Rice"), vm.foods())
+
+        // The next single delete says "Entry deleted" again
+        vm.deleteEntryWithUndo(oats.id)
+        assertNull(vm.pendingMealDelete)
+    }
+
+    @Test
+    fun aMealOfTheDayJustLeftIsDeletedAtOnceWithNoUndo() = runTest(testDispatcher) {
+        val vm = homeOnScreen()
+        val lunch = vm.lunch()
+        vm.onSelectDate(yesterday)
+
+        vm.deleteMealWithUndo(lunch, today)
+        advanceUntilIdle()
+
+        assertEquals(setOf(rice.id, dal.id), diary.deleted.toSet())
+        assertNull(vm.pendingDeleteId.value)
+    }
+
+    // ---------------------------------------------------------------------------------------
     // The older "delete now", and reads of the diary while a delete waits
     // ---------------------------------------------------------------------------------------
 

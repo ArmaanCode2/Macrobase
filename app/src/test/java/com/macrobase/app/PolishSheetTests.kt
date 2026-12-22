@@ -207,7 +207,8 @@ class PolishSheetTests {
         assertTrue(call.contains("onCopy = { viewModel.copyMeal(meal) { announce(HomeDone.MealCopied(meal.type)) } },"))
         assertTrue(call.contains("onMove = { date, mealType ->"))
         assertTrue(call.contains("viewModel.moveMeal(meal, date, mealType) { announce(HomeDone.MealMoved(meal.type, fromDay, mealType, date, viewModel.today())) }"))
-        assertTrue(call.contains("onDelete = { viewModel.deleteMeal(meal) { announce(HomeDone.MealDeleted(meal.type)) } }"))
+        // The delete is felt now and waits for its Undo, whose message says what was deleted (PolishHomeDeleteUndoTests)
+        assertTrue(call.contains("viewModel.deleteMealWithUndo(meal, selectedMealDay ?: selectedDate)"))
     }
 
     // The numbers themselves: the new mode arrives in 220 ms after rising 10 dp, the old one leaves in 140 ms

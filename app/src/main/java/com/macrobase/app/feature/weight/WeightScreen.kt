@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.weight
 
+import kotlinx.coroutines.flow.first
+import com.macrobase.app.core.designsystem.components.UndoDeleteMessage
+import com.macrobase.app.core.util.UndoableDelete
+import com.macrobase.app.core.util.RunningDeletes
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharedFlow
 import androidx.compose.runtime.MutableState
@@ -83,7 +87,6 @@ import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Ph
 import com.macrobase.app.core.designsystem.components.MbButton
-import com.macrobase.app.core.designsystem.components.MbConfirmDialog
 import com.macrobase.app.core.designsystem.components.MbChip
 import com.macrobase.app.core.designsystem.components.MbChipRow
 import com.macrobase.app.core.designsystem.components.MbDatePickerDialog
@@ -95,7 +98,6 @@ import com.macrobase.app.core.designsystem.components.MbTextField
 import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.mbClickable
 import com.macrobase.app.core.navigation.ReportContentScrolled
-import com.macrobase.app.core.util.PendingDelete
 import com.macrobase.app.core.util.TrackedDay
 import com.macrobase.app.core.util.formatDecimalInput
 import com.macrobase.app.core.util.parseDecimalInput
@@ -188,7 +190,8 @@ class WeightViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
     /** Where the range's figures are worked out, off the main thread; null works them out where collected (tests). */
-    private val calculationDispatcher: CoroutineDispatcher? = null
+    private val calculationDispatcher: CoroutineDispatcher? = null,
+    runningDeletes: RunningDeletes = RunningDeletes()
 ) : ViewModel() {
 
     private val day = TrackedDay(clock)
@@ -221,6 +224,31 @@ class WeightViewModel(
     private val weightHistory: SharedFlow<List<WeightEntry>> = getWeightHistoryUseCase()
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
+    /** Saves and deletes, and the message of the last one that failed (BUG-022). */
+    val writes = SafeWrites(viewModelScope)
+
+    /**
+     * The weigh-in whose delete waits for its Undo, by row id and not by its day: a weight logged for
+     * that day meanwhile is a new row, which neither the wait hides nor the delete takes.
+     */
+    val undoableDelete = UndoableDelete<Long>(
+        scope = viewModelScope,
+        writes = writes,
+        running = runningDeletes,
+        awaitDropped = { id ->
+            weightHistory.first { history -> history.none { it.id == id } }
+            getWeightForDateUseCase(day.selected.value).first { it?.id != id }
+        },
+        delete = { id -> deleteWeightEntryUseCase(id) }
+    )
+
+    override fun onCleared() = undoableDelete.commitOnCleared()
+
+    /** The weigh-ins on screen: all but one whose delete waits, so the trend and the pace leave it out too. */
+    private val shownHistory: Flow<List<WeightEntry>> = combine(weightHistory, undoableDelete.hidden) { history, hidden ->
+        if (hidden.isEmpty()) history else history.filterNot { it.id in hidden }
+    }
+
     /** The goal weight, the only preference the range's figures read. */
     private val targetWeightKg: Flow<Double?> = preferencesRepository.observePreferences().map { it.targetWeightKg }.distinctUntilChanged()
 
@@ -232,7 +260,7 @@ class WeightViewModel(
      * preference reads and works out nothing, and another range reads nothing again.
      */
     private val rangeFigures: Flow<WeightRangeFigures> = range.flatMapLatest { r ->
-        combine(weightHistory, targetWeightKg) { history, targetWeightKg ->
+        combine(shownHistory, targetWeightKg) { history, targetWeightKg ->
             val inRange = history.filter { !it.date.isBefore(r.from) && !it.date.isAfter(r.to) }.sortedBy { it.date }
             WeightRangeFigures(
                 range = r,
@@ -251,8 +279,9 @@ class WeightViewModel(
      */
     private val shownDay: Flow<ShownDay> = combine(
         day.selected.flatMapLatest { date -> getWeightForDateUseCase(date).map { entry -> date to entry } },
-        day.today
-    ) { (date, entry), today -> ShownDay(date, entry, today) }
+        day.today,
+        undoableDelete.hidden
+    ) { (date, entry), today, hidden -> ShownDay(date, entry?.takeIf { it.id !in hidden }, today) }
 
     private class ShownDay(val date: LocalDate, val entry: WeightEntry?, val today: LocalDate)
 
@@ -345,16 +374,10 @@ class WeightViewModel(
     /** The screen is shown again: left on today, it moves to the new day, and so does its range (BUG-006). */
     fun refreshDay() = day.refresh()
 
-    /** Saves and deletes, and the message of the last one that failed (BUG-022). */
-    val writes = SafeWrites(viewModelScope)
-
     /** [onSaved] runs once the weigh-in is stored, so its dialog stays open if it was not (BUG-022). */
     fun logWeight(date: LocalDate, weightKg: Double, note: String? = null, onSaved: () -> Unit = {}) {
         writes.launch(onSaved) { addWeightEntryUseCase(date, weightKg, note) }
     }
-
-    /** The weigh-in a delete button asked about, by its day. */
-    val pendingDelete = PendingDelete<LocalDate>()
 
     /**
      * The dialogs open on this screen. Held here and not in saved state: a rotation keeps them, a
@@ -366,19 +389,6 @@ class WeightViewModel(
 
     /** Names this ViewModel's lifetime: text typed in a dialog is restored only while it lives. */
     val dialogSession: String = java.util.UUID.randomUUID().toString()
-
-    /** [onDeleted] runs once the weigh-in is gone; a delete that failed shows its message instead. */
-    fun confirmDelete(onDeleted: () -> Unit = {}) {
-        pendingDelete.confirm()?.let { deleteWeight(it, onDeleted) }
-    }
-
-    fun deleteWeight(date: LocalDate, onDeleted: () -> Unit = {}) {
-        writes.launch(onSaved = onDeleted) { deleteWeightEntryUseCase(date) }
-    }
-
-    fun deleteWeightById(id: Long) {
-        writes.launch { deleteWeightEntryUseCase(id) }
-    }
 }
 
 /**
@@ -487,17 +497,8 @@ fun WeightScreen(
 
     WriteFailedDialog(viewModel.writes)
     val deleteHaptics = rememberMbHaptics()
-    val deleteRequest by viewModel.pendingDelete.request.collectAsState()
-    deleteRequest?.let {
-        MbConfirmDialog(
-            title = "Delete ${it.label}?",
-            text = "It also leaves your trend graph, and this cannot be undone.",
-            confirmText = "Delete",
-            // Deleted: felt once it is gone
-            onConfirm = { viewModel.confirmDelete { deleteHaptics.confirm() } },
-            onDismiss = { viewModel.pendingDelete.cancel() }
-        )
-    }
+    // "Weigh-in deleted" with its Undo, and what makes a waiting delete real
+    UndoDeleteMessage(viewModel.undoableDelete, "Weigh-in deleted")
 
     // The open dialogs are kept across a rotation by the ViewModel; what is typed in them is saved
     // for as long as that ViewModel lives
@@ -704,7 +705,11 @@ fun WeightScreen(
                         MbIconButton(
                             icon = Ph.Trash.light,
                             contentDescription = "Delete $displayWeight on $displayDate",
-                            onClick = { viewModel.pendingDelete.ask(entry.date, "$displayWeight on $displayDate") },
+                            onClick = {
+                                // The row is gone for the user now, so the delete is felt now, as on Home
+                                deleteHaptics.confirm()
+                                viewModel.undoableDelete.request(entry.id)
+                            },
                             iconSize = 19.dp,
                             tint = AppColors.Error
                         )

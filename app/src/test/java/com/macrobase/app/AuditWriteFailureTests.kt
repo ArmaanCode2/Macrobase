@@ -183,7 +183,8 @@ class WriteFailureTests {
         assertEquals(WRITE_FAILED_MESSAGE, vm.writes.error.value)
 
         vm.writes.dismiss()
-        vm.deleteWaterEntry(3L)
+        vm.undoableDelete.request(3L)
+        vm.undoableDelete.commit()
         assertEquals(WRITE_FAILED_MESSAGE, vm.writes.error.value)
     }
 

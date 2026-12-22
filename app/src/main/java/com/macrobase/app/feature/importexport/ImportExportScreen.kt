@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.importexport
 
+import com.macrobase.app.core.util.RunningDeletes
 import java.time.Clock
 import com.macrobase.app.core.util.DeviceClock
 import com.macrobase.app.domain.repository.PreferencesRepository
@@ -110,7 +111,9 @@ class ImportExportViewModel(
     private val importUserDataUseCase: ImportUserDataUseCase,
     /** Remembers the day of the last export, for Profile and Home's reminder. */
     private val preferencesRepository: PreferencesRepository? = null,
-    private val clock: Clock = DeviceClock
+    private val clock: Clock = DeviceClock,
+    /** Deletes made real by leaving their screen for this one: read and restored only once they are written. */
+    private val runningDeletes: RunningDeletes = RunningDeletes()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ImportExportUiState())
@@ -135,6 +138,7 @@ class ImportExportViewModel(
             withContext(Dispatchers.IO + NonCancellable) {
                 var writeStarted = false
                 try {
+                    runningDeletes.await()
                     var leftOut = 0
                     val archive = ByteArrayOutputStream().also { leftOut = exportUserDataUseCase.writeBackupArchiveCountingLeftOut(it) }.toByteArray()
                     val stream = outputStreamSupplier()
@@ -263,6 +267,7 @@ class ImportExportViewModel(
     private fun executeImport(backupData: MacroBaseBackupData, mode: ImportMode) {
         viewModelScope.launch {
             _uiState.update { it.copy(isImporting = true, previewData = null) }
+            runningDeletes.await()
             val result = importUserDataUseCase(backupData, mode)
             _uiState.update { it.copy(isImporting = false, importResult = result) }
         }

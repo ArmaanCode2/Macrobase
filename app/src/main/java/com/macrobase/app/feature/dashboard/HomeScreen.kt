@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.domain.usecase.BackupReminderUseCase
 import com.macrobase.app.domain.model.BackupReminder
 import com.macrobase.app.core.util.wholeNumber
@@ -246,7 +247,8 @@ class HomeViewModel(
     private val preferencesRepository: PreferencesRepository? = null,
     private val getGoalsUseCase: GetGoalsUseCase? = null,
     private val addWaterEntryUseCase: AddWaterEntryUseCase? = null,
-    private val backupReminderUseCase: BackupReminderUseCase? = null
+    private val backupReminderUseCase: BackupReminderUseCase? = null,
+    private val runningDeletes: RunningDeletes = RunningDeletes()
 ) : ViewModel() {
 
     private val _selectedDate = MutableStateFlow(LocalDate.now(clock))
@@ -275,8 +277,15 @@ class HomeViewModel(
 
     private val _pendingDeleteId = MutableStateFlow<Long?>(null)
 
-    /** The entry whose delete is waiting for its Undo, or null. At most one waits at a time. */
+    /**
+     * The entry whose delete is waiting for its Undo, or null. At most one delete waits at a time;
+     * a whole meal's goes by its first entry ([pendingMealDelete]).
+     */
     val pendingDeleteId: StateFlow<Long?> = _pendingDeleteId.asStateFlow()
+
+    /** The meal whose delete is waiting, with its entries; null when nothing waits or a single food does. */
+    internal var pendingMealDelete: PendingMealDelete? = null
+        private set
 
     /**
      * The day on screen: the diary's day without the entries in [hiddenEntryIds], so a food whose
@@ -494,7 +503,7 @@ class HomeViewModel(
     fun deleteEntry(entryId: Long, onDeleted: () -> Unit = {}) {
         _revealedEntryId.value = null
         // This very entry waiting for its Undo is deleted by this call; any other one is made real first
-        if (_pendingDeleteId.value == entryId) _pendingDeleteId.value = null else commitPendingDelete()
+        if (_pendingDeleteId.value == entryId && pendingMealDelete == null) _pendingDeleteId.value = null else commitPendingDelete()
         deleteNow(entryId, onDeleted)
     }
 
@@ -524,11 +533,39 @@ class HomeViewModel(
         _pendingDeleteId.value = entryId
     }
 
-    /** Undo: the entry [entryId] comes back as it was, if its delete is still waiting. */
+    /**
+     * Deletes every food of [meal] as [deleteEntryWithUndo] deletes one: the meal is empty at once,
+     * and one Undo brings all of it back. [date] is the day the meal was opened on.
+     */
+    fun deleteMealWithUndo(meal: Meal, date: LocalDate) {
+        _revealedEntryId.value = null
+        val entryIds = meal.entries.map { it.id }.filterNot { it in hiddenEntryIds.value }
+        if (entryIds.isEmpty()) return
+        commitPendingDelete()
+        hiddenEntryIds.update { it + entryIds }
+        // The day changed under the open card (midnight): real at once, with no Undo over another day
+        if (date != _selectedDate.value) {
+            deleteNow(entryIds)
+            return
+        }
+        pendingMealDelete = PendingMealDelete(meal.type, entryIds)
+        _pendingDeleteId.value = entryIds.first()
+    }
+
+    /** Undo: the entry [entryId] comes back as it was, and with it its meal when the meal was deleted, if still waiting. */
     fun undoDelete(entryId: Long) {
-        if (_pendingDeleteId.value != entryId) return
+        val entryIds = takePendingDelete(entryId) ?: return
+        hiddenEntryIds.update { it - entryIds }
+    }
+
+    /** The entries whose delete waits under [entryId] (null: any), which then no longer waits; null when none does. */
+    private fun takePendingDelete(entryId: Long?): Set<Long>? {
+        val pending = _pendingDeleteId.value ?: return null
+        if (entryId != null && entryId != pending) return null
+        val entryIds = pendingMealDelete?.entryIds?.toSet() ?: setOf(pending)
+        pendingMealDelete = null
         _pendingDeleteId.value = null
-        hiddenEntryIds.update { it - entryId }
+        return entryIds
     }
 
     /**
@@ -538,34 +575,41 @@ class HomeViewModel(
      * row back and shows the write-failed message.
      */
     fun commitPendingDelete(entryId: Long? = null) {
-        val pending = _pendingDeleteId.value ?: return
-        if (entryId != null && entryId != pending) return
-        _pendingDeleteId.value = null
-        deleteNow(pending)
+        takePendingDelete(entryId)?.let { deleteNow(it.toList()) }
     }
 
-    private fun deleteNow(entryId: Long, onDeleted: () -> Unit = {}) {
-        writes.launch(
-            onSaved = {
-                onDeleted()
-                showOnceTheDiaryDroppedIt(entryId)
-            },
-            onFailed = { hiddenEntryIds.update { it - entryId } }
-        ) {
-            // Started, it finishes even if this ViewModel is cleared meanwhile: the row is already gone for the user
-            withContext(NonCancellable) { deleteDiaryEntryUseCase(entryId) }
-        }
+    private fun deleteNow(entryId: Long, onDeleted: () -> Unit = {}) = deleteNow(listOf(entryId), onDeleted)
+
+    private fun deleteNow(entryIds: List<Long>, onDeleted: () -> Unit = {}) {
+        runningDeletes.track(
+            writes.launch(
+                onSaved = {
+                    onDeleted()
+                    showOnceTheDiaryDroppedThem(entryIds.toSet())
+                },
+                onFailed = { hiddenEntryIds.update { it - entryIds.toSet() } }
+            ) {
+                // Started, it finishes even if this ViewModel is cleared meanwhile: the row is already gone for the user
+                withContext(NonCancellable) { deleteEntries(entryIds) }
+            }
+        )
+    }
+
+    /** One statement for a meal, so it goes whole or not at all. */
+    private suspend fun deleteEntries(entryIds: List<Long>) {
+        val only = entryIds.singleOrNull()
+        if (only != null) deleteDiaryEntryUseCase(only) else deleteDiaryEntryUseCase(entryIds)
     }
 
     /**
      * The diary's flow answers a moment after a delete returns. A hidden row shown again before
      * that would flash back, so it stays hidden until the diary's day no longer has it.
      */
-    private fun showOnceTheDiaryDroppedIt(entryId: Long) {
-        if (entryId !in hiddenEntryIds.value) return
+    private fun showOnceTheDiaryDroppedThem(entryIds: Set<Long>) {
+        if (hiddenEntryIds.value.none { it in entryIds }) return
         viewModelScope.launch {
-            withTimeoutOrNull(HIDDEN_AFTER_DELETE_MS) { diaryDay.first { !it.summary.hasEntry(entryId) } }
-            hiddenEntryIds.update { it - entryId }
+            withTimeoutOrNull(HIDDEN_AFTER_DELETE_MS) { diaryDay.first { day -> entryIds.none { day.summary.hasEntry(it) } } }
+            hiddenEntryIds.update { it - entryIds }
         }
     }
 
@@ -576,17 +620,18 @@ class HomeViewModel(
      * ends first the entry stays in the diary.
      */
     override fun onCleared() {
-        val entryId = _pendingDeleteId.value ?: return
-        _pendingDeleteId.value = null
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
-            try {
-                deleteDiaryEntryUseCase(entryId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("HomeViewModel", "The delete left waiting could not be made: ${e.message}", e)
+        val entryIds = takePendingDelete(null) ?: return
+        runningDeletes.track(
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+                try {
+                    deleteEntries(entryIds.toList())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("HomeViewModel", "The delete left waiting could not be made: ${e.message}", e)
+                }
             }
-        }
+        )
     }
 
     /** Puts the food of [entry] in the basket, under its own day and meal. [onCopied] runs once it is in. */
@@ -639,14 +684,6 @@ class HomeViewModel(
         if (entryIds.isEmpty()) return
         _revealedEntryId.value = null
         writes.launch(onSaved = onMoved) { move(entryIds, date, mealType) }
-    }
-
-    /** Deletes every food of [meal]. [onDeleted] runs once they are gone. */
-    fun deleteMeal(meal: Meal, onDeleted: () -> Unit = {}) {
-        val entryIds = meal.entries.map { it.id }
-        if (entryIds.isEmpty()) return
-        _revealedEntryId.value = null
-        writes.launch(onSaved = onDeleted) { deleteDiaryEntryUseCase(entryIds) }
     }
 
     private suspend fun addToBasket(entry: DiaryEntry, date: LocalDate = entry.date, mealType: MealType = entry.mealType) {
@@ -1053,7 +1090,11 @@ fun HomeScreen(
                 val fromDay = selectedMealDay ?: selectedDate
                 viewModel.moveMeal(meal, date, mealType) { announce(HomeDone.MealMoved(meal.type, fromDay, mealType, date, viewModel.today())) }
             },
-            onDelete = { viewModel.deleteMeal(meal) { announce(HomeDone.MealDeleted(meal.type)) } }
+            // Felt now, as a food's row is, and made real once its Undo can no longer be used
+            onDelete = {
+                haptics.confirm()
+                viewModel.deleteMealWithUndo(meal, selectedMealDay ?: selectedDate)
+            }
         )
     }
 

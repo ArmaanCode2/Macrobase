@@ -338,7 +338,7 @@ internal fun MealCardDialog(
                             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
                         )
                         Text(
-                            text = "These foods will be removed from your diary. You can't undo this.",
+                            text = "These foods will be removed from your diary.",
                             style = AppTypography.Body1,
                             color = AppColors.TextPrimary
                         )

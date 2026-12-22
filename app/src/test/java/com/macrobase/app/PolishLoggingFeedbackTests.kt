@@ -630,7 +630,8 @@ class PolishLoggingFeedbackTests {
         assertTrue(remove.indexOf("haptics.confirm()") in 0 until remove.indexOf("onNavigateBack()"))
     }
 
-    // Each delete is felt once it has succeeded: the confirm runs from the write's own "saved" callback
+    // A confirmed delete is felt once it has succeeded: the confirm runs from the write's own "saved"
+    // callback. One with an Undo is felt as its row leaves, as on Home
     @Test
     fun deletingACustomFoodARecipeAWaterLogAndAWeighInIsFeltOnceItIsGone() {
         val recipes = source("feature/recipes/RecipesScreen.kt")
@@ -640,10 +641,10 @@ class PolishLoggingFeedbackTests {
 
         assertTrue(recipes.contains("onConfirm = { viewModel.confirmDelete { haptics.confirm() } },"))
         assertTrue(recipes.contains("pendingDelete.confirm()?.let { deleteRecipe(it, onDeleted) }"))
-        assertTrue(water.contains("onConfirm = { viewModel.confirmDelete { deleteHaptics.confirm() } },"))
-        assertTrue(water.contains("writes.launch(onSaved = onDeleted) { deleteWaterEntryUseCase(entryId) }"))
-        assertTrue(weight.contains("onConfirm = { viewModel.confirmDelete { deleteHaptics.confirm() } },"))
-        assertTrue(weight.contains("writes.launch(onSaved = onDeleted) { deleteWeightEntryUseCase(date) }"))
+        for (screen in listOf(water, weight)) {
+            assertTrue(Regex("""deleteHaptics\.confirm\(\)\n\s+viewModel\.undoableDelete\.request\(entry\.id\)""").containsMatchIn(screen))
+            assertTrue(screen.contains("UndoDeleteMessage(viewModel.undoableDelete, "))
+        }
         assertTrue(Regex("""viewModel\.confirmDelete \{\n\s+haptics\.confirm\(\)\n\s+onDeleted\(\)\n\s+\}""").containsMatchIn(customFoods))
         // A delete that fails is felt as a failure by the "Not saved" dialog each of these screens shows
         for (screen in listOf(recipes, water, weight, customFoods)) assertTrue(screen.contains("WriteFailedDialog(viewModel.writes)"))

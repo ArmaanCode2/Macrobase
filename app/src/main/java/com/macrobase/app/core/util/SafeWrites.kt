@@ -1,5 +1,6 @@
 package com.macrobase.app.core.util
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.channels.Channel
@@ -42,7 +43,7 @@ class SafeWrites(private val scope: CoroutineScope) {
         onFailed: () -> Unit = {},
         failedMessage: String = WRITE_FAILED_MESSAGE,
         write: suspend () -> Unit
-    ) {
+    ): Job =
         scope.launch {
             try {
                 write()
@@ -57,7 +58,6 @@ class SafeWrites(private val scope: CoroutineScope) {
             }
             onSaved()
         }
-    }
 
     private companion object {
         const val TAG = "SafeWrites"

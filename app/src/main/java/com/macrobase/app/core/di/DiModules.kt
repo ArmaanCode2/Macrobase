@@ -1,5 +1,6 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.domain.usecase.BackupReminderUseCase
 import com.macrobase.app.feature.quickcalories.QuickCaloriesViewModel
 import com.macrobase.app.domain.usecase.GetUsualFoodsUseCase
@@ -141,6 +142,8 @@ private fun loggingHandler(tag: String) = CoroutineExceptionHandler { _, e -> an
 val repositoryModule = module {
     // "Now" for every class that reads the date; tests pass a fixed clock instead
     single<java.time.Clock> { com.macrobase.app.core.util.DeviceClock }
+    // One for the whole app: an export or a restore waits for the deletes other screens are still writing
+    single { RunningDeletes() }
     single<PreferencesRepository> { PreferencesRepositoryImpl(get()) }
     single<GoalsRepository> { GoalsRepositoryImpl(get()) }
 
@@ -298,7 +301,7 @@ val viewModelModule = module {
     viewModelOf(::QuickCaloriesViewModel)
     viewModelOf(::FoodDetailViewModel)
     viewModel { CalendarViewModel(get(), get(), get()) }
-    viewModel { WeightViewModel(get(), get(), get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher) }
+    viewModel { WeightViewModel(get(), get(), get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher, runningDeletes = get()) }
     viewModelOf(::WaterViewModel)
     viewModel {
         StatisticsViewModel(
