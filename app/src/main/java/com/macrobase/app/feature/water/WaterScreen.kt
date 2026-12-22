@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.water
 
+import androidx.compose.foundation.layout.heightIn
+import com.macrobase.app.core.designsystem.components.rememberMbTouchArea
 import kotlinx.coroutines.flow.first
 import com.macrobase.app.core.designsystem.components.UndoDeleteMessage
 import com.macrobase.app.core.util.UndoableDelete
@@ -618,10 +620,13 @@ private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier, bo
 @Composable
 private fun QuickAddChip(text: String, @DrawableRes icon: Int, onClickLabel: String, onClick: () -> Unit) {
     val shape = AppShapes.PillButton
+    val touch = rememberMbTouchArea()
     Row(
         modifier = Modifier
-            .height(40.dp)
+            .then(touch.around)
             .mbClickable(onClickLabel = onClickLabel, onClick = onClick)
+            .then(touch.drawn)
+            .heightIn(min = 40.dp)
             .clip(shape)
             .background(Color.Transparent)
             .border(1.dp, AppColors.ChipBorder, shape)

@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.weight
 
+import androidx.compose.foundation.layout.heightIn
+import com.macrobase.app.core.designsystem.components.rememberMbTouchArea
 import kotlinx.coroutines.flow.first
 import com.macrobase.app.core.designsystem.components.UndoDeleteMessage
 import com.macrobase.app.core.util.UndoableDelete
@@ -887,10 +889,13 @@ private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier, bo
 @Composable
 private fun RangeDateButton(text: String, highlighted: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val shape = AppShapes.InputBox
+    val touch = rememberMbTouchArea()
     Row(
         modifier = modifier
-            .height(44.dp)
+            .then(touch.around)
             .mbClickable(pressedScale = 0.98f, onClick = onClick)
+            .then(touch.drawn)
+            .heightIn(min = 44.dp)
             .clip(shape)
             .background(AppColors.FieldFill)
             .border(1.dp, if (highlighted) AppColors.ChipOnBorder else AppColors.FieldBorder, shape)

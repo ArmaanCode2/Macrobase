@@ -1,5 +1,7 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.heightIn
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -59,7 +60,8 @@ enum class MbButtonKind { Primary, Secondary, Danger }
 
 /**
  * C3 Button: a pill at least 48 dp tall. Primary is the green gradient with dark ink, Secondary is
- * outlined, Danger is the red fill. Disabled buttons fade to AppColors.DisabledAlpha (60 %).
+ * outlined, Danger is the red fill. Disabled buttons fade to AppColors.DisabledAlpha (60 %). A label
+ * too long for its width, as with large text, takes a second line.
  */
 @Composable
 fun MbButton(
@@ -90,14 +92,14 @@ fun MbButton(
                     MbButtonKind.Danger -> Modifier.background(AppColors.DangerFill)
                 }
             )
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
             MbIcon(icon = icon, contentDescription = null, size = 18.dp, tint = ink)
         }
-        Text(text = text, style = AppTypography.Button, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text = text, style = AppTypography.Button, color = ink, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -126,7 +128,8 @@ fun MbDangerGhostButton(
 /**
  * A round icon button. Plain ones are tinted secondary; [outlined] ones (header buttons) get the
  * faint fill and the Edge-2 ring. [fill] is a disc of its own colour under the icon (the scanner's
- * controls over the camera), dimmed and pressed with the rest of the button.
+ * controls over the camera), dimmed and pressed with the rest of the button. However small [size]
+ * is, it can be touched on at least 48 dp ([MbTouchArea]).
  */
 @Composable
 fun MbIconButton(
@@ -134,19 +137,22 @@ fun MbIconButton(
     contentDescription: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = Dimensions.MinTouchTarget,
+    size: Dp = Dimensions.IconButton,
     iconSize: Dp = 21.dp,
     tint: Color = AppColors.TextSecondary,
     outlined: Boolean = false,
     enabled: Boolean = true,
     fill: Color? = null
 ) {
+    val touch = rememberMbTouchArea()
     Box(
         modifier = modifier
             .size(size)
             .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
+            .then(touch.around)
             .mbClickable(enabled = enabled, pressedScale = 0.94f, onClickLabel = null, onClick = onClick)
             .semantics { if (contentDescription != null) this.contentDescription = contentDescription }
+            .then(touch.drawn)
             .clip(CircleShape)
             .then(if (fill != null) Modifier.background(fill) else Modifier)
             .then(
@@ -159,7 +165,7 @@ fun MbIconButton(
     }
 }
 
-/** C4 Chip: a 40 dp pill, outlined, or green-tinted when selected. */
+/** C4 Chip: a 40 dp pill, outlined, or green-tinted when selected. Large text makes it taller, and it is touched on 48 dp. */
 @Composable
 fun MbChip(
     text: String,
@@ -172,11 +178,14 @@ fun MbChip(
 ) {
     val shape = AppShapes.PillButton
     val ink = if (selected) AppColors.ChipOnInk else AppColors.ChipInk
+    val touch = rememberMbTouchArea()
     Row(
         modifier = modifier
-            .height(40.dp)
             .alpha(if (enabled) 1f else AppColors.DisabledAlpha)
+            .then(touch.around)
             .mbSelectable(selected = selected, enabled = enabled, role = role, onClick = onClick)
+            .then(touch.drawn)
+            .heightIn(min = 40.dp)
             .clip(shape)
             .background(if (selected) AppColors.ChipOnFill else Color.Transparent)
             .border(1.dp, if (selected) AppColors.ChipOnBorder else AppColors.ChipBorder, shape)

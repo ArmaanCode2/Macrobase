@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.text.style.TextOverflow
 import com.macrobase.app.core.designsystem.AppShapes
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.customActions
@@ -159,7 +160,8 @@ fun MbSwipeRow(
     content: @Composable MbSwipeRowScope.(isOpen: Boolean, close: () -> Unit) -> Unit
 ) {
     val density = LocalDensity.current
-    val actionsWidthPx = with(density) { actionsWidth.toPx() }
+    val shownWidth = swipeActionsWidth(actionsWidth, density.fontScale)
+    val actionsWidthPx = with(density) { shownWidth.toPx() }
     val flickPx = with(density) { SwipeRowFlickSpeed.toPx() }
     val offsetX = remember { Animatable(if (revealed) -actionsWidthPx else 0f) }
     val scope = rememberCoroutineScope()
@@ -198,7 +200,7 @@ fun MbSwipeRow(
                 Row(
                     modifier = Modifier
                         .align(AbsoluteAlignment.CenterRight)
-                        .width(actionsWidth)
+                        .width(shownWidth)
                         .fillMaxHeight(),
                     verticalAlignment = Alignment.CenterVertically,
                     content = actions
@@ -244,6 +246,12 @@ fun MbSwipeRow(
     }
 }
 
+/**
+ * How wide the actions are for the phone's text size: [actionsWidth] at the usual one, and wider
+ * with large text so their names still fit, up to 1.6 times, which leaves some of the row to see.
+ */
+internal fun swipeActionsWidth(actionsWidth: Dp, fontScale: Float): Dp = actionsWidth * fontScale.coerceIn(1f, 1.6f)
+
 /** The ink of an action's name on its [fill]: the danger ink on the red Delete, the copy ink on any other. */
 internal fun swipeActionInk(fill: Color): Color = if (fill == AppColors.DangerFill) AppColors.OnDanger else AppColors.OnCopy
 
@@ -258,6 +266,6 @@ fun RowScope.MbSwipeAction(text: String, fill: Color, onClick: () -> Unit, modif
             .mbClickable(pressedScale = 0.96f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = text, style = AppTypography.Chip, color = swipeActionInk(fill), maxLines = 1)
+        Text(text = text, style = AppTypography.Chip, color = swipeActionInk(fill), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

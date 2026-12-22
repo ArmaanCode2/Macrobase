@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.foundation.layout.heightIn
 import com.macrobase.app.core.util.wholeNumber
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -112,7 +112,7 @@ fun DailyMealSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(Dimensions.SectionHeaderHeight)
+                .heightIn(min = Dimensions.SectionHeaderHeight)
                 .background(AppColors.Surface)
                 .padding(horizontal = AppSpacing.lg),
             verticalAlignment = Alignment.CenterVertically
@@ -127,7 +127,7 @@ fun DailyMealSection(
             // (+) Quick add button with accessible touch target
             IconButton(
                 onClick = onAddFoodClick,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(Dimensions.MinTouchTarget)
             ) {
                 Box(
                     modifier = Modifier
@@ -147,7 +147,7 @@ fun DailyMealSection(
 
             IconButton(
                 onClick = onInfoClick,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(Dimensions.MinTouchTarget)
             ) {
                 Icon(
                     imageVector = Icons.Default.Info,
@@ -170,7 +170,7 @@ fun DailyMealSection(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp)
+                    .heightIn(min = 36.dp)
                     .background(AppColors.Background)
                     .padding(horizontal = AppSpacing.lg),
                 contentAlignment = Alignment.CenterStart

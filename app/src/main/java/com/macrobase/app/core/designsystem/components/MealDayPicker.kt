@@ -1,5 +1,6 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.requiredWidth
 import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.background
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.DatePicker
@@ -222,11 +222,14 @@ internal val DatePickerPanelWidth = 360.dp
 @Composable
 private fun RowScope.PickerButton(text: String, isSelected: Boolean, onClick: () -> Unit) {
     val shape = AppShapes.InputBox
+    val touch = rememberMbTouchArea()
     Box(
         modifier = Modifier
             .weight(1f)
-            .height(46.dp)
+            .then(touch.around)
             .mbSelectable(selected = isSelected, role = Role.RadioButton, pressedScale = 0.97f, onClick = onClick)
+            .then(touch.drawn)
+            .heightIn(min = 46.dp)
             .clip(shape)
             .background(if (isSelected) AppColors.ChipOnFill else Color.Transparent)
             .border(1.dp, if (isSelected) AppColors.ChipOnBorder else AppColors.ChipBorder, shape)

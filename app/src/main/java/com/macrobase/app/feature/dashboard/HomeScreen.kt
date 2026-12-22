@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.core.designsystem.components.rememberMbTouchArea
 import com.macrobase.app.domain.model.withTypedGrams
 import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.domain.usecase.BackupReminderUseCase
@@ -1147,10 +1148,13 @@ private fun DoneLoggingControl(finished: Boolean?, onToggle: () -> Unit, modifie
                     .padding(horizontal = 12.dp, vertical = 14.dp)
             )
         } else {
+            val touch = rememberMbTouchArea()
             Row(
                 modifier = Modifier
-                    .height(40.dp)
+                    .then(touch.around)
                     .mbClickable(onClickLabel = "Mark this day as finished", onClick = onToggle)
+                    .then(touch.drawn)
+                    .heightIn(min = 40.dp)
                     .clip(AppShapes.PillButton)
                     .border(1.dp, AppColors.ChipBorder, AppShapes.PillButton)
                     .padding(horizontal = 15.dp),
@@ -1486,11 +1490,14 @@ private fun MealHeader(
 /** The small filled "+" after a meal's name. */
 @Composable
 private fun AddToMealButton(onClick: () -> Unit, contentDescription: String) {
+    val touch = rememberMbTouchArea()
     Box(
         modifier = Modifier
             .size(40.dp)
+            .then(touch.around)
             .mbClickable(pressedScale = 0.92f, onClick = onClick)
-            .semantics { this.contentDescription = contentDescription },
+            .semantics { this.contentDescription = contentDescription }
+            .then(touch.drawn),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -1658,10 +1665,11 @@ private fun TrackerCard(
             ) {
                 MbIcon(icon = icon.light, contentDescription = null, size = 20.dp, tint = AppColors.IconCircleInk)
             }
+            val touch = rememberMbTouchArea()
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .then(touch.around)
                     .mbClickable(pressedScale = 0.95f, onClick = onAction)
                     .then(
                         if (actionDescription != null) {
@@ -1674,6 +1682,8 @@ private fun TrackerCard(
                             Modifier
                         }
                     )
+                    .then(touch.drawn)
+                    .heightIn(min = 36.dp)
                     .clip(CircleShape)
                     .border(1.dp, Color(0x735BD86A), CircleShape)
                     .padding(horizontal = 10.dp),

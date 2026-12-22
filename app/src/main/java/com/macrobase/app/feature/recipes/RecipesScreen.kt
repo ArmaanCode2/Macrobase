@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import androidx.compose.foundation.layout.width
 import com.macrobase.app.domain.model.servingsWithSingleUnit
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -805,6 +806,7 @@ fun RecipeCard(
             Spacer(modifier = Modifier.weight(1f))
             // Named for their recipe, so a screen reader moving through the list hears which one each is for
             MbIconButton(icon = Ph.PencilSimple.light, contentDescription = "Edit ${recipe.name}", onClick = onEditClick, size = 40.dp, iconSize = 18.dp)
+            Spacer(modifier = Modifier.width(8.dp))
             MbIconButton(icon = Ph.Trash.light, contentDescription = "Delete ${recipe.name}", onClick = onDeleteClick, size = 40.dp, iconSize = 18.dp)
         }
     }

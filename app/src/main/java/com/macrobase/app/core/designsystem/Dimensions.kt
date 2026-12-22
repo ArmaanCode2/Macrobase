@@ -33,7 +33,8 @@ object Dimensions {
     val IconSizeSmall: Dp = 16.dp
     val IconSizeMedium: Dp = 20.dp
     val IconSizeLarge: Dp = 24.dp
-    val MinTouchTarget: Dp = 44.dp
+    val MinTouchTarget: Dp = 48.dp       // What a finger gets, however small a control is drawn
+    val IconButton: Dp = 44.dp           // The room an icon button takes when no size is given
     val FoodThumbnailSize: Dp = 32.dp
     val CalorieProgressHeight: Dp = 3.dp
     val WaterProgressHeight: Dp = 6.dp

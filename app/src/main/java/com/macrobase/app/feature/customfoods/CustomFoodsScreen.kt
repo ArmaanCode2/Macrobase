@@ -533,7 +533,7 @@ private fun CustomFoodsSearchBar(
             }
         )
         if (query.isNotEmpty()) {
-            MbIconButton(icon = Ph.X.light, contentDescription = "Clear", onClick = onClear, size = 36.dp, iconSize = 16.dp)
+            MbIconButton(icon = Ph.X.light, contentDescription = "Clear", onClick = onClear, size = 42.dp, iconSize = 16.dp)
         }
         MbFilledPlusButton(onClick = onCreate, contentDescription = "Create custom food")
         MbScanButton(onClick = onScan, contentDescription = "Scan a label")

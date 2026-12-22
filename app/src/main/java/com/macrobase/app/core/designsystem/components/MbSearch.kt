@@ -110,10 +110,13 @@ fun rememberSearchFocus(): FocusRequester {
 /** The outlined 42 dp scan button inside a search bar. */
 @Composable
 fun MbScanButton(onClick: () -> Unit, modifier: Modifier = Modifier, contentDescription: String = "Scan nutrition label") {
+    val touch = rememberMbTouchArea()
     Box(
         modifier = modifier
             .size(42.dp)
+            .then(touch.around)
             .mbClickable(pressedScale = 0.92f, onClick = onClick)
+            .then(touch.drawn)
             .clip(CircleShape)
             .background(AppColors.IconCircleFill)
             .border(1.dp, AppColors.ScanOutlineBorder, CircleShape),
@@ -126,10 +129,13 @@ fun MbScanButton(onClick: () -> Unit, modifier: Modifier = Modifier, contentDesc
 /** The filled 42 dp "+" (primary gradient) inside a search bar. */
 @Composable
 fun MbFilledPlusButton(onClick: () -> Unit, contentDescription: String, modifier: Modifier = Modifier) {
+    val touch = rememberMbTouchArea()
     Box(
         modifier = modifier
             .size(42.dp)
+            .then(touch.around)
             .mbClickable(pressedScale = 0.92f, onClick = onClick)
+            .then(touch.drawn)
             .clip(CircleShape)
             .background(AppBrushes.PrimaryButtonGradient)
             .innerTopHighlight(),
