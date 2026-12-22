@@ -237,7 +237,8 @@ class LocalFoodDatabaseProvider(
             throw e
         }
         noteBrandedRead(manager)
-        id?.let { getFoodById(it) }
+        // getFoodById answers null for a read that failed, and this product is there
+        id?.let { getFoodById(it) ?: throw IOException("The product with this barcode could not be read") }
     }
 
     override suspend fun getFoodServings(foodId: Long): List<Serving> = withContext(Dispatchers.IO) {

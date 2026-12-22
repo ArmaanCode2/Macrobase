@@ -94,10 +94,18 @@ fun BarcodeScreen(
         hasPermission = granted
         if (!granted) denied = true
     }
+    var hasFlash by remember { mutableStateOf(false) }
+    var isInUse by remember { mutableStateOf(false) }
     // Allowed in Settings while away: the camera opens on return
     LifecycleResumeEffect(Unit) {
         hasPermission = cameraAllowed()
-        onPauseOrDispose { }
+        isInUse = true
+        onPauseOrDispose {
+            // Nothing is read while a back swipe is on its way, and the phone puts the light out
+            // when the camera is left: the button says so too
+            isInUse = false
+            torchOn = false
+        }
     }
     LaunchedEffect(Unit) { if (!hasPermission && !denied) permission.launch(Manifest.permission.CAMERA) }
     LaunchedEffect(viewModel) {
@@ -126,10 +134,11 @@ fun BarcodeScreen(
             when (barcodePanel(uiState, hasPermission, cameraFailed)) {
                 BarcodePanel.CAMERA -> {
                     BarcodeCamera(
-                        reads = uiState.cameraReads,
+                        reads = uiState.cameraReads && isInUse,
                         torchOn = torchOn,
                         onFound = viewModel::onScanned,
                         onUnavailable = { cameraFailed = true },
+                        onOpened = { hasFlash = it },
                         modifier = Modifier.fillMaxSize()
                     )
                     // Where to hold the barcode; the whole picture is read
@@ -139,7 +148,7 @@ fun BarcodeScreen(
                             .fillMaxHeight(0.4f)
                             .border(2.dp, AppColors.Primary, AppShapes.CardSmall)
                     )
-                    MbIconButton(
+                    if (hasFlash) MbIconButton(
                         icon = if (torchOn) Ph.Flashlight.regular else Ph.Flashlight.light,
                         contentDescription = "Flash",
                         onClick = { torchOn = !torchOn },
@@ -202,25 +211,29 @@ fun BarcodeScreen(
         }
 
         if (uiState.notFound == null) {
-            MbTextField(
-                value = uiState.typed,
-                onValueChange = viewModel::onTyped,
-                label = "Or type the number under the barcode",
-                errorText = uiState.error,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { viewModel.findTyped() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = AppSpacing.md)
-            )
-            MbButton(
-                text = "Find food",
-                enabled = uiState.typed.isNotBlank() && !uiState.isLooking,
-                onClick = viewModel::findTyped,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp)
-            )
+            // Taller than what the keyboard leaves on a phone held sideways: then it scrolls, to the field
+            // in use and on to the button
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                MbTextField(
+                    value = uiState.typed,
+                    onValueChange = viewModel::onTyped,
+                    label = "Or type the number under the barcode",
+                    errorText = uiState.error,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { viewModel.findTyped() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = AppSpacing.md)
+                )
+                MbButton(
+                    text = "Find food",
+                    enabled = uiState.typed.isNotBlank() && !uiState.isLooking,
+                    onClick = viewModel::findTyped,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                )
+            }
         } else {
             Box(modifier = Modifier.padding(bottom = 12.dp))
         }

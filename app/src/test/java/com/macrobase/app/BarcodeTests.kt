@@ -1,5 +1,11 @@
 package com.macrobase.app
 
+import com.macrobase.app.domain.model.scanner.NutritionLabelDraft
+import com.macrobase.app.feature.barcode.BarcodeAnalyzer
+import java.nio.ByteBuffer
+import java.lang.reflect.Proxy
+import androidx.camera.core.ImageInfo
+import androidx.camera.core.ImageProxy
 import androidx.lifecycle.SavedStateHandle
 import androidx.room.Room
 import com.google.zxing.BarcodeFormat
@@ -364,6 +370,83 @@ class BarcodeViewModelTests {
         assertEquals(BarcodePanel.ASK_FOR_CAMERA, barcodePanel(BarcodeUiState(), hasPermission = false, cameraFailed = false))
         assertEquals(BarcodePanel.NO_CAMERA, barcodePanel(BarcodeUiState(), hasPermission = true, cameraFailed = true))
         assertEquals(BarcodePanel.CAMERA, barcodePanel(BarcodeUiState(), hasPermission = true, cameraFailed = false))
+    }
+}
+
+/** Each camera picture, as CameraX hands it over. */
+class BarcodeAnalyzerTests {
+
+    private var closed = 0
+
+    /** A picture of a barcode whose sensor is turned by [rotation], with padded lines. */
+    private fun picture(rotation: Int, upright: Boolean): ImageProxy {
+        val bars = MultiFormatWriter().encode("4006381333931", BarcodeFormat.EAN_13, 400, 160)
+        // The bars run across the lines, or down them when the sensor lies on its side
+        val (width, height) = if (upright) 640 to 360 else 360 to 640
+        val stride = width + 24
+        val grey = ByteArray(stride * height) { 200.toByte() }
+        for (y in 0 until bars.height) for (x in 0 until bars.width) {
+            val value = if (bars[x, y]) 20 else 235.toByte()
+            if (upright) grey[(y + 100) * stride + x + 120] = value else grey[(x + 120) * stride + y + 100] = value
+        }
+        fun <T> fake(type: Class<T>, answers: Map<String, Any?>): T = type.cast(
+            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ -> if (method.name == "close") { closed++; null } else answers.getValue(method.name) }
+        )
+        val plane = fake(ImageProxy.PlaneProxy::class.java, mapOf("getBuffer" to ByteBuffer.wrap(grey), "getRowStride" to stride, "getPixelStride" to 1))
+        val info = fake(ImageInfo::class.java, mapOf("getRotationDegrees" to rotation))
+        return fake(ImageProxy::class.java, mapOf("getPlanes" to arrayOf(plane), "getImageInfo" to info, "getWidth" to width, "getHeight" to height))
+    }
+
+    @Test
+    fun aBarcodeIsReadHoweverItLiesWithinTwoPictures() {
+        for ((rotation, upright) in listOf(0 to true, 0 to false, 90 to true, 90 to false, 180 to true, 270 to false)) {
+            val found = mutableListOf<String>()
+            val analyzer = BarcodeAnalyzer { found += it }
+            repeat(2) { analyzer.analyze(picture(rotation, upright)) }
+            assertEquals("turned $rotation, upright $upright", listOf("4006381333931"), found)
+        }
+        assertEquals("every picture is given back", 12, closed)
+    }
+
+    @Test
+    fun nothingIsReadAfterAFindOrWhilePausedUntilItIsAskedAgain() {
+        val found = mutableListOf<String>()
+        val analyzer = BarcodeAnalyzer { found += it }
+        analyzer.pause()
+        repeat(2) { analyzer.analyze(picture(0, upright = true)) }
+        assertTrue(found.isEmpty())
+        analyzer.resume()
+        repeat(4) { analyzer.analyze(picture(0, upright = true)) }
+        assertEquals(1, found.size)
+        analyzer.resume()
+        repeat(2) { analyzer.analyze(picture(0, upright = true)) }
+        assertEquals(2, found.size)
+    }
+}
+
+/** What hands the number on, which the tests of each part would not miss. */
+class BarcodeWiringTests {
+
+    private fun source(path: String): String =
+        listOf(File("src/main/java/com/macrobase/app/$path"), File("app/src/main/java/com/macrobase/app/$path"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+
+    @Test
+    fun theFormIsOpenedWithTheNumberAndSavesTheOneInItsField() {
+        assertTrue(source("core/navigation/NavGraph.kt").contains("if (barcodeArg != null) viewModel.startWithBarcode(barcodeArg)"))
+        assertTrue(source("feature/customfoods/CustomFoodsScreen.kt").contains("barcode = Barcode.digitsOf(form.barcode),"))
+    }
+
+    @Test
+    fun aLabelScannedIntoTheFormLeavesItsNumber() {
+        assertEquals("4006381333931", CustomFoodForm(barcode = "4006381333931").withDraft(NutritionLabelDraft()).barcode)
+    }
+
+    @Test
+    fun theLightAndTheReadingStopWhenTheScreenIsLeft() {
+        val screen = source("feature/barcode/BarcodeScreen.kt")
+        assertTrue(screen.contains("isInUse = false\n            torchOn = false"))
+        assertTrue(screen.contains("reads = uiState.cameraReads && isInUse,"))
     }
 }
 

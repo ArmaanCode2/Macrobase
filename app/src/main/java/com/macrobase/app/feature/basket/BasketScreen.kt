@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.basket
 
+import androidx.activity.compose.BackHandler
 import com.macrobase.app.core.navigation.rememberBarIsShown
 import com.macrobase.app.core.navigation.keyboardBarInset
 import androidx.compose.foundation.layout.imePadding
@@ -154,6 +155,10 @@ fun BasketScreen(
     val revealedItemId by viewModel.revealedItemId.collectAsState()
     val invalidQuantityIds by viewModel.invalidQuantityIds.collectAsState()
     val isSubmitting by viewModel.isSubmitting.collectAsState()
+    // While the foods are being logged, Back closes this screen itself, as Food Detail's does. The save
+    // goes Home when it is done, and a back swipe still under the finger then would leave the NavHost
+    // showing half of each screen
+    BackHandler(enabled = isSubmitting, onBack = onNavigateBack)
     val submitError by viewModel.submitError.collectAsState()
     val clearRequest by viewModel.pendingClear.request.collectAsState()
     val messages = LocalMbMessages.current

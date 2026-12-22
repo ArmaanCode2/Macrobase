@@ -20,6 +20,7 @@ MacroBase is built on a **100% Offline, Privacy-First Architecture**.
 | **Recipes & Ingredients (with a cooked weight, if given)** | Recipe Manager | Composite meal tracking | `macrobase_user.db` | **NO** | User can edit or delete recipes |
 | **Body Weight Records** | Biometric | Weight trend tracking & graphing | `macrobase_user.db` | **NO** | User can edit or delete any weight entry |
 | **Hydration Logs** | Hydration | Daily water goal tracking | `macrobase_user.db` | **NO** | User can edit or delete water records |
+| **Food Basket (foods waiting to be logged)** | Food Diary | Keeping what was picked when the app is closed | `files/basket.json` | **NO** (not in a backup either) | User can log, remove or clear the items |
 | **Daily Calorie & Macro Goals** | Targets | Adherence scoring & dashboard bars | DataStore (`goals`) | **NO** | User can update at any time |
 | **Profile (First Name, Last Name, Height, Time Zone)** | Profile | Serving & unit display | DataStore (`prefs`) | **NO** | User can clear or update profile fields |
 | **Unit System Preference (Metric/Imperial)** | Preferences | Unit formatting | DataStore (`prefs`) | **NO** | User can toggle units freely |
@@ -40,4 +41,4 @@ MacroBase is built on a **100% Offline, Privacy-First Architecture**.
 
 ## 4. Android System Backup Exclusions
 
-In accordance with Android Auto Backup best practices, `data_extraction_rules.xml` and `backup_rules.xml` explicitly exclude the local immutable database (`built_in_foods.db`) from cloud backups to conserve user Google Drive quota.
+In accordance with Android Auto Backup best practices, `data_extraction_rules.xml` and `backup_rules.xml` keep every file, database and setting out of Google's cloud backup (BUG-018). A direct transfer to a new phone (Android 9 and later) copies the user's data and leaves out the bundled catalogs.

@@ -76,7 +76,7 @@ Material 3 components (dialogs, date pickers, text fields) get a Jura typography
 
 - Corners: panels 20 dp, small panels and tiles 16 dp, rows 18 dp, inputs 14 dp, calendar cells 10 dp, sheet tops 28 dp. Buttons, chips, the bar, the capsule, the "+" and avatars are fully round.
 - Screen side margin 16 dp. Gap between Home sections 22 dp. Panel padding 16 dp. Gap between list rows 8 dp.
-- Touch targets at least 44 dp. Icon buttons are 40-46 dp, bar items 48 dp tall, the "+" is 60 dp.
+- Touch targets are at least 48 dp, also around a control drawn smaller. Icon buttons are drawn at 36-46 dp, bar items 48 dp tall, the "+" is 60 dp.
 - A bar pinned at the bottom (Food Detail, Basket, Profile's Save) is measured, and the content above it leaves that much room, so a larger font never hides the last row. Profile pins Save only while at least 200 dp of form stay visible.
 
 ## 5. Shell and navigation
@@ -94,7 +94,7 @@ Material 3 components (dialogs, date pickers, text fields) get a Jura typography
 - **Pushed screens** (Search, Food Detail, Basket, forms, Quick calories, Scan barcode, Water, Weight) and the scanner have no dock.
 - **App icon shortcuts:** "Search foods", "Scan label" and "Log water", for today and the meal of the time. They open over the screen in use. Logging then comes back to a form or an entry that was left half done, not past it.
 - **Keyboard:** the window is resized (`adjustResize`), and each screen makes room for the keyboard once, with `imePadding` on the area that holds its fields. A pinned bar rides on the keyboard while a field keeps at least 96 dp over it (`KeyboardRoom.kt`); on a phone held sideways the bar waits until the keyboard closes. Dialogs and sheets are windows of their own.
-- **Back swipe** (Android 14+): the screen follows the finger and fades, and the one under it comes in. A form with unsaved changes asks first, so it shows no preview; nor do Stats, Rank and Profile, whose Back keeps the tab.
+- **Back swipe** (Android 14+): the screen follows the finger and fades evenly, and the one under it comes in. A custom food or recipe form with unsaved changes asks first, so it shows no preview; nor do Stats, Rank and Profile, whose Back keeps the tab.
 
 ## 6. Home, top to bottom
 
@@ -115,7 +115,7 @@ Material 3 components (dialogs, date pickers, text fields) get a Jura typography
    - Deleting a row hides it and shows "Entry deleted" with "Undo". A meal deleted from its card, a water log and a weigh-in work the same way. The entry is deleted for good only when that message leaves, another entry is deleted, the day changes or Home is left. Until then the diary still holds it.
 6. **Trackers:** two compact cards. Water has its icon and "+250 mL" ("+8 oz" in imperial); Weight has its icon and "Log weight".
 
-Below the last meal, "Done logging this day" marks a day as finished; averages can then leave out the others. When a backup is old and there is something to lose, a quiet card offers to make one or be reminded later.
+Below the last meal, "Done logging this day" marks a day as finished; averages can then leave out the others. When the last backup is old, or none was ever made, and there is something to lose, a quiet card above the calories panel offers to make one or be reminded later.
 
 Until a target or profile is saved, a card under the header says which calorie target is in use and opens Profile.
 
@@ -159,7 +159,7 @@ Home is a lazy list: only the rows on screen are built.
 - Swipe rows snap open or closed in 260 ms. Sheets slide up in 340 ms and down in 180 ms, also when one of their own buttons closes them.
 - Stats views cross-fade: 220 ms in, 140 ms out.
 - Aura: layer A moves on a 34 x 21 dp ellipse every 14.4 s and stretches over 6.4 s. Layer B moves on a 64 x 32 dp ellipse every 22.4 s, stretches over 4.4 s and pulses over 5.6 s.
-- Small moments, each once for what happened and never for opening a screen: a day marked done (the calorie bar and the row that was tapped glow), the first food that takes today's calories on target (the bar glows), and a new rank (its picture glows). One pulse of about 600 ms, one vibration and one line, which never replaces an Undo. After a restore they stay quiet for the day.
+- Small moments, each once for what happened and never for opening a screen: a day marked done (the calorie bar and the row that was tapped glow), the first food that takes today's calories on target (the bar glows), and a new rank (its picture glows). One pulse of about 600 ms, one vibration and one line, which never replaces an Undo. After a restore the target and the rank stay quiet for the day.
 - Reduced motion: no glow, only the vibration and the line. When the system animator scale is 0, everything shows its final state, and the aura stays still with layer B hidden.
 - Vibration follows the phone's touch-vibration setting:
   - a clock tick on switching to another tab or view;
@@ -175,7 +175,7 @@ Phosphor Icons 2.1.1 (MIT), converted to vector drawables named `res/drawable/ic
 
 - Text contrast is at least 4.5:1, including the greeting over the brightest moment of the aura. Primary button text on its gradient is 7:1 or better.
 - A button or chip drawn smaller than 48 x 48 dp is still touched on at least that much.
-- Text up to twice its size is never cut: a fixed height around a line of text is a least height.
+- With text up to twice its size, buttons and chips grow instead of cutting their words: a height around a line of text is a least height. The meal and day table shortens a label that does not fit.
 - Every icon-only control has a label. Examples: "Add food to Breakfast", "Breakfast nutrition", "Daily summary", "Scan nutrition label", "Basket, N items", "Previous day", "Next day", "Choose a day", and the tab names.
 - Macro rings read as "Protein: 27 of 125 g", and the calories as "776 of 2,000 kcal".
 - Swipe rows offer Copy and Delete in the actions menu, as a screen reader cannot swipe them open.
@@ -223,9 +223,9 @@ Weight figures:
 
 ## 14. Adding food
 
-- **Search, empty:** up to 6 usuals first (the foods and recipes logged most in the last 60 days, at least twice), then the recent ones. A food opens with the serving and amount it was last logged with; another serving starts at 1 again.
+- **Search, empty:** up to 6 usuals first (the foods and recipes logged most in the last 60 days, at least twice), then your custom foods, then the recent ones. A food opens with the serving and amount it was last logged with; another serving starts at 1 again.
 - **Quick calories:** calories, then a name and macros if known. A blank macro says it is saved as 0 g. It goes through the basket like any food, and logging says the meal and day.
-- **Scan barcode:** the camera's picture in a rounded panel with a frame to hold the barcode in, a flash button, and a field for the number below. Without a camera, or without its permission, the panel says so and the field still works. A wrong check digit is named. A number no food has offers "Scan the label", "Create food" and "Try another barcode"; the new food keeps the number.
+- **Scan barcode:** the camera's picture in a rounded panel with a frame to hold the barcode in, a flash button when the camera has one, and a field for the number below. Without a camera, or without its permission, the panel says so and the field still works. A wrong check digit is named. A number no food has offers "Scan the label", "Create food" and "Try another barcode"; the new food keeps the number.
 - **Recipe:** "Servings" and "Grams" chips in its log sheet once the recipe has a cooked weight. Changing between them starts at one serving.
 - **Profile, Maintenance calories:** an estimate from the last 28 days, what it is based on, and "Use this", which only fills the field. Without one, what is missing ("Log 6 more days for your own estimate").
 

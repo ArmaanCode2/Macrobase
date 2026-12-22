@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.preferences
 
+import com.macrobase.app.feature.weight.WEIGHT_PACE_MIN_SPAN_DAYS
+import java.time.temporal.ChronoUnit
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.macrobase.app.core.designsystem.AppColors
@@ -72,7 +74,12 @@ internal fun maintenanceEstimate(intake: IntakeDays, weighIns: List<WeightEntry>
     val days = statsCountedDays(inWindow, intake.finished.takeIf { finishedOnly })
     if (days.size < MAINTENANCE_MIN_DAYS) return MaintenanceEstimate.NeedsDays(MAINTENANCE_MIN_DAYS - days.size, finishedOnly)
 
-    if (weighIns.filter { it.date in start..end }.distinctBy { it.date }.size < MAINTENANCE_MIN_WEIGH_INS) return MaintenanceEstimate.NeedsWeighIns
+    // Three in a row say nothing of these weeks either: without a week between the first and the last,
+    // the pace would again be the one of the months before
+    val weighedDays = weighIns.map { it.date }.filter { it in start..end }.distinct()
+    if (weighedDays.size < MAINTENANCE_MIN_WEIGH_INS || ChronoUnit.DAYS.between(weighedDays.min(), weighedDays.max()) < WEIGHT_PACE_MIN_SPAN_DAYS) {
+        return MaintenanceEstimate.NeedsWeighIns
+    }
     val pace = weeklyPaceKg(weightTrend(weighIns.filter { !it.date.isAfter(end) }), end) ?: return MaintenanceEstimate.NeedsWeighIns
     if (pace.isUnclear) return MaintenanceEstimate.UnclearWeight
 

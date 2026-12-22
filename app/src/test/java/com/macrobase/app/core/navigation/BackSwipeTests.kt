@@ -47,7 +47,7 @@ class BackSwipeTests {
         assertEquals("home", nav.currentDestination!!.route)
     }
 
-    // The six handlers of the app sit on this dispatcher: the one enabled last gets the swipe, and a
+    // The app's handlers sit on this dispatcher: the one enabled last gets the swipe, and a
     // handler that is off, as Food Detail's is while nothing is saved, lets the NavHost's preview through
     @Test
     fun aHandlerThatIsOffLeavesTheSwipeToTheOneUnderIt() {
@@ -86,15 +86,28 @@ class BackSwipeWiringTests {
     }
 
     @Test
+    fun theSwipeHasAMotionOfItsOwnThatNeverEmptiesTheScreen() {
+        val graph = file("src/main/java/com/macrobase/app/core/navigation/NavGraph.kt").readText().replace("\r\n", "\n")
+        assertTrue(graph.contains("navController.isBackSwipe(initialState) -> swipeEnter"))
+        assertTrue(graph.contains("popExitTransition = { if (navController.isBackSwipe(initialState)) swipeLeave else leave }"))
+        // The one being left fades over the whole way, and the other is on its way in long before it is gone
+        assertTrue(graph.contains("fadeOut(tween(240, easing = LinearEasing))"))
+        assertTrue(graph.contains("fadeIn(tween(180, delayMillis = 60, easing = LinearEasing))"))
+    }
+
+    @Test
     fun everyHandlerButTheScannersCardIsOnOnlyWhenNeeded() {
         val handlers = file("src/main/java/com/macrobase/app").walkTopDown().filter { it.extension == "kt" }.flatMap { source ->
             Regex("""(?m)^\s*BackHandler\([^\n]*""").findAll(source.readText()).map { source.name to it.value.trim() }
         }.toList()
 
-        assertEquals(6, handlers.size)
+        assertEquals(8, handlers.size)
         // The card over the scanner is only there while it asks something, and then Back answers it
         assertEquals(listOf("NutritionLabelScannerScreen.kt" to "BackHandler(onBack = onBack)"), handlers.filterNot { it.second.contains("enabled = ") })
+        // A save that closes its screen, with a back swipe under the finger, would leave the NavHost between the two
         assertTrue(handlers.contains("FoodDetailScreen.kt" to "BackHandler(enabled = uiState.isSaving, onBack = onNavigateBack)"))
+        assertTrue(handlers.contains("BasketScreen.kt" to "BackHandler(enabled = isSubmitting, onBack = onNavigateBack)"))
+        assertTrue(handlers.contains("QuickCaloriesScreen.kt" to "BackHandler(enabled = uiState.isSaving, onBack = onDone)"))
         // Nothing takes the old key or method, which the system no longer calls
         for (source in file("src/main/java/com/macrobase/app").walkTopDown().filter { it.extension == "kt" }) {
             assertFalse(source.name, source.readText().contains("override fun onBackPressed"))

@@ -18,7 +18,8 @@ class AppSizeTests {
 
     @Test
     fun onlyThePhoneProcessorsAreInTheReleaseAndTheFastApp() {
-        assertTrue(buildType("release").contains("ndk { abiFilters += listOf(\"arm64-v8a\", \"armeabi-v7a\") }"))
+        // A line of its own, so one that is commented out does not count
+        assertTrue(buildType("release").lines().any { it.trim() == "ndk { abiFilters += listOf(\"arm64-v8a\", \"armeabi-v7a\") }" })
         assertTrue("fast copies release", buildType("create(\"fast\")").contains("initWith(getByName(\"release\"))"))
         assertFalse("emulators need theirs", buildType("debug").contains("abiFilters"))
         assertEquals(1, Regex("abiFilters").findAll(build).count())

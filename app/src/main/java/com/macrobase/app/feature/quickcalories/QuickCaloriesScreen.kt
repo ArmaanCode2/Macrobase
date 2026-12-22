@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.quickcalories
 
+import androidx.activity.compose.BackHandler
 import com.macrobase.app.core.navigation.rememberBarIsShown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,8 @@ fun QuickCaloriesScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    // While it is being logged, Back closes this screen itself: see the Basket's
+    BackHandler(enabled = uiState.isSaving, onBack = onDone)
     val form = uiState.form
     val messages = LocalMbMessages.current
     val haptics = rememberMbHaptics()

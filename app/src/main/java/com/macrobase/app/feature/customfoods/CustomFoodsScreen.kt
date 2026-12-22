@@ -443,7 +443,8 @@ fun CustomFoodsScreen(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                // The search field above it opens the keyboard: the last foods scroll clear of it
+                modifier = Modifier.fillMaxSize().imePadding(),
                 contentPadding = PaddingValues(
                     start = AppSpacing.screenMargin,
                     end = AppSpacing.screenMargin,

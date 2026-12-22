@@ -37,12 +37,15 @@ internal fun BarcodeCamera(
     torchOn: Boolean,
     onFound: (String) -> Unit,
     onUnavailable: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The camera runs; whether it has a flash. */
+    onOpened: (hasFlash: Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val found by rememberUpdatedState(onFound)
     val unavailable by rememberUpdatedState(onUnavailable)
+    val opened by rememberUpdatedState(onOpened)
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val analyzer = remember { BarcodeAnalyzer { digits -> mainExecutor.execute { found(digits) } } }
     val previewView = remember {
@@ -55,7 +58,7 @@ internal fun BarcodeCamera(
     }
     var camera by remember { mutableStateOf<Camera?>(null) }
 
-    LaunchedEffect(reads) { if (reads) analyzer.resume() }
+    LaunchedEffect(reads) { if (reads) analyzer.resume() else analyzer.pause() }
     LaunchedEffect(torchOn, camera) { camera?.cameraControl?.enableTorch(torchOn) }
 
     DisposableEffect(lifecycleOwner) {
@@ -75,12 +78,13 @@ internal fun BarcodeCamera(
         opening.addListener({
             if (left) return@addListener
             try {
-                val opened = opening.get()
-                provider = opened
+                val cameras = opening.get()
+                provider = cameras
                 preview.setSurfaceProvider(previewView.surfaceProvider)
                 analysis.setAnalyzer(pictures, analyzer)
-                opened.unbindAll()
-                camera = opened.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                cameras.unbindAll()
+                camera = cameras.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                    .also { opened(it.cameraInfo.hasFlashUnit()) }
             } catch (e: Exception) {
                 Log.w("BarcodeCamera", "The camera could not start: ${e.message}", e)
                 unavailable()

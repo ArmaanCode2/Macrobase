@@ -27,12 +27,12 @@ Most nutrition tracking apps rely on cloud services, subscriptions, and telemetr
 
 ## Key Features
 
-- **Daily dashboard**: calories against your target and protein, carbs and fat in rings, over six meals (Breakfast, Lunch, Dinner, AM Snack, PM Snack, Late Snack). A sheet adds the day's fiber, sugar, sodium, saturated and trans fat, cholesterol, potassium, calcium and iron. A day can be marked "Done logging".
+- **Daily dashboard**: calories against your target and protein, carbs and fat in rings, over six meals (Breakfast, Lunch, Dinner, AM Snack, PM Snack, Late Snack). A sheet adds the day's fiber, sugar, sodium, potassium, calcium and iron. A day can be marked "Done logging".
 - **Fast offline search**: the built-in Indian catalog, packaged products sold in India (Open Food Facts), your own foods and your recipes. Word starts in any order, other spellings and Hindi names, everyday foods first. The foods you log most wait at the top, and a food opens with the portion you logged last.
 - **Barcode search**: the camera reads a product's barcode, or you type its number. Your own foods come first, then the packaged products. A number no food has can be saved with a new food.
 - **Nutrition label scanner**: reads a photographed label with ML Kit Text Recognition, on the phone.
 - **Quick calories**: a number, with macros if you know them, when there is no food to pick.
-- **Food basket**: new foods wait here until you log them, also when the app is closed (`PersistentBasketRepository`). Amounts, servings, meal and day can be changed for one item or all of them.
+- **Food basket**: new foods wait here until you log them, also when the app is closed (`PersistentBasketRepository`). Change an item's amount or serving in place, and the meal and day for all of them at once.
 - **Diary editing**: change an entry's amount, serving, meal or day; copy or move a meal; undo a delete. An entry keeps the values it was logged with, whatever happens to the food later.
 - **Your own foods and recipes**: foods with their own portion names, and recipes that work out their nutrition per serving. A recipe weighed once cooked can be logged by grams.
 - **Water and weight**: water by quick amounts or any amount you type; weight with a trend, a pace and a goal line.
@@ -142,8 +142,9 @@ MacroBase has no internet permission, and a build that asks for one fails. It do
 
 The source code is under the [MIT License](LICENSE).
 
-The MIT License covers the code only. What the app ships with it keeps its own terms, listed in `app/src/main/assets/licenses`:
+The MIT License covers the code only. What comes with it keeps its own terms; `app/src/main/assets/licenses` has those of the food data, the font, the icons and ZXing:
 
 - The packaged products (`branded_foods.db` and `tools/catalog/branded/`) come from Open Food Facts and are under the Open Database License (ODbL).
-- The other food data comes from the Indian Nutrient Databank, USDA FoodData Central and the UK's CoFID, each under its own terms (`Food-data-sources.txt`).
-- The Jura font is under the SIL Open Font License, the Phosphor icons under MIT, and ZXing under the Apache License 2.0.
+- The other food data comes from USDA FoodData Central (public domain), the UK's CoFID (Open Government Licence) and the Indian Nutrient Databank, which its authors published without a licence; it is used here with credit. `Food-data-sources.txt` has the details. This also holds for the CSV files in `tools/catalog/` and `macrobase_indian_foods_canonical.csv`.
+- The Jura font is under the SIL Open Font License, the Phosphor icons under MIT, and ZXing under the Apache License 2.0. The other libraries (AndroidX, Koin, ML Kit) keep their own licenses.
+- The rank pictures and the app's logo are not code, so the MIT License does not cover them.

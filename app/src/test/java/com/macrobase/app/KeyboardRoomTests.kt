@@ -224,7 +224,8 @@ class KeyboardWiringTests {
             "feature/customfoods/CustomFoodsScreen.kt", "feature/recipes/RecipesScreen.kt", "feature/preferences/PreferencesScreen.kt",
             "feature/quickcalories/QuickCaloriesScreen.kt", "feature/barcode/BarcodeScreen.kt"
         )
-        for (path in screens) assertEquals(path, 1, Regex("""\.imePadding\(\)""").findAll(source(path)).count())
+        // The Foods file has two screens: the list under its search field, and the food form
+        for (path in screens) assertEquals(path, if (path.endsWith("CustomFoodsScreen.kt")) 2 else 1, Regex("""\.imePadding\(\)""").findAll(source(path)).count())
         // Their fields in a dialog or a sheet are in a window of its own, which the system keeps above the keyboard
         for (path in listOf("feature/water/WaterScreen.kt", "feature/weight/WeightScreen.kt", "core/designsystem/components/MbDialog.kt", "core/designsystem/components/MbSheet.kt", "core/designsystem/components/MbControls.kt")) {
             assertFalse(path, source(path).contains("imePadding"))

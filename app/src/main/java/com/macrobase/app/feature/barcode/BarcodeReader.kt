@@ -26,7 +26,7 @@ internal class BarcodeReader {
         )
     }
 
-    /** The digits of a barcode in [source], held upright or sideways, or null when none is readable. */
+    /** The digits of a barcode in [source] whose bars run across its lines, or null when none is readable. */
     fun read(source: LuminanceSource): String? = decode(source)
 
     private fun decode(source: LuminanceSource): String? = try {
@@ -51,7 +51,8 @@ internal class BarcodeReader {
 
 /**
  * Reads each camera picture for a barcode and hands over the first one found; after that, nothing
- * until [resume]. Runs on the camera's own background thread, one picture at a time.
+ * until [resume]. Every other picture is read a quarter turned, for a code printed up the side of a
+ * bottle. Runs on the camera's own background thread, one picture at a time.
  */
 internal class BarcodeAnalyzer(private val onFound: (String) -> Unit) : ImageAnalysis.Analyzer {
     private val reader = BarcodeReader()
@@ -59,8 +60,15 @@ internal class BarcodeAnalyzer(private val onFound: (String) -> Unit) : ImageAna
     @Volatile
     private var paused = false
 
+    /** The next picture is read a quarter turned from how the phone is held. */
+    private var acrossNext = false
+
     fun resume() {
         paused = false
+    }
+
+    fun pause() {
+        paused = true
     }
 
     override fun analyze(image: ImageProxy) {
@@ -69,7 +77,9 @@ internal class BarcodeAnalyzer(private val onFound: (String) -> Unit) : ImageAna
             val plane = frame.planes.firstOrNull() ?: return
             val grey = ByteArray(plane.buffer.remaining()).also { plane.buffer.get(it) }
             val turn = frame.imageInfo.rotationDegrees
-            val found = reader.read(grey, plane.rowStride, frame.width, frame.height, sideways = turn == 90 || turn == 270) ?: return
+            val sideways = (turn == 90 || turn == 270) != acrossNext
+            acrossNext = !acrossNext
+            val found = reader.read(grey, plane.rowStride, frame.width, frame.height, sideways) ?: return
             paused = true
             onFound(found)
         }

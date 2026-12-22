@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.slideOutHorizontally
 import com.macrobase.app.feature.barcode.BarcodeScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -149,16 +150,16 @@ fun NavGraph(
     // The camera preview is a SurfaceView, which cannot follow a slide on older Android versions
     val scannerEnter = remember { fadeIn(tween(280, easing = MbMotion.Ease)) }
     val leave = remember { fadeOut(snap()) }
-    // A back swipe (Android 14 and later) moves the two screens with the finger: the one being left
-    // follows it and fades first, then the one under it comes in, so here too they are never read
-    // through each other. Hidden at once, it would leave an empty screen under the finger
+    // A back swipe (Android 14 and later) moves the two screens with the finger, evenly: the one being
+    // left follows it and fades, and the one under it comes in from a quarter of the way. Hidden at
+    // once, as for a tap, it would leave an empty screen under a finger that moves slowly
     val swipeLeave = remember(density) {
         val shift = with(density) { 28.dp.roundToPx() }
-        fadeOut(tween(90, easing = MbMotion.Ease)) + slideOutHorizontally(tween(240, easing = MbMotion.Ease)) { shift }
+        fadeOut(tween(240, easing = LinearEasing)) + slideOutHorizontally(tween(240, easing = LinearEasing)) { shift }
     }
     val swipeEnter = remember(density) {
         val shift = with(density) { 20.dp.roundToPx() }
-        fadeIn(tween(130, delayMillis = 60, easing = MbMotion.Ease)) + slideInHorizontally(tween(240, easing = MbMotion.Ease)) { -shift }
+        fadeIn(tween(180, delayMillis = 60, easing = LinearEasing)) + slideInHorizontally(tween(240, easing = LinearEasing)) { -shift }
     }
 
     NavHost(

@@ -155,6 +155,9 @@ class MaintenanceEstimateRuleTests {
         assertEquals(MaintenanceEstimate.NeedsWeighIns, estimate(daysOf(2000.0), before + weighIn(16, 81.9) + weighIn(2, 81.9)))
         assertEquals("Two equal weigh-ins are not yet a steady weight", MaintenanceEstimate.NeedsWeighIns, estimate(daysOf(2000.0), listOf(weighIn(16, 81.9), weighIn(2, 81.9))))
         assertEquals("It needs 3 weigh-ins from the last 28 days, over a week or more.", maintenanceEstimateBasis(MaintenanceEstimate.NeedsWeighIns, isImperial = false))
+        // Weighed daily only since three days ago, after a loss months before: still nothing about these weeks
+        val since = listOf(weighIn(70, 80.0), weighIn(63, 79.3), weighIn(56, 78.6), weighIn(3, 77.8), weighIn(2, 77.8), weighIn(1, 77.8))
+        assertEquals(MaintenanceEstimate.NeedsWeighIns, estimate(daysOf(2000.0), since))
         // With three, these days speak for themselves
         assertEquals(2000, ready(estimate(daysOf(2000.0), before + weighIn(23, 81.9) + weighIn(16, 81.9) + weighIn(2, 81.9))).kcal)
     }

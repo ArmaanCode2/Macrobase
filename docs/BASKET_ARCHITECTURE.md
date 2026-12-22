@@ -62,5 +62,5 @@ Recipes are treated as composite entities but are logged as a single atomic `Bas
 ```
 
 ### New Food Logging vs. Diary Entry Edit Mode
-- **New Food Logging Mode**: Food selected from search, catalog, or scanner has `entryId == null`. Tapping "Add to Basket" stages the item in `InMemoryBasketRepository`. The item can be bulk-edited or cancelled before atomic commit.
+- **New Food Logging Mode**: Food selected from search, catalog, or scanner has `entryId == null`. Tapping "Add to Basket" stages the item in `PersistentBasketRepository`. The item can be bulk-edited or cancelled before atomic commit.
 - **Diary Entry Edit Mode**: Existing diary entry clicked from the home dashboard has `entryId > 0`. Bypasses the basket completely and updates the existing entry directly in `DiaryRepositoryImpl`.
