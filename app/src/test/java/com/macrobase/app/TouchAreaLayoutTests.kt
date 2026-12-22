@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.dashboard.TrackerCard
+import androidx.compose.foundation.layout.Arrangement
 import java.lang.reflect.Proxy
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.font.ResourceFont
@@ -248,6 +250,20 @@ class TouchAreaLayoutTests {
     }
 
     // At the usual text size the actions are as wide as they were; larger text widens them, up to a limit
+    // Home puts its two cards side by side in what a 360 dp phone leaves between the margins
+    @Test
+    fun homesTrackerButtonsShowAllTheirWordsAtEveryTextSize() {
+        for (scale in listOf(1f, 1.15f, 1.5f, 2f)) {
+            open(fontScale = scale) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TrackerCard(Ph.Drop, "Water tracker", {}, "+250 mL", {}, Modifier.weight(1f))
+                    TrackerCard(Ph.Scales, "Weight tracker", {}, "Log weight", {}, Modifier.weight(1f))
+                }
+            }
+            for (label in listOf("+250 mL", "Log weight")) assertTrue("$label at $scale", showsAllItsWords(textLayout(label)))
+        }
+    }
+
     @Test
     fun theActionsBehindARowWidenWithTheText() {
         assertEquals(140.dp, swipeActionsWidth(140.dp, fontScale = 1f))

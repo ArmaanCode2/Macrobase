@@ -445,7 +445,7 @@ internal fun basketOpening(isCurrent: Boolean, isOnBackStack: Boolean, formOverI
 fun NavHostController.openBasket() {
     val isCurrent = currentDestination?.route == Screen.Basket.route
     val isOnBackStack = runCatching { getBackStackEntry(Screen.Basket.route) }.isSuccess
-    val formOverIt = formOverBasket(openRoutes())
+    val formOverIt = formOverBasket()
     when (basketOpening(isCurrent, isOnBackStack, formOverIt)) {
         BasketOpening.STAY -> Unit
         BasketOpening.RETURN -> popBackStack(Screen.Basket.route, inclusive = false)

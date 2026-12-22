@@ -178,7 +178,9 @@ class SmallMomentStoreTests {
         val notice = NoticeRankUpUseCase(prefs)
         notice(profile(low))
 
-        prefs.forgetSeenRank()
+        prefs.settleMomentsAfterRestore()
+        // Nor is a restored day that is on target one that was just reached
+        assertFalse(prefs.markTargetReached(MOMENT_DAY))
         assertNull(notice(profile(low)))
         assertNull(notice(profile(high)))
 
@@ -191,7 +193,7 @@ class SmallMomentStoreTests {
     fun noneOfItCountsAsASavedProfile() = runBlocking {
         prefs.markTargetReached(MOMENT_DAY)
         NoticeRankUpUseCase(prefs)(profile(low))
-        prefs.forgetSeenRank()
+        prefs.settleMomentsAfterRestore()
 
         assertFalse(prefs.hasSavedPreferences())
     }
@@ -301,7 +303,19 @@ class SmallMomentWiringTests {
         // The tap's own vibration, not a second one
         assertEquals(1, Regex("""haptics\.confirm\(\)""").findAll(done).count())
         assertTrue(done.contains("messages.show(DAY_DONE_MESSAGE)"))
-        assertTrue(done.contains("if (!stillScreen) launch { glow.pulse() }"))
+        // The calorie bar, and the row that was tapped, which is on screen when the bar is not
+        assertTrue(done.contains("if (!stillScreen) {\n                launch { glow.pulse() }\n                launch { doneGlow.pulse() }\n            }"))
+        assertEquals(1, Regex("""\.mbGlow\(doneGlow, """).findAll(home).count())
+    }
+
+    // What starts each moment: without these lines nothing would ever be felt or read out
+    @Test
+    fun theScreensHandInWhatTheyShow() {
+        assertTrue(source("feature/dashboard/HomeScreen.kt").contains("LaunchedEffect(viewModel, day) { viewModel.onDayShown(day) }"))
+        val rank = source("feature/rank/RankScreen.kt")
+        assertTrue(rank.contains("if (!uiState.isLoading) viewModel.onRankShown(profile)"))
+        assertTrue(rank.contains("viewModel.rankUps.collect { tier ->"))
+        assertTrue(source("core/designsystem/components/MbMessage.kt").contains("messages.notShown.collect { text -> view.announceForAccessibility(text) }"))
     }
 
     @Test
@@ -312,10 +326,10 @@ class SmallMomentWiringTests {
     }
 
     @Test
-    fun aRestoreForgetsTheRankSeen() {
+    fun aRestoreSettlesTheMomentsAfterTheGoalsAndTheProfile() {
         val restore = source("data/repository/PortabilityRepositoryImpl.kt")
         // Both ways to restore
-        assertEquals(2, Regex("""preferencesRepository\.forgetSeenRank\(\)""").findAll(restore).count())
+        assertEquals(2, Regex("""preferencesRepository\.settleMomentsAfterRestore\(\)\n                }\n""").findAll(restore).count())
         assertEquals(4, RankScoringConfig.RULES_VERSION)
     }
 }

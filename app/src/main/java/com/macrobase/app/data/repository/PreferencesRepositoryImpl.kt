@@ -149,10 +149,12 @@ class PreferencesRepositoryImpl(
         return before
     }
 
-    override suspend fun forgetSeenRank() {
+    override suspend fun settleMomentsAfterRestore() {
         store.edit { prefs ->
+            val today = LocalDate.now(clock).toString()
             prefs.remove(Keys.SEEN_RANK_TIER)
-            prefs[Keys.RANK_RESTORED_DAY] = LocalDate.now(clock).toString()
+            prefs[Keys.RANK_RESTORED_DAY] = today
+            prefs[Keys.TARGET_REACHED_DAY] = today
         }
     }
 

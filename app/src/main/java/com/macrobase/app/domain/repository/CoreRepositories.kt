@@ -175,16 +175,17 @@ interface PreferencesRepository {
 
     /**
      * Keeps [now] as the rank seen last and returns the one before it, in one step, so a rank up is
-     * found once. Null when none was seen yet, and on the day of a restore ([forgetSeenRank]).
+     * found once. Null when none was seen yet, and on the day of a restore ([settleMomentsAfterRestore]).
      * Kept outside the profile, so backups do not carry it.
      */
     suspend fun replaceSeenRank(now: SeenRank): SeenRank? = null
 
     /**
-     * After a restore the rank is another diary's: the one seen is forgotten, and for the rest of
-     * the day every rank counts as the first, since the old one can still show for a moment.
+     * After a restore the rank and today's calories are another diary's, and neither was just
+     * earned. The rank seen is forgotten, and for the rest of the day every rank counts as the
+     * first, since the old one can still show for a moment. Today counts as on target already.
      */
-    suspend fun forgetSeenRank() {}
+    suspend fun settleMomentsAfterRestore() {}
 
     /** Marks that [day]'s calories reached the target. True the first time that day. */
     suspend fun markTargetReached(day: LocalDate): Boolean = false

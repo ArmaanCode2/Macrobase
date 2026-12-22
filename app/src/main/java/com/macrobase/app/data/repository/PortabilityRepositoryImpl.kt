@@ -299,7 +299,6 @@ class PortabilityRepositoryImpl(
                 // Restore Goals & Preferences as they were in the backup; a restore is not a
                 // strategy change, so nothing is scheduled for tomorrow (BUG-016)
                 val settingsNote = restoringSettings {
-                    preferencesRepository.forgetSeenRank()
                     records.goals?.let { g ->
                         goalsRepository.restoreGoalBackup(g)
                         imported++
@@ -317,6 +316,8 @@ class PortabilityRepositoryImpl(
                     // The backup's finished days in place of this phone's; a backup from before
                     // format 1.5.0 has none
                     preferencesRepository.restoreFinishedDays(finishedDaysOf(records), replace = true)
+                    // Last: it only keeps two small moments quiet, and must not stop what is above it
+                    preferencesRepository.settleMomentsAfterRestore()
                 }
 
                 ImportResult(
@@ -454,7 +455,6 @@ class PortabilityRepositoryImpl(
                 var keptGoals = false
                 var keptProfile = false
                 val settingsNote = restoringSettings {
-                    preferencesRepository.forgetSeenRank()
                     records.goals?.let { g ->
                         if (goalsRepository.hasSavedGoals()) {
                             keptGoals = true
@@ -481,6 +481,7 @@ class PortabilityRepositoryImpl(
                     // when the profile is kept
                     val finishedDays = finishedDaysOf(records)
                     if (finishedDays.isNotEmpty()) preferencesRepository.restoreFinishedDays(finishedDays, replace = false)
+                    preferencesRepository.settleMomentsAfterRestore()
                 }
 
                 val kept = when {

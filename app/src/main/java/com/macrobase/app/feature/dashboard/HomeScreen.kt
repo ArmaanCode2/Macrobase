@@ -811,13 +811,18 @@ fun HomeScreen(
     // The two small moments of a day, each for its own event: a glow around the calorie bar (none with
     // reduced motion), one vibration and one line
     val glow = remember { MbGlow() }
+    // A day is marked done below its last meal, where the bar has often scrolled away: its row glows too
+    val doneGlow = remember { MbGlow() }
     val stillScreen by rememberUpdatedState(reducedMotion)
     // A day marked "Done logging" is felt once its mark is saved
     LaunchedEffect(viewModel) {
         viewModel.dayMarkedDone.collect {
             haptics.confirm()
             messages.show(DAY_DONE_MESSAGE)
-            if (!stillScreen) launch { glow.pulse() }
+            if (!stillScreen) {
+                launch { glow.pulse() }
+                launch { doneGlow.pulse() }
+            }
         }
     }
     LaunchedEffect(viewModel) {
@@ -1088,7 +1093,7 @@ fun HomeScreen(
                         // it, the control still shows the day before, and a tap then marks nothing.
                         // Nor does a tap before the marks have been read
                         onToggle = { if (homeListIsCurrent(selectedDate, pickedDate) && dayFinished != null) viewModel.onToggleDayFinished() },
-                        modifier = homeRowMotion(rowMotion).padding(top = 18.dp)
+                        modifier = homeRowMotion(rowMotion).padding(top = 18.dp).mbGlow(doneGlow, color = AppColors.Primary, cornerRadius = 24.dp)
                     )
                 }
             }
@@ -1218,7 +1223,7 @@ private fun DoneLoggingControl(finished: Boolean?, onToggle: () -> Unit, modifie
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MbIcon(icon = Ph.CheckCircle.light, contentDescription = null, size = 16.dp, tint = AppColors.TextSecondary)
-                Text(text = "Done logging this day", style = AppTypography.Chip, color = AppColors.TextSecondary, maxLines = 1)
+                Text(text = "Done logging this day", style = AppTypography.Chip, color = AppColors.TextSecondary, maxLines = 2)
             }
         }
     }
@@ -1697,7 +1702,7 @@ fun DashboardFoodItemRow(
 
 /** A compact tracker card: the tracker's icon, then a chip-style quick action filling the rest. */
 @Composable
-private fun TrackerCard(
+internal fun TrackerCard(
     icon: Ph,
     iconDescription: String,
     onIconClick: () -> Unit,
@@ -1743,16 +1748,18 @@ private fun TrackerCard(
                     )
                     .then(touch.drawn)
                     .heightIn(min = 36.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, Color(0x735BD86A), CircleShape)
-                    .padding(horizontal = 10.dp),
+                    // Half of 36 dp: a pill, and with large text a box whose corners stay off its two lines
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, Color(0x735BD86A), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = actionLabel,
                     style = AppTypography.Chip.copy(fontSize = 13.sp),
                     color = Color(0xFFB9F3C0),
-                    maxLines = 1
+                    textAlign = TextAlign.Center,
+                    maxLines = 2
                 )
             }
         }

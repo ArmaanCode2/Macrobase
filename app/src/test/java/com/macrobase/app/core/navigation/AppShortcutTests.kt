@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import androidx.lifecycle.ViewModelStore
 import android.content.Intent
 import android.content.pm.ShortcutManager
 import androidx.navigation.NavHostController
@@ -62,8 +63,10 @@ class AppShortcutTests {
 
     private fun navController(): NavHostController = NavHostController(app).apply {
         navigatorProvider.addNavigator(ComposeNavigator())
+        // What a screen keeps on its own entry lives here
+        setViewModelStore(ViewModelStore())
         graph = createGraph(startDestination = Screen.Home.route) {
-            for (screen in listOf(Screen.Home, Screen.Search, Screen.EditCustomFood, Screen.NutritionLabelScanner, Screen.Water, Screen.ImportExport, Screen.Basket)) {
+            for (screen in listOf(Screen.Home, Screen.Search, Screen.EditCustomFood, Screen.NutritionLabelScanner, Screen.Water, Screen.ImportExport, Screen.Basket, Screen.FoodDetail)) {
                 composable(
                     screen.route,
                     arguments = Regex("""\{(\w+)\}""").findAll(screen.route).map { match ->
@@ -76,6 +79,11 @@ class AppShortcutTests {
                 ) {}
             }
         }
+    }
+
+    /** The custom food form's own screen says this while something is in it. */
+    private fun NavHostController.fillInTheForm() {
+        getBackStackEntry(Screen.EditCustomFood.route).savedStateHandle[FORM_HOLDS_INPUT] = true
     }
 
     private fun NavHostController.routes() = currentBackStack.value.mapNotNull { it.destination.route }
@@ -121,11 +129,40 @@ class AppShortcutTests {
     fun loggingOverAnOpenFormComesBackToTheForm() {
         val nav = navController()
         nav.navigate(Screen.EditCustomFood.createRoute())
+        nav.fillInTheForm()
         nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
         nav.navigate(Screen.Basket.route)
 
         assertTrue(nav.returnFromLogging())
         assertEquals(listOf(Screen.Home.route, Screen.EditCustomFood.route), nav.routes())
+    }
+
+    // The scanner puts a form under itself. The user never saw it, so logging must not end on it
+    @Test
+    fun loggingOverAScannersUntouchedFormGoesHome() {
+        val nav = navController()
+        nav.openShortcut(AppShortcut.SCAN_LABEL, MealType.LUNCH)
+        nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
+        nav.navigate(Screen.Basket.route)
+
+        assertTrue(nav.returnFromLogging())
+        assertEquals(listOf(Screen.Home.route), nav.routes())
+    }
+
+    // A changed amount on a diary entry's page is as much a half-filled form
+    @Test
+    fun loggingOverAnEntryBeingEditedComesBackToThatEntry() {
+        val nav = navController()
+        nav.navigate(Screen.FoodDetail.createRoute(foodId = 7L, entryId = 41L))
+        nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
+        nav.navigate(Screen.Basket.route)
+        // The page of a food in the basket, opened and closed again or still open, is not that entry's
+        nav.navigate(Screen.FoodDetail.createRoute(foodId = 9L, basketItemId = "b1"))
+        nav.navigate(Screen.Basket.route)
+
+        assertTrue(nav.returnFromLogging())
+        assertEquals(listOf(Screen.Home.route, Screen.FoodDetail.route), nav.routes())
+        assertEquals("41", nav.currentBackStackEntry!!.arguments!!.getString("entryId"))
     }
 
     // The form was opened from the Basket's own "Add food": opening the Basket must not go back past it
@@ -135,6 +172,7 @@ class AppShortcutTests {
         nav.openBasket()
         nav.navigate(LogContext(null, MealType.LUNCH).searchRoute)
         nav.navigate(Screen.EditCustomFood.createRoute())
+        nav.fillInTheForm()
         nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
         nav.openBasket()
 
@@ -159,7 +197,9 @@ class AppShortcutTests {
         assertTrue(nav.returnFromLogging())
         assertEquals(listOf(Screen.Home.route), nav.routes())
         // The form in use itself is not one that was left
-        assertNull(formLeftOpen(listOf(Screen.Home.route, Screen.EditCustomFood.route)))
+        nav.navigate(Screen.EditCustomFood.createRoute())
+        nav.fillInTheForm()
+        assertNull(nav.formLeftOpen())
     }
 
     // The scan fills the form under it, and a second scanner would fight the first for the camera

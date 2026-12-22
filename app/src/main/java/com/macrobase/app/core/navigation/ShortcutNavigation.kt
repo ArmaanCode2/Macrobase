@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import com.macrobase.app.core.shortcuts.AppShortcut
 import com.macrobase.app.domain.model.MealType
@@ -26,18 +27,36 @@ fun NavHostController.openShortcut(shortcut: AppShortcut, meal: MealType) {
     }
 }
 
-private val FormRoutes: Set<String?> = setOf(Screen.EditCustomFood.route, Screen.EditRecipe.route, Screen.QuickCalories.route)
+/** Set on a custom food form's back stack entry while leaving the form would lose something ([holdsInput]). */
+internal const val FORM_HOLDS_INPUT = "form_holds_input"
 
-/** The form that is open under the screen in use, of the [openRoutes] from the first screen up; null when there is none. */
-internal fun formLeftOpen(openRoutes: List<String?>): String? = openRoutes.dropLast(1).lastOrNull { it in FormRoutes }
+/**
+ * Whether this open screen is one to come back to rather than to go past: a form, or a diary entry
+ * being edited. A custom food form counts only once something is in it: the label scanner puts an
+ * empty one under itself, which the user never saw.
+ */
+private fun NavBackStackEntry.holdsInput(): Boolean = when (destination.route) {
+    Screen.EditCustomFood.route -> savedStateHandle.get<Boolean>(FORM_HOLDS_INPUT) == true
+    Screen.EditRecipe.route, Screen.QuickCalories.route -> true
+    Screen.FoodDetail.route -> arguments?.getString("entryId") != null
+    else -> false
+}
 
-/** Whether a form is open above the last Basket of the [openRoutes], from the first screen up. */
-internal fun formOverBasket(openRoutes: List<String?>): Boolean =
-    openRoutes.drop(openRoutes.lastIndexOf(Screen.Basket.route) + 1).any { it in FormRoutes }
+/** The form that is open under the screen in use; null when there is none. */
+internal fun NavHostController.formLeftOpen(): NavBackStackEntry? = currentBackStack.value.dropLast(1).lastOrNull { it.holdsInput() }
+
+/** Whether a form is open above the last Basket. */
+internal fun NavHostController.formOverBasket(): Boolean = currentBackStack.value.let { open ->
+    open.drop(open.indexOfLast { it.destination.route == Screen.Basket.route } + 1).any { it.holdsInput() }
+}
 
 /**
  * Back to Home once food is logged. When a shortcut opened the logging over a half-filled form, back
  * to that form: going past it would throw it away unasked. False when neither is open.
  */
-fun NavHostController.returnFromLogging(): Boolean =
-    popBackStack(formLeftOpen(openRoutes()) ?: Screen.Home.route, inclusive = false)
+fun NavHostController.returnFromLogging(): Boolean {
+    val form = formLeftOpen() ?: return popBackStack(Screen.Home.route, inclusive = false)
+    // To this very screen: another food's page has the same route as the entry being edited
+    while (currentBackStackEntry?.id != form.id) if (!popBackStack()) return false
+    return true
+}

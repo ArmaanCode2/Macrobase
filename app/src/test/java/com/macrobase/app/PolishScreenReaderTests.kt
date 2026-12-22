@@ -156,7 +156,7 @@ class PolishScreenReaderTests {
     fun watersAddedIsReadOutOnceAndItsWayBackIsNot() {
         val home = source("feature/dashboard/HomeScreen.kt")
         val water = home.substring(home.indexOf("private fun WaterQuickCard(")).substringBefore("\n}\n")
-        val card = home.substring(home.indexOf("private fun TrackerCard(")).substringBefore("\n}\n")
+        val card = home.substring(home.indexOf("fun TrackerCard(")).substringBefore("\n}\n")
 
         assertTrue(water.contains("actionDescription = waterQuickAddDescription(amount, justAdded),"))
         // A live region only while the card says "Added"

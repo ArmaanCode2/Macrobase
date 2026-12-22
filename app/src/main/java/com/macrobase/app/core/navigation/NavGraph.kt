@@ -1,5 +1,7 @@
 package com.macrobase.app.core.navigation
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import com.macrobase.app.feature.quickcalories.QuickCaloriesScreen
 import com.macrobase.app.feature.foods.RECIPE_LOG_ID_KEY
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -484,6 +486,12 @@ fun NavGraph(
             val logMealArg = backStackEntry.arguments?.getString("mealType")
             val logDayArg = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()
             val viewModel: CustomFoodsViewModel = koinViewModel()
+            // Kept on the entry for the screens above this one, which cannot ask its ViewModel
+            LaunchedEffect(viewModel, backStackEntry) {
+                combine(viewModel.form, viewModel.existingFood) { _, _ -> viewModel.hasUnsavedChanges() }
+                    .distinctUntilChanged()
+                    .collect { backStackEntry.savedStateHandle[FORM_HOLDS_INPUT] = it }
+            }
 
             // Observe scanned draft returned from Scanner
             val scannedDraftFlow = backStackEntry.savedStateHandle.getStateFlow<com.macrobase.app.domain.model.scanner.NutritionLabelDraft?>("scanned_nutrition_draft", null)
