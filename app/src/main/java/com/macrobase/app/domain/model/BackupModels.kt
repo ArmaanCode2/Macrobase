@@ -65,7 +65,11 @@ data class DiaryEntryBackupDto(
     /** Stable id of the logged custom food; Room row ids change when a backup is restored. */
     val customFoodUuid: String? = null,
     /** Stable id of the logged recipe, for the same reason. */
-    val recipeUuid: String? = null
+    val recipeUuid: String? = null,
+    // Added in backup format 1.7.0; null in older backups, which never stated them
+    val loggedPotassium: Double? = null,
+    val loggedCalcium: Double? = null,
+    val loggedIron: Double? = null
 )
 
 /**
@@ -90,7 +94,9 @@ data class CustomFoodBackupDto(
     val createdAt: Long,
     val customUnitName: String? = null,
     /** Format 1.4.0; null in older backups, which never stated it. */
-    val saturatedFatGrams: Double? = null
+    val saturatedFatGrams: Double? = null,
+    /** Format 1.7.0; null in older backups, which never stated it. */
+    val barcode: String? = null
 )
 
 /**
@@ -105,7 +111,9 @@ data class RecipeBackupDto(
     val proteinPerServing: Double,
     val carbsPerServing: Double,
     val fatPerServing: Double,
-    val createdAt: Long
+    val createdAt: Long,
+    /** Format 1.7.0; null in older backups, which never stated it. */
+    val cookedWeightGrams: Double? = null
 )
 
 /**

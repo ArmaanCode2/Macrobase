@@ -37,7 +37,9 @@ data class Recipe(
      * Per-serving nutrition stored with the recipe. Used only when the ingredient list is
      * unavailable: recipes saved before ingredients were persisted kept just these values.
      */
-    val savedNutritionPerServing: Nutrition? = null
+    val savedNutritionPerServing: Nutrition? = null,
+    /** What the whole recipe weighs once cooked, in grams; null when it was not weighed. */
+    val cookedWeightGrams: Double? = null
 ) {
     private val servingsDivisor: Double
         get() = if (servingsProduced > 0) servingsProduced.toDouble() else 1.0

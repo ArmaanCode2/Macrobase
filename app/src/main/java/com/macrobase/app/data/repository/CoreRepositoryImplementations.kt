@@ -54,6 +54,7 @@ class RecipeRepositoryImpl(
             proteinPerServing = recipe.nutritionPerServing.proteinGrams,
             carbsPerServing = recipe.nutritionPerServing.carbsGrams,
             fatPerServing = recipe.nutritionPerServing.fatGrams,
+            cookedWeightGrams = recipe.cookedWeightGrams,
             createdAt = recipe.createdAt.toEpochMilli()
         )
         return userDatabase.recipeDao().insertRecipe(entity)
@@ -94,7 +95,8 @@ class RecipeRepositoryImpl(
             proteinGrams = proteinPerServing,
             carbsGrams = carbsPerServing,
             fatGrams = fatPerServing
-        )
+        ),
+        cookedWeightGrams = cookedWeightGrams
     )
 
     override suspend fun getRecipeById(recipeId: Long): Recipe? {

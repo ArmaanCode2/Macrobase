@@ -321,7 +321,9 @@ class CustomFoodsViewModel(
                     potassiumMg = potassium,
                     calciumMg = calcium,
                     ironMg = iron
-                )
+                ),
+                // The form does not show it, and a save writes the whole row
+                barcode = _existingFood.value?.barcode
             )
             lastSavedFoodId = foodRepository.saveCustomFood(customFood)
         }

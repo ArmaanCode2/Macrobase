@@ -71,6 +71,9 @@ Managed via **AndroidX Room** in `com.macrobase.app.data.database.UserDatabase`.
 | `loggedSaturatedFat` | `REAL` | `NULL` | Scaled saturated fat snapshot (g); null = not stated [Added v3] |
 | `loggedTransFat` | `REAL` | `NULL` | Scaled trans fat snapshot (g); null = not stated [Added v3] |
 | `loggedCholesterol` | `REAL` | `NULL` | Scaled cholesterol snapshot (mg); null = not stated [Added v3] |
+| `loggedPotassium` | `REAL` | `NULL` | Scaled potassium snapshot (mg); null = not stated [Added v6] |
+| `loggedCalcium` | `REAL` | `NULL` | Scaled calcium snapshot (mg); null = not stated [Added v6] |
+| `loggedIron` | `REAL` | `NULL` | Scaled iron snapshot (mg); null = not stated [Added v6] |
 | `createdAt` | `INTEGER` | `NOT NULL` | Creation timestamp |
 
 #### 2.1.2. `custom_foods`
@@ -94,6 +97,7 @@ Managed via **AndroidX Room** in `com.macrobase.app.data.database.UserDatabase`.
 | `potassiumMg` | `REAL` | `NULL` | Potassium (nullable) |
 | `calciumMg` | `REAL` | `NULL` | Calcium (nullable) |
 | `ironMg` | `REAL` | `NULL` | Iron (nullable) |
+| `barcode` | `TEXT` | `NULL, INDEXED` | The digits of the product's barcode (nullable) [Added v6] |
 | `createdAt` | `INTEGER` | `NOT NULL` | Creation timestamp |
 
 #### 2.1.3. `recipes`
@@ -108,6 +112,7 @@ Managed via **AndroidX Room** in `com.macrobase.app.data.database.UserDatabase`.
 | `proteinPerServing` | `REAL` | `NOT NULL` | Protein per serving (g) |
 | `carbsPerServing` | `REAL` | `NOT NULL` | Carbs per serving (g) |
 | `fatPerServing` | `REAL` | `NOT NULL` | Fat per serving (g) |
+| `cookedWeightGrams` | `REAL` | `NULL` | What the whole recipe weighs once cooked (nullable) [Added v6] |
 | `createdAt` | `INTEGER` | `NOT NULL` | Timestamp |
 
 #### 2.1.4. `weight_entries`
@@ -164,6 +169,17 @@ The Room user database is versioned via `DatabaseConfig.USER_DATABASE_VERSION = 
   ```sql
   ALTER TABLE custom_foods ADD COLUMN saturatedFatGrams REAL
   ```
+- **Version 6 (`MIGRATION_5_6`)**:
+  - Diary entries keep the potassium, calcium and iron of what was logged, recipes can state their cooked weight, and custom foods can hold a barcode. Every column is nullable with no default, so rows saved before it read as "not stated" (`NULL`). No row is changed.
+  ```sql
+  ALTER TABLE diary_entries ADD COLUMN loggedPotassium REAL;
+  ALTER TABLE diary_entries ADD COLUMN loggedCalcium REAL;
+  ALTER TABLE diary_entries ADD COLUMN loggedIron REAL;
+  ALTER TABLE recipes ADD COLUMN cookedWeightGrams REAL;
+  ALTER TABLE custom_foods ADD COLUMN barcode TEXT;
+  CREATE INDEX IF NOT EXISTS index_custom_foods_barcode ON custom_foods (barcode);
+  ```
+  - An app from before it (1.2.9 and earlier) cannot open a version 6 database: Room refuses a downgrade instead of deleting it. The copy in `files/database-backups/<name>.v5` is the file as it was.
 - **Room Builder Configuration** (`UserDatabase.create()`, used by `DiModules.kt`):
   ```kotlin
   Room.databaseBuilder(context, UserDatabase::class.java, DatabaseConfig.USER_DATABASE_NAME)
@@ -171,7 +187,7 @@ The Room user database is versioned via `DatabaseConfig.USER_DATABASE_VERSION = 
       .build()
   ```
   There is no destructive fallback (BUG-046). A missing migration or a downgrade throws instead of deleting the user's data.
-- **Schema history**: `exportSchema = true`, and Room writes every version to `app/schemas/com.macrobase.app.data.database.UserDatabase/<version>.json`. `2.json` was exported from v1.0.3 (commit `054a547`). `P3PhaseOneDataSafetyTests` builds a version 2 database from it, migrates it, and checks every row survives. It also rebuilds both 7 Oct 2026 version 3 layouts (upgraded and newly created), upgrades them to the current version, and checks that a failed upgrade leaves the database untouched. It also upgrades a version 4 database (from `4.json`) to version 5 and checks every row survives, with custom food saturated fat `NULL`.
+- **Schema history**: `exportSchema = true`, and Room writes every version to `app/schemas/com.macrobase.app.data.database.UserDatabase/<version>.json`. `2.json` was exported from v1.0.3 (commit `054a547`). `P3PhaseOneDataSafetyTests` builds a version 2 database from it, migrates it, and checks every row survives. It also rebuilds both 7 Oct 2026 version 3 layouts (upgraded and newly created), upgrades them to the current version, and checks that a failed upgrade leaves the database untouched. It also upgrades a version 4 database (from `4.json`) to the current version and checks every row survives, with custom food saturated fat `NULL`. `DatabaseVersionSixTests` does the same from version 5 (`5.json`) and compares every value of every table.
 
 ### 3.3. Stable Food Identity Strategy
-Diary entries record the food reference (`foodId`, `uuid`) and snapshot immutable nutrition and portion descriptions (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `servingDescription`, `gramWeight`). This guarantees that older diary entries remain readable and mathematically accurate across future database updates, custom food mutations, or food deletions.
+Diary entries record the food reference (`foodId`, `uuid`) and snapshot immutable nutrition and portion descriptions (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `loggedPotassium`, `loggedCalcium`, `loggedIron`, `servingDescription`, `gramWeight`). This guarantees that older diary entries remain readable and mathematically accurate across future database updates, custom food mutations, or food deletions.

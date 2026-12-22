@@ -26,7 +26,7 @@ MacroBase is an offline-first, Android-only nutrition-tracking application engin
    - **User Database (`macrobase_user.db`)**: Read/write AndroidX Room database (`UserDatabase`) storing personal logs (`diary_entries`, `custom_foods`, `recipes`, `weight_entries`, `water_logs`).
    - **User Preferences**: Daily goals and display preferences persist via AndroidX DataStore (`user_goals`, `user_prefs`).
 4. **Immutable Historical Snapshot Strategy**:
-   - When a user logs a food or recipe, `DiaryEntryEntity` stores the food reference **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `servingDescription`, `gramWeight`). The six secondary nutrient columns are nullable: `null` means the food did not state the value, `0.0` means it has none (section 2.4).
+   - When a user logs a food or recipe, `DiaryEntryEntity` stores the food reference **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `loggedPotassium`, `loggedCalcium`, `loggedIron`, `servingDescription`, `gramWeight`). The nine secondary nutrient columns are nullable: `null` means the food did not state the value, `0.0` means it has none (section 2.4).
    - If the built-in database is updated, or if a custom food / recipe is later edited or deleted, **historical diary entries must remain 100% immutable and accurate**. Never retroactively modify or cascade-delete historical logs.
 
 ---
@@ -92,7 +92,7 @@ $$\text{Net Carbs} = \max(0.0, \text{Carbohydrates} - \text{Dietary Fiber})$$
 
 ### 4.1. Room Database Versions & Migrations
 - Active Room database: `macrobase_user.db` (`DatabaseConfig.USER_DATABASE_NAME`).
-- Current version: `DatabaseConfig.USER_DATABASE_VERSION = 5`.
+- Current version: `DatabaseConfig.USER_DATABASE_VERSION = 6`.
 - Registered migrations:
   - `MIGRATION_1_2`: Added `customUnitName TEXT` to `custom_foods`.
   - `MIGRATION_2_3`: Added nullable `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat` and `loggedCholesterol` (`REAL`, no default) to `diary_entries`. Rows from version 2 get `null` (not recorded).
@@ -101,6 +101,7 @@ $$\text{Net Carbs} = \max(0.0, \text{Carbohydrates} - \text{Dietary Fiber})$$
     - Any diary column the code does not know is kept, with every row, in `diary_entries_v3_backup`.
     - The tables are the same as in version 3.
   - `MIGRATION_4_5`: Added nullable `saturatedFatGrams REAL` (no default) to `custom_foods`. Custom foods saved before it get `null` (not stated).
+  - `MIGRATION_5_6`: Added nullable `loggedPotassium`, `loggedCalcium` and `loggedIron` (`REAL`) to `diary_entries`, `cookedWeightGrams` (`REAL`) to `recipes`, and `barcode` (`TEXT`, indexed) to `custom_foods`. Rows saved before it get `null` (not stated).
   - `UserDatabase.create()` copies the database file to `files/database-backups/<name>.v<N>` before Room upgrades it from version N, once per version.
 - **Migration Invariant**:
   - Every Room migration must keep every row. Prefer `ALTER TABLE ... ADD COLUMN ...` (nullable or with a `DEFAULT`). A change SQLite cannot make in place, such as dropping `NOT NULL`, rebuilds the table and copies every row, as `MIGRATION_3_4` does.

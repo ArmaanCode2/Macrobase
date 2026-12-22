@@ -131,7 +131,23 @@ abstract class UserDatabase : RoomDatabase() {
             }
         }
 
-        /** The columns of `diary_entries` since version 3, in table order. */
+        /**
+         * What Phase 6 stores: the potassium, calcium and iron of a diary entry, a recipe's cooked
+         * weight and a custom food's barcode. Only added columns, all nullable with no default: a row
+         * saved before this version never had them, so it reads as "not stated" (null), never 0.0.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE diary_entries ADD COLUMN loggedPotassium REAL")
+                db.execSQL("ALTER TABLE diary_entries ADD COLUMN loggedCalcium REAL")
+                db.execSQL("ALTER TABLE diary_entries ADD COLUMN loggedIron REAL")
+                db.execSQL("ALTER TABLE recipes ADD COLUMN cookedWeightGrams REAL")
+                db.execSQL("ALTER TABLE custom_foods ADD COLUMN barcode TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_custom_foods_barcode` ON `custom_foods` (`barcode`)")
+            }
+        }
+
+        /** The columns of `diary_entries` in versions 3 to 5, in table order: what [MIGRATION_3_4] rebuilds. */
         private val DIARY_COLUMNS = listOf(
             "id", "uuid", "dateEpochDay", "mealType", "foodId", "foodName", "userQuantity",
             "servingDescription", "gramWeight", "loggedCalories", "loggedProtein", "loggedCarbs",
@@ -144,7 +160,7 @@ abstract class UserDatabase : RoomDatabase() {
         )
 
         /** Every migration, in order. The database builder and the migration tests both use this list. */
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         /**
          * The app's user database. There is deliberately no destructive fallback: a missing migration

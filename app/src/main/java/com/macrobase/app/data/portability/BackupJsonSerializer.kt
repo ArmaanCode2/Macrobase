@@ -125,6 +125,9 @@ object BackupJsonSerializer {
     "loggedSaturatedFat": ${e.loggedSaturatedFat ?: "null"},
     "loggedTransFat": ${e.loggedTransFat ?: "null"},
     "loggedCholesterol": ${e.loggedCholesterol ?: "null"},
+    "loggedPotassium": ${e.loggedPotassium ?: "null"},
+    "loggedCalcium": ${e.loggedCalcium ?: "null"},
+    "loggedIron": ${e.loggedIron ?: "null"},
     "customFoodUuid": ${e.customFoodUuid?.let { "\"${escapeJson(it)}\"" } ?: "null"},
     "recipeUuid": ${e.recipeUuid?.let { "\"${escapeJson(it)}\"" } ?: "null"},
     "createdAt": ${e.createdAt}
@@ -161,6 +164,10 @@ object BackupJsonSerializer {
                 loggedSaturatedFat = obj.getDouble("loggedSaturatedFat"),
                 loggedTransFat = obj.getDouble("loggedTransFat"),
                 loggedCholesterol = obj.getDouble("loggedCholesterol"),
+                // Absent before format 1.7.0: not known
+                loggedPotassium = obj.getDouble("loggedPotassium"),
+                loggedCalcium = obj.getDouble("loggedCalcium"),
+                loggedIron = obj.getDouble("loggedIron"),
                 customFoodUuid = obj.getString("customFoodUuid"),
                 recipeUuid = obj.getString("recipeUuid")
             )
@@ -221,6 +228,7 @@ object BackupJsonSerializer {
     "potassiumMg": ${f.potassiumMg ?: "null"},
     "calciumMg": ${f.calciumMg ?: "null"},
     "ironMg": ${f.ironMg ?: "null"},
+    "barcode": ${f.barcode?.let { "\"${escapeJson(it)}\"" } ?: "null"},
     "createdAt": ${f.createdAt}
   }"""
         }
@@ -250,6 +258,8 @@ object BackupJsonSerializer {
                 potassiumMg = obj.getDouble("potassiumMg"),
                 calciumMg = obj.getDouble("calciumMg"),
                 ironMg = obj.getDouble("ironMg"),
+                // Absent before format 1.7.0: not known
+                barcode = obj.getString("barcode"),
                 createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }
@@ -270,6 +280,7 @@ object BackupJsonSerializer {
     "proteinPerServing": ${r.proteinPerServing},
     "carbsPerServing": ${r.carbsPerServing},
     "fatPerServing": ${r.fatPerServing},
+    "cookedWeightGrams": ${r.cookedWeightGrams ?: "null"},
     "createdAt": ${r.createdAt}
   }"""
         }
@@ -290,6 +301,8 @@ object BackupJsonSerializer {
                 proteinPerServing = obj.getDouble("proteinPerServing") ?: 0.0,
                 carbsPerServing = obj.getDouble("carbsPerServing") ?: 0.0,
                 fatPerServing = obj.getDouble("fatPerServing") ?: 0.0,
+                // Absent before format 1.7.0: not known
+                cookedWeightGrams = obj.getDouble("cookedWeightGrams"),
                 createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }

@@ -181,6 +181,7 @@ class FoodRepositoryImpl(
             potassiumMg = food.nutritionPerServing.potassiumMg,
             calciumMg = food.nutritionPerServing.calciumMg,
             ironMg = food.nutritionPerServing.ironMg,
+            barcode = food.barcode,
             createdAt = food.createdAt.toEpochMilli()
         )
         val insertedId = customFoodDao.insertCustomFood(entity)
@@ -230,6 +231,7 @@ class FoodRepositoryImpl(
                 calciumMg = calciumMg,
                 ironMg = ironMg
             ),
+            barcode = barcode,
             createdAt = java.time.Instant.ofEpochMilli(createdAt)
         )
     }

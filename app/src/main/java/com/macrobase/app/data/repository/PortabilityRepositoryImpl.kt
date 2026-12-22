@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.data.portability.BackupJsonSerializer
 import androidx.room.withTransaction
 import com.macrobase.app.core.config.PortabilityConfig
 import com.macrobase.app.data.database.UserDatabase
@@ -106,6 +107,9 @@ class PortabilityRepositoryImpl(
                 loggedSaturatedFat = e.loggedSaturatedFat,
                 loggedTransFat = e.loggedTransFat,
                 loggedCholesterol = e.loggedCholesterol,
+                loggedPotassium = e.loggedPotassium,
+                loggedCalcium = e.loggedCalcium,
+                loggedIron = e.loggedIron,
                 customFoodUuid = customFoodUuidFor(e),
                 recipeUuid = recipeUuidFor(e)
             )
@@ -130,7 +134,8 @@ class PortabilityRepositoryImpl(
                 calciumMg = f.calciumMg,
                 ironMg = f.ironMg,
                 createdAt = f.createdAt,
-                saturatedFatGrams = f.saturatedFatGrams
+                saturatedFatGrams = f.saturatedFatGrams,
+                barcode = f.barcode
             )
         }
 
@@ -144,7 +149,8 @@ class PortabilityRepositoryImpl(
                 proteinPerServing = r.proteinPerServing,
                 carbsPerServing = r.carbsPerServing,
                 fatPerServing = r.fatPerServing,
-                createdAt = r.createdAt
+                createdAt = r.createdAt,
+                cookedWeightGrams = r.cookedWeightGrams
             )
         }
 
@@ -324,12 +330,16 @@ class PortabilityRepositoryImpl(
                 )
             } else {
                 // MERGE Mode: Non-destructive resolution
+                // A backup from before format 1.7.0 says nothing about a barcode or a cooked weight.
+                // Taken as "none", it would differ from this phone's food and take the barcode away
+                val saysNothingOfNewFields = BackupJsonSerializer.isFormatBefore(records.manifest.backupVersion, "1.7.0")
                 userDatabase.withTransaction {
                     // 1. Merge Custom Foods
                     val existingCustomFoods = userDatabase.customFoodDao().getAllCustomFoods().associateBy { it.uuid }
                     val toInsertFoods = mutableListOf<CustomFoodEntity>()
-                    for (dto in records.customFoods) {
-                        val existing = existingCustomFoods[dto.uuid]
+                    for (read in records.customFoods) {
+                        val existing = existingCustomFoods[read.uuid]
+                        val dto = if (saysNothingOfNewFields) read.copy(barcode = existing?.barcode) else read
                         if (existing == null) {
                             toInsertFoods.add(dto.toEntity())
                             imported++
@@ -353,8 +363,9 @@ class PortabilityRepositoryImpl(
                     // 2. Merge Recipes
                     val existingRecipes = userDatabase.recipeDao().getAllRecipes().associateBy { it.uuid }
                     val toInsertRecipes = mutableListOf<RecipeEntity>()
-                    for (dto in records.recipes) {
-                        val existing = existingRecipes[dto.uuid]
+                    for (read in records.recipes) {
+                        val existing = existingRecipes[read.uuid]
+                        val dto = if (saysNothingOfNewFields) read.copy(cookedWeightGrams = existing?.cookedWeightGrams) else read
                         if (existing == null) {
                             toInsertRecipes.add(dto.toEntity())
                             imported++
@@ -600,6 +611,7 @@ class PortabilityRepositoryImpl(
         potassiumMg = potassiumMg,
         calciumMg = calciumMg,
         ironMg = ironMg,
+        barcode = barcode,
         createdAt = storedCreatedAt(createdAt, System.currentTimeMillis())
     )
 
@@ -613,6 +625,7 @@ class PortabilityRepositoryImpl(
         proteinPerServing = proteinPerServing,
         carbsPerServing = carbsPerServing,
         fatPerServing = fatPerServing,
+        cookedWeightGrams = cookedWeightGrams,
         createdAt = storedCreatedAt(createdAt, System.currentTimeMillis())
     )
 
@@ -637,6 +650,9 @@ class PortabilityRepositoryImpl(
         loggedSaturatedFat = loggedSaturatedFat,
         loggedTransFat = loggedTransFat,
         loggedCholesterol = loggedCholesterol,
+        loggedPotassium = loggedPotassium,
+        loggedCalcium = loggedCalcium,
+        loggedIron = loggedIron,
         createdAt = storedCreatedAt(createdAt, System.currentTimeMillis())
     )
 

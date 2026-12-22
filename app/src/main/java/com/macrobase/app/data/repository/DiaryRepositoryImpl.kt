@@ -305,6 +305,9 @@ class DiaryRepositoryImpl(
         loggedSaturatedFat = calculatedNutrition.saturatedFatGrams,
         loggedTransFat = calculatedNutrition.transFatGrams,
         loggedCholesterol = calculatedNutrition.cholesterolMg,
+        loggedPotassium = calculatedNutrition.potassiumMg,
+        loggedCalcium = calculatedNutrition.calciumMg,
+        loggedIron = calculatedNutrition.ironMg,
         createdAt = loggedAt.toEpochMilli()
     )
 
@@ -327,7 +330,10 @@ class DiaryRepositoryImpl(
             saturatedFatGrams = loggedSaturatedFat,
             transFatGrams = loggedTransFat,
             cholesterolMg = loggedCholesterol,
-            sodiumMg = loggedSodium
+            sodiumMg = loggedSodium,
+            potassiumMg = loggedPotassium,
+            calciumMg = loggedCalcium,
+            ironMg = loggedIron
         )
 
         // Catalog ids are huge (10^15+), so the custom and recipe ranges never overlap them.

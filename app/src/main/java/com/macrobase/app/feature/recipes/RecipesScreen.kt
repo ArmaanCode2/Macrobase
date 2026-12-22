@@ -866,7 +866,9 @@ fun EditRecipeScreen(
         // An invalid count shows the live totals as for 1 serving; Save stays off until it is fixed
         servingsProduced = servingsCount ?: 1,
         ingredients = ingredients,
-        savedNutritionPerServing = existingRecipe?.savedNutritionPerServing
+        savedNutritionPerServing = existingRecipe?.savedNutritionPerServing,
+        // The form does not show it, and a save writes the whole row
+        cookedWeightGrams = existingRecipe?.cookedWeightGrams
     )
 
     val totalNutr = tempRecipe.totalNutrition

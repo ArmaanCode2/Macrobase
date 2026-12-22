@@ -18,7 +18,10 @@ object PortabilityConfig {
     // apps reading 1.x ignore it, and older backups restore as no finished days.
     // 1.6.0: preferences.json also carries statsFinishedDaysOnly, the Stats "Finished days" switch.
     // Additive: apps reading 1.x ignore it; a restore from an older backup leaves this phone's switch.
-    const val BACKUP_FORMAT_VERSION = "1.6.0"
+    // 1.7.0: diary entries also carry potassium, calcium and iron, recipes their cooked weight and
+    // custom foods their barcode, each null when not stated. Additive: apps reading 1.x ignore them.
+    // An older backup says nothing about them, so a Merge keeps this phone's barcode and cooked weight.
+    const val BACKUP_FORMAT_VERSION = "1.7.0"
     // The app that wrote the backup, shown on the import preview. Follows versionName in app/build.gradle.kts
     const val CURRENT_APP_VERSION = com.macrobase.app.BuildConfig.VERSION_NAME
     const val DATABASE_SCHEMA_VERSION = DatabaseConfig.USER_DATABASE_VERSION

@@ -40,9 +40,9 @@ The manifest contains metadata, schema compatibility, exact record counts, and S
 ```json
 {
   "format": "MacroBaseBackup",
-  "backupVersion": "1.6.0",
+  "backupVersion": "1.7.0",
   "appVersion": "1.2.5",
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "exportedAt": "2026-08-19T07:15:30Z",
   "timeZone": "America/New_York",
   "deviceInfo": "Android",
@@ -66,7 +66,7 @@ The manifest contains metadata, schema compatibility, exact record counts, and S
   },
   "compatibility": {
     "minSupportedAppVersion": "1.0.0",
-    "supportedSchemaVersion": 5
+    "supportedSchemaVersion": 6
   }
 }
 ```
@@ -99,6 +99,9 @@ Stores historical meal logs with immutable nutrition snapshots.
     "loggedSaturatedFat": null,
     "loggedTransFat": null,
     "loggedCholesterol": null,
+    "loggedPotassium": 210.0,
+    "loggedCalcium": 48.0,
+    "loggedIron": null,
     "customFoodUuid": null,
     "recipeUuid": null,
     "createdAt": 1787121996830
@@ -109,6 +112,7 @@ Stores historical meal logs with immutable nutrition snapshots.
 Secondary nutrients: `null` means the food did not state the value, and `0.0` means it has none.
 - Format 1.1.0 added `loggedFiber`, `loggedSugar`, `loggedSodium` and the custom food and recipe uuids. Backups from 1.0.0 lack them and restore them as `null`.
 - Format 1.3.0 added `loggedSaturatedFat`, `loggedTransFat` and `loggedCholesterol`, and writes `null` for an unknown value. Formats 1.1.0 and 1.2.0 were written from columns that stored `0.0` for "unknown", so on restore their `0.0` fiber, sugar and sodium are read as `null` (`BackupJsonSerializer.legacyZerosAsUnknown`, BUG-037).
+- Format 1.7.0 added `loggedPotassium`, `loggedCalcium` and `loggedIron`, in mg. Backups from earlier formats lack them and restore them as `null`.
 
 ### 4.2. Custom Foods (`custom_foods.json`)
 ```json
@@ -130,12 +134,14 @@ Secondary nutrients: `null` means the food did not state the value, and `0.0` me
     "potassiumMg": 160.0,
     "calciumMg": 100.0,
     "ironMg": 0.0,
+    "barcode": "8901234567894",
     "createdAt": 1787121946482
   }
 ]
 ```
 
 - Format 1.4.0 added `saturatedFatGrams`, written as `null` when the food does not state it. Backups from earlier formats lack it and restore it as `null`. Apps that read format 1.x ignore the field, so they still import a 1.4.0 backup, but a backup they write afterwards no longer has it.
+- Format 1.7.0 added `barcode`, the digits of the product's barcode as text, or `null`. A Merge of a backup from an earlier format keeps the barcode this phone has for that food.
 
 ### 4.3. Recipes (`recipes.json`)
 ```json
@@ -149,10 +155,13 @@ Secondary nutrients: `null` means the food did not state the value, and `0.0` me
     "proteinPerServing": 27.5,
     "carbsPerServing": 18.0,
     "fatPerServing": 2.5,
+    "cookedWeightGrams": 640.0,
     "createdAt": 1787121933971
   }
 ]
 ```
+
+- Format 1.7.0 added `cookedWeightGrams`, what the whole recipe weighs once cooked, or `null`. A Merge of a backup from an earlier format keeps the cooked weight this phone has for that recipe.
 
 ### 4.4. Weight Entries (`weight.json`)
 ```json
