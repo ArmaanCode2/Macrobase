@@ -1,5 +1,12 @@
 package com.macrobase.app.feature.rank
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
+import com.macrobase.app.core.designsystem.components.rememberReducedMotion
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
+import com.macrobase.app.core.designsystem.components.mbGlow
+import com.macrobase.app.core.designsystem.components.MbGlow
 import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.MbDelayedProgress
@@ -82,6 +89,21 @@ fun RankScreen(
     val scrollState = rememberScrollState()
     val scrolled = scrollState.rememberIsScrolled()
     val scope = rememberCoroutineScope()
+    // A new rank, the first time it is shown: the picture glows, one vibration and one line
+    val glow = remember { MbGlow() }
+    val haptics = rememberMbHaptics()
+    val messages = LocalMbMessages.current
+    val stillScreen by rememberUpdatedState(rememberReducedMotion())
+    LaunchedEffect(viewModel) {
+        viewModel.rankUps.collect { tier ->
+            haptics.confirm()
+            messages.show("New rank: ${tier.displayName}")
+            if (!stillScreen) launch { glow.pulse() }
+        }
+    }
+    LaunchedEffect(viewModel, uiState.isLoading, profile.rankTier, profile.season) {
+        if (!uiState.isLoading) viewModel.onRankShown(profile)
+    }
     // Where the history card starts in the scrolled column, so a new page opens at its top
     var historyTop by remember { mutableIntStateOf(0) }
 
@@ -136,7 +158,7 @@ fun RankScreen(
             }
 
             // The rank: its image, name, RR in the tier and the way to the next tier
-            RankHero(profile)
+            RankHero(profile, glow)
             RankHints(profile)
 
             LifestyleScoreSection(profile)
@@ -266,7 +288,7 @@ private fun RankImageHeader(
 
 /** The image beside the rank name, "<rr> / 100 RR", its bar and how far the next tier is. */
 @Composable
-private fun RankHero(profile: RankProfile) {
+private fun RankHero(profile: RankProfile, glow: MbGlow) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -277,6 +299,7 @@ private fun RankHero(profile: RankProfile) {
         RankImageHeader(
             rankTier = profile.rankTier,
             modifier = Modifier
+                .mbGlow(glow, color = AppColors.Primary, cornerRadius = 20.dp)
                 .width(120.dp)
                 .height(180.dp)
         )

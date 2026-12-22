@@ -1,5 +1,9 @@
 package com.macrobase.app.domain.usecase.rank
 
+import com.macrobase.app.domain.repository.PreferencesRepository
+import com.macrobase.app.domain.model.rank.isRankUp
+import com.macrobase.app.domain.model.rank.SeenRank
+import com.macrobase.app.domain.model.rank.RankTier
 import com.macrobase.app.core.config.WeeklyReviewConfig
 import com.macrobase.app.core.util.DeviceClock
 import com.macrobase.app.domain.model.rank.LifestyleScore
@@ -67,5 +71,18 @@ class CalculateLifestyleScoreUseCase(
 ) {
     suspend operator fun invoke(startDate: LocalDate, endDate: LocalDate): LifestyleScore {
         return rankRepository.calculateLifestyleScoreForPeriod(startDate, endDate)
+    }
+}
+
+/**
+ * Keeps the rank a screen shows as the one seen last, and returns it when it is a rank up from the
+ * one before ([isRankUp]): once, however often the screen is opened or rebuilt.
+ */
+class NoticeRankUpUseCase(
+    private val preferencesRepository: PreferencesRepository
+) {
+    suspend operator fun invoke(profile: RankProfile): RankTier? {
+        val now = SeenRank.of(profile)
+        return profile.rankTier.takeIf { isRankUp(preferencesRepository.replaceSeenRank(now), now) }
     }
 }

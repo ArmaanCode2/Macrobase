@@ -1,5 +1,6 @@
 package com.macrobase.app.domain.repository
 
+import com.macrobase.app.domain.model.rank.SeenRank
 import com.macrobase.app.domain.model.StatsChoice
 import com.macrobase.app.domain.model.ConsistencyStatistics
 import com.macrobase.app.domain.model.Goal
@@ -171,6 +172,22 @@ interface PreferencesRepository {
      */
     fun observeSeenRankSeason(): Flow<Long> = flowOf(Long.MAX_VALUE)
     suspend fun setSeenRankSeason(seasonStartEpochDay: Long) {}
+
+    /**
+     * Keeps [now] as the rank seen last and returns the one before it, in one step, so a rank up is
+     * found once. Null when none was seen yet, and on the day of a restore ([forgetSeenRank]).
+     * Kept outside the profile, so backups do not carry it.
+     */
+    suspend fun replaceSeenRank(now: SeenRank): SeenRank? = null
+
+    /**
+     * After a restore the rank is another diary's: the one seen is forgotten, and for the rest of
+     * the day every rank counts as the first, since the old one can still show for a moment.
+     */
+    suspend fun forgetSeenRank() {}
+
+    /** Marks that [day]'s calories reached the target. True the first time that day. */
+    suspend fun markTargetReached(day: LocalDate): Boolean = false
 
     /**
      * The days the user marked "Done logging", so averages can leave half-logged days out. Kept

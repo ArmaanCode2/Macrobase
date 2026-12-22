@@ -247,7 +247,7 @@ class PolishHomeSwipeTests {
         assertTrue(panel.contains("contentKey = { it.summary.date },"))
         assertTrue(panel.contains("daySlide(daySlideSide(homeCountKey(initialState), homeCountKey(targetState), reducedMotion))"))
         // The day on its way out keeps its own numbers
-        assertTrue(panel.contains("CaloriesOfDay(day = shownDay, ringsFillIn = ringsFillIn)"))
+        assertTrue(panel.contains("CaloriesOfDay(day = shownDay, ringsFillIn = ringsFillIn, glow = glow)"))
         // The day's name follows the day picked at once; the panel follows the summary, a frame or two later
         assertTrue(dayRow.contains("targetState = pickedDate,"))
         assertTrue(dayRow.contains("homeDayLabel(namedDate, viewModel.today())"))

@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.model.rank.SeenRank
 import com.macrobase.app.domain.model.StatsChoice
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -61,9 +62,13 @@ class PreferencesRepositoryImpl(
         /** ISO dates: when a backup was last exported from this phone, and when its reminder was put off. */
         val LAST_BACKUP_DAY = stringPreferencesKey("last_backup_day")
         val BACKUP_REMINDER_DISMISSED_DAY = stringPreferencesKey("backup_reminder_dismissed_day")
+        /** The rank seen last ([SeenRank.encode]), the ISO date of the last restore, and the last day that reached its target. */
+        val SEEN_RANK_TIER = stringPreferencesKey("seen_rank_tier")
+        val RANK_RESTORED_DAY = stringPreferencesKey("rank_restored_day")
+        val TARGET_REACHED_DAY = stringPreferencesKey("target_reached_day")
 
         /** Stored here but not part of the profile, so they do not count as a saved one. */
-        val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY, STATS_VIEW, STATS_WEIGHT_RANGE, STATS_CONSISTENCY_RANGE, STATS_AVERAGES_RANGE, LAST_BACKUP_DAY, BACKUP_REMINDER_DISMISSED_DAY)
+        val NOT_PROFILE: Set<Preferences.Key<*>> = setOf(SEEN_RANK_RULES_VERSION, SEEN_RANK_SEASON, FINISHED_LOG_DAYS, STATS_FINISHED_DAYS_ONLY, STATS_VIEW, STATS_WEIGHT_RANGE, STATS_CONSISTENCY_RANGE, STATS_AVERAGES_RANGE, LAST_BACKUP_DAY, BACKUP_REMINDER_DISMISSED_DAY, SEEN_RANK_TIER, RANK_RESTORED_DAY, TARGET_REACHED_DAY)
 
         fun of(choice: StatsChoice): Preferences.Key<String> = when (choice) {
             StatsChoice.VIEW -> STATS_VIEW
@@ -132,6 +137,32 @@ class PreferencesRepositoryImpl(
 
     override suspend fun setSeenRankSeason(seasonStartEpochDay: Long) {
         store.edit { it[Keys.SEEN_RANK_SEASON] = seasonStartEpochDay }
+    }
+
+    override suspend fun replaceSeenRank(now: SeenRank): SeenRank? {
+        var before: SeenRank? = null
+        store.edit { prefs ->
+            val restoredToday = prefs[Keys.RANK_RESTORED_DAY]?.let(::parseDay) == LocalDate.now(clock)
+            before = if (restoredToday) null else prefs[Keys.SEEN_RANK_TIER]?.let(SeenRank::decode)
+            prefs[Keys.SEEN_RANK_TIER] = now.encode()
+        }
+        return before
+    }
+
+    override suspend fun forgetSeenRank() {
+        store.edit { prefs ->
+            prefs.remove(Keys.SEEN_RANK_TIER)
+            prefs[Keys.RANK_RESTORED_DAY] = LocalDate.now(clock).toString()
+        }
+    }
+
+    override suspend fun markTargetReached(day: LocalDate): Boolean {
+        var first = false
+        store.edit { prefs ->
+            first = prefs[Keys.TARGET_REACHED_DAY] != day.toString()
+            prefs[Keys.TARGET_REACHED_DAY] = day.toString()
+        }
+        return first
     }
 
     override fun observeFinishedDays(): Flow<Set<LocalDate>> = finishedDaysFrom(data)

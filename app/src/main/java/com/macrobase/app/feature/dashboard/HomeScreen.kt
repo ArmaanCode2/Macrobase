@@ -1,5 +1,10 @@
 package com.macrobase.app.feature.dashboard
 
+import java.io.IOException
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
+import com.macrobase.app.core.designsystem.components.mbGlow
+import com.macrobase.app.core.designsystem.components.MbGlow
 import com.macrobase.app.core.designsystem.components.rememberMbTouchArea
 import com.macrobase.app.domain.model.withTypedGrams
 import com.macrobase.app.core.util.RunningDeletes
@@ -494,6 +499,34 @@ class HomeViewModel(
      */
     val dayMarkedDone: SharedFlow<Unit> = _dayMarkedDone.asSharedFlow()
 
+    private val _targetReached = Channel<Unit>(Channel.CONFLATED)
+
+    /** One event when a food takes today's calories into the on-target zone ([reachesTarget]), at most once a day. */
+    val targetReached: Flow<Unit> = _targetReached.receiveAsFlow()
+
+    /** Today's calories as Home last showed them, kept while it is away: food logged meanwhile is a change. */
+    private var caloriesSeen: CaloriesSeen? = null
+
+    /** Home shows [day]. */
+    fun onDayShown(day: HomeDay) {
+        val today = today()
+        if (!day.loaded || day.summary.date != today) return
+        val now = CaloriesSeen(today, day.summary.totalCaloriesIntake, day.summary.calorieGoal)
+        val reached = reachesTarget(caloriesSeen, now, today)
+        val wasOnTarget = caloriesSeen?.let { it.date == today && it.isOnTarget } == true
+        caloriesSeen = now
+        val prefs = preferencesRepository ?: return
+        if (!now.isOnTarget || wasOnTarget) return
+        viewModelScope.launch {
+            // Marked on the first picture of a day already on target too: it was reached before this one was drawn
+            try {
+                if (prefs.markTargetReached(today) && reached) _targetReached.trySend(Unit)
+            } catch (e: IOException) {
+                Log.w("HomeViewModel", "The day on target could not be marked: ${e.message}")
+            }
+        }
+    }
+
     fun setRevealedEntry(entryId: Long?) {
         _revealedEntryId.value = entryId
     }
@@ -770,17 +803,35 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     // How far the calories panel has followed a sideways swipe, in pixels
     val panelPull = remember { Animatable(0f) }
+    val messages = LocalMbMessages.current
+    // The two small moments of a day, each for its own event: a glow around the calorie bar (none with
+    // reduced motion), one vibration and one line
+    val glow = remember { MbGlow() }
+    val stillScreen by rememberUpdatedState(reducedMotion)
     // A day marked "Done logging" is felt once its mark is saved
     LaunchedEffect(viewModel) {
-        viewModel.dayMarkedDone.collect { haptics.confirm() }
+        viewModel.dayMarkedDone.collect {
+            haptics.confirm()
+            messages.show(DAY_DONE_MESSAGE)
+            if (!stillScreen) launch { glow.pulse() }
+        }
     }
+    LaunchedEffect(viewModel) {
+        viewModel.targetReached.collect {
+            // Once the bar has glided to its new place
+            if (!stillScreen) delay(MbMotion.RingMs.toLong())
+            haptics.confirm()
+            messages.show(ON_TARGET_MESSAGE)
+            if (!stillScreen) launch { glow.pulse() }
+        }
+    }
+    LaunchedEffect(viewModel, day) { viewModel.onDayShown(day) }
 
     // "Entry deleted" with its Undo, and what makes a waiting delete real
     HomeDeleteUndoMessage(viewModel)
 
     // A copy, move or delete says what it did once it is saved, with the tick, as Food Detail's
     // buttons do; a copy into the basket offers "View". The actions call this from their own "saved"
-    val messages = LocalMbMessages.current
     val announce: (HomeDone) -> Unit = { done ->
         val actionLabel = homeDoneActionLabel(done)
         messages.show(homeDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)
@@ -858,6 +909,7 @@ fun HomeScreen(
                     onSearch = onOpenSearch,
                     onScan = onScanLabel,
                     ringsFillIn = !ringsShown.value,
+                    glow = glow,
                     modifier = homeRowMotion(rowMotion)
                         .padding(top = AppSpacing.sectionGap)
                         // A sideways swipe steps a day, as a swipe on the calendar steps a month
@@ -1298,7 +1350,8 @@ private fun CaloriesPanel(
     onSearch: () -> Unit,
     onScan: () -> Unit,
     modifier: Modifier = Modifier,
-    ringsFillIn: Boolean = true
+    ringsFillIn: Boolean = true,
+    glow: MbGlow? = null
 ) {
     val reducedMotion = rememberReducedMotion()
     MbPanel(modifier = modifier.fillMaxWidth()) {
@@ -1312,7 +1365,7 @@ private fun CaloriesPanel(
                     label = "caloriesDay"
                 ) { shownDay ->
                     // Only this lambda's day is read inside, so a day on its way out keeps its own numbers
-                    CaloriesOfDay(day = shownDay, ringsFillIn = ringsFillIn)
+                    CaloriesOfDay(day = shownDay, ringsFillIn = ringsFillIn, glow = glow)
                 }
                 MbSearchPill(
                     placeholder = "Search foods to log\u2026",
@@ -1341,7 +1394,7 @@ private fun CaloriesPanel(
 
 /** One day's part of the calories panel: "eaten / target kcal", the calorie bar and the three macro rings. */
 @Composable
-private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean) {
+private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean, glow: MbGlow? = null) {
     val summary = day.summary
     // The day and its loaded flag, read from the same state as the totals: a new day shows at once
     val countKey = homeCountKey(day)
@@ -1375,7 +1428,9 @@ private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean) {
         CalorieBar(
             eaten = summary.totalCaloriesIntake,
             goal = summary.calorieGoal,
-            modifier = Modifier.padding(top = 14.dp),
+            modifier = Modifier
+                .padding(top = 14.dp)
+                .then(if (glow != null) Modifier.mbGlow(glow, color = AppColors.Primary, cornerRadius = 6.dp) else Modifier),
             resetKey = countKey
         )
         Row(

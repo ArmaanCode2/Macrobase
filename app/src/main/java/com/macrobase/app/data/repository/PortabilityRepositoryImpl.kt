@@ -293,6 +293,7 @@ class PortabilityRepositoryImpl(
                 // Restore Goals & Preferences as they were in the backup; a restore is not a
                 // strategy change, so nothing is scheduled for tomorrow (BUG-016)
                 val settingsNote = restoringSettings {
+                    preferencesRepository.forgetSeenRank()
                     records.goals?.let { g ->
                         goalsRepository.restoreGoalBackup(g)
                         imported++
@@ -442,6 +443,7 @@ class PortabilityRepositoryImpl(
                 var keptGoals = false
                 var keptProfile = false
                 val settingsNote = restoringSettings {
+                    preferencesRepository.forgetSeenRank()
                     records.goals?.let { g ->
                         if (goalsRepository.hasSavedGoals()) {
                             keptGoals = true

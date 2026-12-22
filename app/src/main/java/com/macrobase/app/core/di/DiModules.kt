@@ -1,5 +1,6 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.domain.usecase.rank.NoticeRankUpUseCase
 import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.domain.usecase.BackupReminderUseCase
 import com.macrobase.app.feature.quickcalories.QuickCaloriesViewModel
@@ -291,6 +292,7 @@ val useCaseModule = module {
     singleOf(::GetRankProfileUseCase)
     singleOf(::DismissRankRulesNoticeUseCase)
     singleOf(::DismissRankSeasonNoticeUseCase)
+    singleOf(::NoticeRankUpUseCase)
     singleOf(::GetWeeklyReviewUseCase)
     singleOf(::CalculateLifestyleScoreUseCase)
 }
