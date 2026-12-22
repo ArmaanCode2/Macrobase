@@ -23,6 +23,16 @@ interface PortabilityRepository {
     suspend fun writeBackupArchive(outputStream: OutputStream)
 
     /**
+     * [writeBackupArchive], and how many stored diary, weight and water records it left out because
+     * their day cannot be written as a date (audit of 13 Dec, BUG-007). A repository that leaves
+     * nothing out keeps this default.
+     */
+    suspend fun writeBackupArchiveCountingLeftOut(outputStream: OutputStream): Int {
+        writeBackupArchive(outputStream)
+        return 0
+    }
+
+    /**
      * Inspects and validates a backup ZIP archive from an InputStream.
      */
     suspend fun validateBackupArchive(inputStream: InputStream): BackupValidationResult

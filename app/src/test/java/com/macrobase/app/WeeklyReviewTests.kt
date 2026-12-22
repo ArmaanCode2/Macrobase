@@ -416,6 +416,7 @@ class WeeklyReviewRulesTests {
 
 /** Day totals are not needed here: only the foods of the week, for the tips. */
 private class WeekFoodsDiary(foods: List<LoggedFoodNutrients>) : DiaryRepository {
+    override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
     val foods = MutableStateFlow(foods)
     override fun observeLoggedFoodNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedFoodNutrients>> =
         foods.map { list -> list.filter { !it.date.isBefore(startDate) && !it.date.isAfter(endDate) } }

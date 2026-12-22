@@ -47,6 +47,19 @@ object MbMotion {
     const val LabelMs = 300
     const val RingMs = 700
     const val SwipeMs = 260
+
+    /** A tab's content rising in. */
+    const val TabEnterMs = 220
+
+    /** A pushed screen sliding in from the right, and the one underneath coming back. */
+    const val PushEnterMs = 280
+    const val PopEnterMs = 240
+
+    /** A pinned header's band fading in once content scrolls under it. */
+    const val HeaderBandMs = 200
+
+    /** For the new pieces' ways out (a message leaving): quicker than any way in. */
+    const val ExitMs = 140
 }
 
 /**

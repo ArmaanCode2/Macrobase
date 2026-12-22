@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.flow.Flow
 import androidx.lifecycle.SavedStateHandle
 import com.macrobase.app.core.util.WRITE_FAILED_MESSAGE
 import com.macrobase.app.data.repository.RecipeIngredientsJson
@@ -86,6 +87,7 @@ class WriteFailureTests {
         override suspend fun getWaterEntriesForDate(date: LocalDate) = emptyList<WaterEntry>()
         override fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate) = flowOf(emptyList<WaterEntry>())
         override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate) = emptyList<WaterEntry>()
+        override fun observeFirstWaterDate(): Flow<LocalDate?> = flowOf(null)
     }
 
     private class Weight(var failing: Boolean = true) : WeightRepository {
@@ -107,7 +109,6 @@ class WriteFailureTests {
         override suspend fun getFoodByBarcode(barcode: String): Food? = null
         override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
         override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-        override suspend fun getFavoriteFoods() = emptyList<Food>()
         override fun observeCustomFoods() = flowOf(emptyList<Food>())
         override suspend fun getCustomFoods() = emptyList<Food>()
         override suspend fun saveCustomFood(food: CustomFood): Long = if (failing) throw diskFull() else 1L
@@ -126,6 +127,7 @@ class WriteFailureTests {
     }
 
     private class Diary(var failing: Boolean = true, val failingReads: Boolean = false) : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun addEntries(entries: List<DiaryEntry>) {}
         override suspend fun addEntry(entry: DiaryEntry) = 0L
         override suspend fun getDiaryForDate(date: LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
@@ -181,7 +183,8 @@ class WriteFailureTests {
         assertEquals(WRITE_FAILED_MESSAGE, vm.writes.error.value)
 
         vm.writes.dismiss()
-        vm.deleteWaterEntry(3L)
+        vm.undoableDelete.request(3L)
+        vm.undoableDelete.commit()
         assertEquals(WRITE_FAILED_MESSAGE, vm.writes.error.value)
     }
 
@@ -214,7 +217,8 @@ class WriteFailureTests {
         assertFalse(saved)
         assertTrue(failed)
         val screen = source("feature/water/WaterScreen.kt")
-        assertTrue(screen.contains("enabled = !addingWater"))
+        // The Add button is off while an add is running: the app dialog's name for its confirm button's "enabled"
+        assertTrue(screen.contains("confirmEnabled = !addingWater"))
         assertTrue(screen.contains("onFailed = { addingWater = false }"))
     }
 

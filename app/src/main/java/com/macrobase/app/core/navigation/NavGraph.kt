@@ -1,5 +1,12 @@
 package com.macrobase.app.core.navigation
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.slideOutHorizontally
+import com.macrobase.app.feature.barcode.BarcodeScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
+import com.macrobase.app.feature.quickcalories.QuickCaloriesScreen
+import com.macrobase.app.feature.foods.RECIPE_LOG_ID_KEY
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.NavGraphBuilder
@@ -107,6 +114,12 @@ private fun NavGraphBuilder.screen(
     }
 }
 
+/**
+ * Whether going back from [leaving] is a swipe still under the finger: the screen is only popped once
+ * the finger lets go, so until then it is still the current one. Any other Back has popped it already.
+ */
+internal fun NavHostController.isBackSwipe(leaving: NavBackStackEntry): Boolean = currentBackStackEntry?.id == leaving.id
+
 /** Whether a navigation goes from one tab root to another: the bottom bar, Home's avatar, the "+" sheet. */
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(): Boolean =
     isTabRootRoute(initialState.destination.route) && isTabRootRoute(targetState.destination.route)
@@ -137,6 +150,17 @@ fun NavGraph(
     // The camera preview is a SurfaceView, which cannot follow a slide on older Android versions
     val scannerEnter = remember { fadeIn(tween(280, easing = MbMotion.Ease)) }
     val leave = remember { fadeOut(snap()) }
+    // A back swipe (Android 14 and later) moves the two screens with the finger, evenly: the one being
+    // left follows it and fades, and the one under it comes in from a quarter of the way. Hidden at
+    // once, as for a tap, it would leave an empty screen under a finger that moves slowly
+    val swipeLeave = remember(density) {
+        val shift = with(density) { 28.dp.roundToPx() }
+        fadeOut(tween(240, easing = LinearEasing)) + slideOutHorizontally(tween(240, easing = LinearEasing)) { shift }
+    }
+    val swipeEnter = remember(density) {
+        val shift = with(density) { 20.dp.roundToPx() }
+        fadeIn(tween(180, delayMillis = 60, easing = LinearEasing)) + slideInHorizontally(tween(240, easing = LinearEasing)) { -shift }
+    }
 
     NavHost(
         navController = navController,
@@ -150,8 +174,14 @@ fun NavGraph(
             }
         },
         exitTransition = { leave },
-        popEnterTransition = { if (isTabSwitch()) tabEnter else popEnter },
-        popExitTransition = { leave }
+        popEnterTransition = {
+            when {
+                navController.isBackSwipe(initialState) -> swipeEnter
+                isTabSwitch() -> tabEnter
+                else -> popEnter
+            }
+        },
+        popExitTransition = { if (navController.isBackSwipe(initialState)) swipeLeave else leave }
     ) {
         // Home Dashboard
         screen(
@@ -180,17 +210,25 @@ fun NavGraph(
             val basketViewModel: com.macrobase.app.feature.basket.BasketViewModel = koinViewModel()
             val basketItems by basketViewModel.items.collectAsState()
 
+            // Shown again after midnight passed on another screen: a Home left on today moves to the new
+            // day, as Stats and the trackers do. The app's own resume does not see that (BUG-040)
+            LifecycleResumeEffect(homeViewModel) {
+                homeViewModel.onAppResumed()
+                onPauseOrDispose { }
+            }
             HomeScreen(
                 viewModel = homeViewModel,
                 basketCount = basketItems.size,
                 onOpenSearch = { navController.navigate(homeViewModel.logContext().searchRoute) },
                 onScanLabel = {
-                    // The scan fills a new custom food form: the form opens first, so the result lands in it
-                    navController.navigate(Screen.EditCustomFood.createRoute())
+                    // The scan fills a new custom food form: the form opens first, so the result lands in it.
+                    // Saved from there, the food's own page opens for the day on Home, ready for the basket
+                    navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = homeViewModel.logContext()))
                     navController.navigate(Screen.NutritionLabelScanner.route)
                 },
-                onOpenBasket = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } },
+                onOpenBasket = { navController.openBasket() },
                 onOpenProfile = { navController.navigateToTopLevel(Screen.Preferences, homeViewModel) },
+                onOpenBackup = { navController.navigate(Screen.ImportExport.route) { launchSingleTop = true } },
                 onLogWeight = { dateEpochDay ->
                     navController.navigate(Screen.Weight.createRoute(dateEpochDay, openLog = true))
                 },
@@ -233,6 +271,9 @@ fun NavGraph(
             val dateEpochDayArg = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()
             val mealType = mealTypeArg?.let { runCatching { MealType.valueOf(it) }.getOrNull() }
             val viewModel: SearchViewModel = koinViewModel()
+            // The basket's count for the header's button, as Home gets it
+            val basketViewModel: com.macrobase.app.feature.basket.BasketViewModel = koinViewModel()
+            val basketItems by basketViewModel.items.collectAsState()
             SearchScreen(
                 viewModel = viewModel,
                 mealType = mealType,
@@ -243,7 +284,69 @@ fun NavGraph(
                 onCreateCustomFood = {
                     navController.navigate(Screen.EditCustomFood.createRoute())
                 },
-                onNavigateBack = { navController.popIfCurrent(backStackEntry) }
+                onNavigateBack = { navController.popIfCurrent(backStackEntry) },
+                basketCount = basketItems.size,
+                onOpenBasket = { navController.openBasket() },
+                // Nothing found: its calories can be logged under the name that was searched for
+                onQuickCalories = { name, targetMealType, dateEp ->
+                    navController.navigate(LogContext(dateEp?.let { LocalDate.ofEpochDay(it) }, targetMealType).quickCaloriesRoute(name))
+                },
+                onScanBarcode = {
+                    navController.navigate(LogContext(dateEpochDayArg?.let { LocalDate.ofEpochDay(it) }, viewModel.uiState.value.targetMealType).barcodeRoute)
+                },
+                // A usual that is a recipe: the recipes screen, with that recipe's log sheet open for this meal and day
+                onRecipeClick = { recipeId, targetMealType, dateEp ->
+                    navController.navigate(Screen.Recipes.route) { launchSingleTop = true }
+                    navController.currentBackStackEntry?.savedStateHandle?.let { saved ->
+                        saved[RECIPE_LOG_MEAL_KEY] = targetMealType.name
+                        saved[RECIPE_LOG_DAY_KEY] = dateEp
+                        saved[RECIPE_LOG_ID_KEY] = recipeId
+                    }
+                }
+            )
+        }
+
+        // Quick calories: a name and kcal, without a food
+        screen(
+            navController = navController,
+            route = Screen.QuickCalories.route,
+            arguments = listOf("mealType", "dateEpochDay", "name").map { name ->
+                navArgument(name) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            }
+        ) { backStackEntry ->
+            QuickCaloriesScreen(
+                viewModel = koinViewModel(),
+                initialName = backStackEntry.arguments?.getString("name"),
+                mealType = backStackEntry.arguments?.getString("mealType")?.let { name -> MealType.entries.firstOrNull { it.name == name } },
+                date = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) },
+                onDone = { navController.popIfCurrent(backStackEntry) }
+            )
+        }
+
+        // A product's barcode, read by the camera or typed
+        screen(
+            navController = navController,
+            route = Screen.Barcode.route,
+            arguments = listOf("mealType", "dateEpochDay").map { name ->
+                navArgument(name) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            }
+        ) { backStackEntry ->
+            val meal = backStackEntry.arguments?.getString("mealType")?.let { name -> MealType.entries.firstOrNull { it.name == name } }
+            val day = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
+            val logContext = LogContext(day, meal ?: homeViewModel.currentMeal())
+            BarcodeScreen(
+                viewModel = koinViewModel(),
+                onFoodFound = { foodId -> navController.openScannedFood(backStackEntry, foodId, logContext) },
+                onScanLabel = { barcode -> navController.openFormForBarcode(backStackEntry, barcode, logContext, scanLabel = true) },
+                onCreateFood = { barcode -> navController.openFormForBarcode(backStackEntry, barcode, logContext, scanLabel = false) }
             )
         }
 
@@ -272,6 +375,11 @@ fun NavGraph(
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
+                },
+                navArgument("afterScan") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
                 }
             )
         ) { backStackEntry ->
@@ -290,7 +398,10 @@ fun NavGraph(
                 date = targetDate,
                 entryId = entryIdArg,
                 basketItemId = basketItemIdArg,
-                onNavigateBack = { navController.popIfCurrent(backStackEntry) }
+                onNavigateBack = { navController.popIfCurrent(backStackEntry) },
+                // Runs from the message's "View" after this screen has closed, so it holds only the app's navController
+                onOpenBasket = { navController.openBasket() },
+                onEditingEntry = { backStackEntry.savedStateHandle[FORM_HOLDS_INPUT] = it }
             )
         }
 
@@ -380,26 +491,67 @@ fun NavGraph(
                         }
                         launchSingleTop = true
                     }
-                }
+                },
+                // An empty view's button: today and the meal of the time of day, as the "+" sheet's
+                // search and Log weight do away from Home (BUG-003: the route comes from LogContext)
+                onLogFood = { navController.navigate(LogContext(date = null, meal = homeViewModel.currentMeal()).searchRoute) },
+                onLogWeight = { navController.navigate(LogContext(date = null, meal = homeViewModel.currentMeal()).weightLogRoute) },
+                // An empty view counting finished days: today's Home, where a day is marked done, as the Home tab opens it
+                onGoHome = { navController.navigateToTodayDashboard(homeViewModel, keepTabLeft = true) },
+                // A most logged food: its detail page for the meal of the time of day, today, as Search opens a food
+                onOpenFood = { foodId -> navController.navigate(Screen.FoodDetail.createRoute(foodId, homeViewModel.currentMeal().name, null)) }
             )
         }
 
         // Foods tab: custom foods and recipes, switched in the dock
         screen(navController, Screen.CustomFoods.route) { backStackEntry ->
-            FoodsDestination(navController, backStackEntry, initialView = FOODS_VIEW_CUSTOM, showSwitchInContent = false)
+            FoodsDestination(navController, homeViewModel, backStackEntry, initialView = FOODS_VIEW_CUSTOM, showSwitchInContent = false)
         }
 
         // Edit / Create Custom Food
         screen(
             navController = navController,
             route = Screen.EditCustomFood.route,
-            arguments = listOf(navArgument("foodId") {
-                type = NavType.LongType
-                defaultValue = 0L
-            })
+            arguments = listOf(
+                navArgument("foodId") {
+                    type = NavType.LongType
+                    defaultValue = 0L
+                },
+                // A barcode no food had, for the new food to keep
+                navArgument("barcode") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                // Set by a scan that was started to log a food, with the meal and day to log it to
+                navArgument("thenLog") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+                navArgument("mealType") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("dateEpochDay") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
         ) { backStackEntry ->
             val foodId = backStackEntry.arguments?.getLong("foodId") ?: 0L
+            val formStart = customFoodFormStart(thenLog = backStackEntry.arguments?.getBoolean("thenLog") ?: false, foodId = foodId)
+            val logMealArg = backStackEntry.arguments?.getString("mealType")
+            val logDayArg = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()
             val viewModel: CustomFoodsViewModel = koinViewModel()
+            val barcodeArg = backStackEntry.arguments?.getString("barcode")
+            LaunchedEffect(viewModel, barcodeArg) { if (barcodeArg != null) viewModel.startWithBarcode(barcodeArg) }
+            LaunchedEffect(viewModel, backStackEntry) {
+                combine(viewModel.form, viewModel.existingFood) { _, _ -> viewModel.hasUnsavedChanges() }
+                    .distinctUntilChanged()
+                    .collect { backStackEntry.savedStateHandle[FORM_HOLDS_INPUT] = it }
+            }
 
             // Observe scanned draft returned from Scanner
             val scannedDraftFlow = backStackEntry.savedStateHandle.getStateFlow<com.macrobase.app.domain.model.scanner.NutritionLabelDraft?>("scanned_nutrition_draft", null)
@@ -417,7 +569,12 @@ fun NavGraph(
                 onScanLabelClick = {
                     navController.navigate(Screen.NutritionLabelScanner.route)
                 },
-                onSaveSuccess = { navController.popIfCurrent(backStackEntry) }
+                onSaveSuccess = { navController.popIfCurrent(backStackEntry) },
+                // A food scanned to log it (Home's scan button, or the "+" sheet's on any tab) opens its own page in place
+                // of this form; every other save goes back, and neither happens once this form is no longer on top (BUG-011)
+                onSaved = { savedFoodId ->
+                    navController.leaveCustomFoodForm(backStackEntry, afterCustomFoodSave(formStart, savedFoodId, logMealArg, logDayArg))
+                }
             )
         }
 
@@ -436,7 +593,7 @@ fun NavGraph(
 
         // Recipes opened as a pushed screen: the Foods views with their switch at the top
         screen(navController, Screen.Recipes.route) { backStackEntry ->
-            FoodsDestination(navController, backStackEntry, initialView = FOODS_VIEW_RECIPES, showSwitchInContent = true)
+            FoodsDestination(navController, homeViewModel, backStackEntry, initialView = FOODS_VIEW_RECIPES, showSwitchInContent = true)
         }
 
         // Edit / Create Recipe
@@ -495,7 +652,11 @@ fun NavGraph(
                 onNavigateBack = { navController.popIfCurrent(backStackEntry) },
                 // An empty basket has no day of its own: the day and meal Home is on, as the "+" sheet's search
                 onNavigateToSearch = { navController.navigate(homeViewModel.logContext().searchRoute) },
-                onNavigateToDashboard = { navController.popBackStack(Screen.Home.route, inclusive = false) },
+                // On the day it logged to, so the foods just logged are on the page the message is over
+                onNavigateToDashboard = { day ->
+                    day?.let(homeViewModel::onSelectDate)
+                    navController.returnFromLoggedBasket(backStackEntry)
+                },
                 onEditItem = { basketItemId, foodId ->
                     navController.navigate(Screen.FoodDetail.createRoute(foodId = foodId, basketItemId = basketItemId))
                 }
@@ -532,6 +693,7 @@ private fun ApplyRouteDateOnce(dateEpochDayArg: Long?, select: (LocalDate) -> Un
 @Composable
 private fun FoodsDestination(
     navController: NavHostController,
+    homeViewModel: HomeViewModel,
     backStackEntry: NavBackStackEntry,
     initialView: Int,
     showSwitchInContent: Boolean
@@ -541,6 +703,7 @@ private fun FoodsDestination(
     val selectedView by backStackEntry.savedStateHandle.getStateFlow(FOODS_VIEW_KEY, initialView).collectAsState()
     val recipeLogMeal by backStackEntry.savedStateHandle.getStateFlow<String?>(RECIPE_LOG_MEAL_KEY, null).collectAsState()
     val recipeLogDay by backStackEntry.savedStateHandle.getStateFlow<Long?>(RECIPE_LOG_DAY_KEY, null).collectAsState()
+    val recipeLogId by backStackEntry.savedStateHandle.getStateFlow<Long?>(RECIPE_LOG_ID_KEY, null).collectAsState()
     FoodsScreen(
         selectedView = selectedView,
         onSelectView = { backStackEntry.savedStateHandle[FOODS_VIEW_KEY] = it },
@@ -563,14 +726,20 @@ private fun FoodsDestination(
                 viewModel = recipesViewModel,
                 logMeal = recipeLogMeal?.let { name -> MealType.entries.firstOrNull { it.name == name } },
                 logDate = recipeLogDay?.let { LocalDate.ofEpochDay(it) },
+                logRecipeId = recipeLogId,
+                // Opened once: a rotation, or coming back to this screen, does not open the sheet again
+                onLogRecipeOpened = { backStackEntry.savedStateHandle[RECIPE_LOG_ID_KEY] = null },
                 onCreateClick = { navController.navigate(Screen.EditRecipe.createRoute()) },
                 onEditClick = { recipeId -> navController.navigate(Screen.EditRecipe.createRoute(recipeId)) },
-                // Back to the existing dashboard rather than stacking a second one on top
-                onLogSuccess = {
-                    if (!navController.popBackStack(Screen.Home.route, inclusive = false)) {
+                // Back to the existing dashboard rather than stacking a second one on top, on the day it logged to
+                onLogSuccess = { day ->
+                    homeViewModel.onSelectDate(day)
+                    if (!navController.returnFromLogging()) {
                         navController.navigate(Screen.Home.todayRoute())
                     }
-                }
+                },
+                // "View" on "<recipe> added to basket", as from Food Detail
+                onOpenBasket = { navController.openBasket() }
             )
         }
     )

@@ -90,7 +90,7 @@ class P2PhaseThreeScannerTests {
         assertEquals(1700.0, calories.sourceValue!!, 0.01)
         assertEquals("kJ", calories.sourceUnit)
         assertEquals(162.5, draft.perServingValues["calories"]!!.value, 0.1) // 680 kJ / 4.184
-        assertTrue(draft.warnings.any { it.contains("converted from 1700.0 kJ") })
+        assertTrue(draft.warnings.any { it.contains("converted from 1,700 kJ") })
     }
 
     @Test

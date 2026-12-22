@@ -462,6 +462,7 @@ class DiaryLoggingUnitTests {
  * In-memory Fake Diary Repository for deterministic domain unit testing.
  */
 private class FakeDiaryRepository : DiaryRepository {
+    override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
     private val entriesFlow = MutableStateFlow<Map<Long, DiaryEntry>>(emptyMap())
     private val goal = Goal(dailyCalorieGoal = 2000.0)
 

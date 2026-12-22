@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.scanner
 
+import com.macrobase.app.core.util.wholeNumber
 import kotlin.math.roundToInt
 import android.graphics.Rect
 import com.macrobase.app.domain.model.ServingUnit
@@ -50,6 +51,105 @@ class NutritionLabelParser {
     companion object {
         const val KJ_TO_KCAL_FACTOR = 4.184
         const val MAX_KCAL_PER_100G = 900.0
+        /**
+         * A serving's weight in grams: a whole number, never the end of another ("2x15g", or the "5 g"
+         * of "12,5 g"), and a decimal comma has one or two digits, so "1,000 g" is never 1 g.
+         */
+        private val SERVING_GRAMS: Pattern =
+            Pattern.compile("""(?<![0-9A-Za-z])(?<![0-9][.,])([0-9]+(?:\.[0-9]+|,[0-9]{1,2})?)\s*(?:g|gm|gms|grams)\b""", Pattern.CASE_INSENSITIVE)
+
+        /** A parser's [servingNutrientEnd], built once; the table detector reads serving lines with it too. */
+        private val SERVING_NUTRIENT_END: Regex by lazy { NutritionLabelParser().servingNutrientEnd }
+
+        private val COMBINING_MARKS = Regex("""\p{Mn}+""")
+
+        /** Accents on Latin letters only: a vowel sign of an Indian script is part of its letter. */
+        private val LATIN_ACCENTS = Regex("""(?<=\p{IsLatin})\p{Mn}+""")
+
+        /**
+         * [text] without accents on its Latin letters, and with "ss" for a German sharp s, in the same
+         * case: the word lists have none, while a label prints "Prot\u00E9ines", "\u00C9nergie",
+         * "Mati\u00E8res grasses" and "Eiwei\u00DF".
+         */
+        internal fun withoutLatinAccents(text: String): String {
+            if (text.all { it.code < 128 }) return text
+            val parted = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(LATIN_ACCENTS, "")
+            return java.text.Normalizer.normalize(parted, java.text.Normalizer.Form.NFC).replace("\u00DF", "ss")
+        }
+
+        /**
+         * Whether a gram figure printed after [prefix] (the line's text before it) is a nutrient's,
+         * not the serving's weight: a nutrient's word, in any language the parser reads, ends the text
+         * before it, maybe with "per serving" or "pro Portion" between ("Amount per serving: Fat 8g",
+         * "Protein per serving 24 g", "Fett pro Portion 8 g"). A word inside the serving's description
+         * does not count: "Serving Size: 1 Protein Bar (60g)" is the bar's weight (review of the audit
+         * of 13 Dec, BUG-002). Accents are dropped first, as the word lists have none.
+         */
+        internal fun gramsFollowANutrient(prefix: String): Boolean {
+            val folded = java.text.Normalizer.normalize(prefix, java.text.Normalizer.Form.NFD).replace(COMBINING_MARKS, "")
+            return SERVING_NUTRIENT_END.containsMatchIn(folded.lowercase(Locale.ROOT))
+        }
+
+        /**
+         * The serving weight in grams on a serving line [text]: its first gram figure from [from] on,
+         * unless that figure is a nutrient's ([gramsFollowANutrient]). For "Serving Size: 1 Protein
+         * Bar (60g)" and "Serving size (protein bar) 45 g", whose weight follows words a serving
+         * pattern does not read.
+         */
+        internal fun servingGramsAfter(text: String, from: Int): Double? {
+            val m = SERVING_GRAMS.matcher(text)
+            if (from !in 0..text.length || !m.find(from)) return null
+            if (gramsFollowANutrient(text.substring(0, m.start()))) return null
+            return NutritionDigitCorrector.parseDecimal(m.group(1), "g")?.takeIf { it > 0.0 }
+        }
+
+        /** A serving's weight or volume on its line, up to a closing bracket: "30 g", "(250 ml)", "(2.1 oz)". */
+        private val SERVING_AMOUNT = Regex("""(?<![0-9A-Za-z])(?<![0-9][.,])[0-9]+(?:\.[0-9]+|,[0-9]{1,2})?\s*(?:g|gm|gms|grams|ml|(?:fl\.?\s*)?oz)\b\s*\)?""", RegexOption.IGNORE_CASE)
+
+        private val PER_WEIGHED_SERVING = Regex("""\bper\s+[0-9]+(?:[.,][0-9]+)?\s*(?:g|gm|gms|grams|ml)\s+(?:serving|serve|portion)\b""")
+
+        internal val ENERGY_UNITS = setOf("kcal", "cal", "cals", "kj")
+
+        /** Where a line starts to speak of the serving. */
+        private val SERVING_WORDS = Regex("""\b(?:serving\s*size|serve\s*size|per\s+serving|per\s*serve|per\s+portion|servings?|serve|portion)\b""", RegexOption.IGNORE_CASE)
+
+        private val WORDS_READER: NutritionLabelParser by lazy { NutritionLabelParser() }
+
+        /**
+         * Where [text], a serving line, speaks of the serving itself: from its words to its weight,
+         * whichever comes first ("Serving size: 1 Protein Bar (60g)", "30 g serving"). Null when it
+         * gives no weight. A nutrient's grams are not the serving's ([gramsFollowANutrient]).
+         */
+        internal fun servingSpan(text: String): IntRange? {
+            val words = SERVING_WORDS.find(text) ?: return null
+            val before = SERVING_AMOUNT.findAll(text).lastOrNull { it.range.last < words.range.first && text.substring(it.range.last + 1, words.range.first).isBlank() }
+            val after = SERVING_AMOUNT.find(text, words.range.last + 1)
+            val amount = listOfNotNull(before, after).firstOrNull { !gramsFollowANutrient(text.substring(0, it.range.first)) } ?: return null
+            return minOf(words.range.first, amount.range.first)..maxOf(words.range.last, amount.range.last)
+        }
+
+        /**
+         * What [text], a serving line, says of the serving: its [servingSpan], or, when it gives no
+         * weight that can be read ("1 Protein Bar (609)"), its words up to the first nutrient that has
+         * its figure. Null when the line is a nutrient's own ("Energy per portion 120 kcal").
+         */
+        internal fun servingPart(text: String): IntRange? {
+            servingSpan(text)?.let { return it }
+            val words = SERVING_WORDS.find(text) ?: return null
+            val nutrient = WORDS_READER.nutrientWithFigure.find(text)?.range?.first ?: text.length
+            return if (words.range.first < nutrient) words.range.first until nutrient else null
+        }
+
+        /**
+         * Whether [text], a serving line, says only what the serving is: outside of that
+         * ([servingPart]) no nutrient has its figure beside it. "Serving Size: 1 Protein Bar (60g)"
+         * does; "Per serving (30 g): Protein 6 g" also holds the protein. Another figure, as in "12
+         * servings per container", is no nutrient's.
+         */
+        internal fun namesOnlyTheServing(text: String): Boolean {
+            val part = servingPart(text)
+            return !WORDS_READER.nutrientWithFigure.containsMatchIn(if (part == null) text else text.replaceRange(part, " | "))
+        }
         const val SALT_TO_SODIUM_FACTOR = 2.54 // 1g Salt ≈ 393.4mg Sodium (Salt / 2.54)
     }
 
@@ -136,6 +236,12 @@ class NutritionLabelParser {
             else -> rawBasis
         }
 
+        // What the serving line says of the serving is never also a nutrient's row: "Serving Size: 1
+        // Protein Bar (60g)" is a 60 g bar, not 60 g of protein (100 g per 100 g) (review of 8d2c60b,
+        // item 17). What else is printed on it still counts: "Per serving (30 g): Protein 6 g"
+        val servingLines = setOfNotNull(servingInfo.servingDescription, spatialResult.servingDescription).map { it.trim() }.toSet()
+        fun withoutServing(row: SpatialRow): SpatialRow? = if (row.text.trim() in servingLines) besideServing(row) else row
+
         // Filter sections: Amino Acid Profile or Ingredients end the table only once a nutrient row
         // with its number has been read. Above that they are text printed before the table (BUG-012)
         val filteredRows = mutableListOf<SpatialRow>()
@@ -144,7 +250,7 @@ class NutritionLabelParser {
         // A claim above the table ("High Protein Bar 20g Protein") is not the nutrient's row. Those
         // rows are only a last resort, for a label that prints its header below its values (BUG-013)
         val tableStart = tableStartIndex(spatialRows)
-        val rowsAboveTable = spatialRows.take(tableStart).filterNot { isIngredientText(it.text.lowercase(Locale.ROOT)) }
+        val rowsAboveTable = spatialRows.take(tableStart).filterNot { isIngredientText(it.text.lowercase(Locale.ROOT)) }.mapNotNull(::withoutServing)
         for (row in spatialRows.drop(tableStart)) {
             val lower = row.text.lowercase(Locale.ROOT)
             if (lower.contains("nutrition") || lower.contains("nutrients") || lower.contains("100g") || lower.contains("energy") || lower.contains("protein")) {
@@ -159,7 +265,7 @@ class NutritionLabelParser {
             if (foundTableOrNutrient && LabelRowFilters.isDailyValueFootnote(lower)) {
                 break
             }
-            filteredRows.add(row)
+            filteredRows.add(withoutServing(row) ?: continue)
             if (ALL_NUTRIENT_WORDS.containsMatchIn(lower) && row.elements.any(::holdsValue)) nutrientRowSeen = true
         }
 
@@ -278,7 +384,7 @@ class NutritionLabelParser {
                     if (kj100 != null) p.copy(isEstimated = true, sourceValue = kj100, sourceUnit = "kJ") else p
                 }
                 if (kj100 != null) {
-                    warnings.add("Calories converted from $kj100 kJ (${p100.value} kcal)")
+                    warnings.add("Calories converted from ${wholeNumber(kj100)} kJ (${wholeNumber(p100.value)} kcal)")
                 }
                 per100gMap["calories"] = p100
                 if (cellServ != null) {
@@ -304,7 +410,7 @@ class NutritionLabelParser {
             calories = extractEnergy(filteredRows, normalizedFullText, columns, basis, effectiveServingGrams, per100gMap, perServingMap, rdaMap)
                 ?: extractEnergy(rowsAboveTable, normalizedFullText, columns, basis, effectiveServingGrams, per100gMap, perServingMap, rdaMap)
         }
-        val caloriesKj = extractKjEnergy(filteredRows, normalizedFullText, columns, basis, per100gMap, perServingMap, servingGrams = effectiveServingGrams)
+        var caloriesKj = extractKjEnergy(filteredRows, normalizedFullText, columns, basis, per100gMap, perServingMap, servingGrams = effectiveServingGrams)
         var protein = resolveNutrient("protein", PROTEIN_PATTERNS, "g")
         var carbs = resolveNutrient("carbs", CARBS_PATTERNS, "g")
         var fat = resolveNutrient("fat", FAT_PATTERNS, "g")
@@ -319,49 +425,6 @@ class NutritionLabelParser {
         var potassium = resolveNutrient("potassium", POTASSIUM_PATTERNS, "mg")
         var calcium = resolveNutrient("calcium", CALCIUM_PATTERNS, "mg")
         var iron = resolveNutrient("iron", IRON_PATTERNS, "mg")
-
-        // Handle Salt -> Sodium estimation if Sodium is missing and Salt is present
-        if (sodium == null && salt != null) {
-            val estimatedSodiumMg = (salt.value / SALT_TO_SODIUM_FACTOR) * 1000.0
-            val roundedMg = (estimatedSodiumMg * 10.0).roundToLong() / 10.0
-            sodium = ParsedNutrientValue(
-                value = roundedMg,
-                unit = "mg",
-                basis = salt.basis,
-                confidence = ConfidenceLevel.MEDIUM,
-                isEstimated = true,
-                rawMatch = "Salt ${salt.value}g",
-                sourceText = "Salt ${salt.value}g"
-            )
-            warnings.add("Sodium estimated from ${salt.value}g Salt (${sodium.value} mg)")
-        }
-
-        // Handle kJ-only conversion if Calories (kcal) is missing and kJ is found
-        if (calories == null && caloriesKj != null) {
-            val convertedKcal = caloriesKj.value / KJ_TO_KCAL_FACTOR
-            val roundedKcal = (convertedKcal * 10.0).roundToLong() / 10.0
-            calories = ParsedNutrientValue(
-                value = roundedKcal,
-                unit = "kcal",
-                basis = caloriesKj.basis,
-                confidence = ConfidenceLevel.MEDIUM,
-                isEstimated = true,
-                rawMatch = "${caloriesKj.value} kJ",
-                sourceText = "${caloriesKj.value} kJ"
-            )
-            warnings.add("Calories converted from ${caloriesKj.value} kJ (${calories.value} kcal)")
-            // The serving column's kJ in kcal too, as a label printed in kcal has it (BUG-032)
-            val servingKj = perServingMap["caloriesKj"]
-            if (servingKj != null && perServingMap["calories"] == null) {
-                perServingMap["calories"] = servingKj.copy(
-                    value = (servingKj.value / KJ_TO_KCAL_FACTOR * 10.0).roundToLong() / 10.0,
-                    unit = "kcal",
-                    isEstimated = true,
-                    sourceValue = servingKj.value,
-                    sourceUnit = "kJ"
-                )
-            }
-        }
 
         // 5. Table-Wide Serving Relationship Validation & Column Swap Correction
         val servingGrams = effectiveServingGrams
@@ -423,7 +486,60 @@ class NutritionLabelParser {
                 potassium = per100gMap["potassium"] ?: potassium
                 calcium = per100gMap["calcium"] ?: calcium
                 iron = per100gMap["iron"] ?: iron
+                // The kJ figure moves with its column too (audit of 13 Dec, BUG-002)
+                caloriesKj = per100gMap["caloriesKj"] ?: caloriesKj
             }
+        }
+
+        // Sodium from salt and kcal from kJ are worked out only now, from the columns as they are
+        // once 5a has swapped them: before, a swapped label kept the serving column's salt and kJ
+        // (audit of 13 Dec, BUG-002)
+        // Handle Salt -> Sodium estimation if Sodium is missing and Salt is present
+        if (sodium == null && salt != null) {
+            val estimatedSodiumMg = (salt.value / SALT_TO_SODIUM_FACTOR) * 1000.0
+            val roundedMg = (estimatedSodiumMg * 10.0).roundToLong() / 10.0
+            sodium = ParsedNutrientValue(
+                value = roundedMg,
+                unit = "mg",
+                basis = salt.basis,
+                confidence = ConfidenceLevel.MEDIUM,
+                isEstimated = true,
+                rawMatch = "Salt ${salt.value}g",
+                sourceText = "Salt ${salt.value}g"
+            )
+            warnings.add("Sodium estimated from ${salt.value}g Salt (${sodium.value} mg)")
+        }
+
+        // Handle kJ-only conversion if Calories (kcal) is missing and kJ is found
+        if (calories == null && caloriesKj != null) {
+            val convertedKcal = caloriesKj.value / KJ_TO_KCAL_FACTOR
+            val roundedKcal = (convertedKcal * 10.0).roundToLong() / 10.0
+            calories = ParsedNutrientValue(
+                value = roundedKcal,
+                unit = "kcal",
+                basis = caloriesKj.basis,
+                confidence = ConfidenceLevel.MEDIUM,
+                isEstimated = true,
+                rawMatch = "${caloriesKj.value} kJ",
+                sourceText = "${caloriesKj.value} kJ"
+            )
+            warnings.add("Calories converted from ${wholeNumber(caloriesKj.value)} kJ (${wholeNumber(calories.value)} kcal)")
+            // The serving column's kJ in kcal too, as a label printed in kcal has it (BUG-032)
+            val servingKj = perServingMap["caloriesKj"]
+            if (servingKj != null && perServingMap["calories"] == null) {
+                perServingMap["calories"] = servingKj.copy(
+                    value = (servingKj.value / KJ_TO_KCAL_FACTOR * 10.0).roundToLong() / 10.0,
+                    unit = "kcal",
+                    isEstimated = true,
+                    sourceValue = servingKj.value,
+                    sourceUnit = "kJ"
+                )
+            }
+        }
+
+        if (servingGrams != null && servingGrams > 0.0) {
+            val sGrams = servingGrams
+            val keysToCheck = listOf("calories", "protein", "carbs", "fat", "saturatedFat", "transFat", "fiber", "sugar", "sodium")
 
             // 5b. Contextual Decimal Point Loss Recovery (e.g. 77g vs 7.7g)
             for (key in keysToCheck) {
@@ -602,7 +718,7 @@ class NutritionLabelParser {
             val high = calories?.takeIf { it.value > MAX_KCAL_PER_100G }
             if (high != null) {
                 calories = high.copy(needsReview = true, confidence = ConfidenceLevel.LOW)
-                warnings.add("${high.value} kcal per 100 g is more than any food contains. Check the energy value.")
+                warnings.add("${wholeNumber(high.value)} kcal per 100 g is more than any food contains. Check the energy value.")
             }
         }
 
@@ -836,6 +952,28 @@ class NutritionLabelParser {
     // HELPER EXTRACTION FUNCTIONS
     // =========================================================================
 
+    /** [row], the serving line, without what it says of the serving; null when that is all it says ([namesOnlyTheServing]). */
+    private fun besideServing(row: SpatialRow): SpatialRow? {
+        val words = row.elements.map { it.text.trim() }
+        val text = if (words.isEmpty()) row.text else words.joinToString(" ")
+        if (namesOnlyTheServing(text)) return null
+        val span = servingPart(text) ?: return row
+        if (words.isEmpty()) return row.copy(text = text.removeRange(span).trim())
+        val kept = mutableListOf<OcrElement>()
+        var start = 0
+        for ((i, word) in words.withIndex()) {
+            val end = start + word.length
+            // The part of the word before the serving's words, and the part after them
+            for (part in listOf(start until minOf(end, span.first), maxOf(start, span.last + 1) until end)) {
+                if (part.isEmpty()) continue
+                val shown = text.substring(part.first, part.last + 1).trim()
+                if (shown.isNotEmpty()) kept.add(row.elements[i].copy(text = shown))
+            }
+            start = end + 1
+        }
+        return row.copy(text = kept.joinToString(" ") { it.text }, elements = kept)
+    }
+
     private fun detectBasis(lines: List<OcrLine>, fullText: String): NutritionBasis {
         val lowerText = fullText.lowercase(Locale.ROOT)
 
@@ -853,6 +991,9 @@ class NutritionLabelParser {
         ) {
             return NutritionBasis.PER_SERVING
         }
+
+        // "Per 30 g serving": the weight printed before the word
+        if (PER_WEIGHED_SERVING.containsMatchIn(lowerText)) return NutritionBasis.PER_SERVING
 
         // "Per 1 cup (250 mL)", "Per bar (40g)", "Per biscuit": one unit of the food (BUG-020)
         if (PER_UNIT_WITH_WEIGHT_PATTERN.containsMatchIn(lowerText) || PER_ITEM_PATTERN.containsMatchIn(lowerText)) {
@@ -887,6 +1028,9 @@ class NutritionLabelParser {
         for (line in lines) {
             val matcher = pattern.matcher(line.text)
             if (matcher.find()) {
+                // "Protein per portion 24 g", "Energy per portion 120 kcal": the figure is the nutrient's
+                val figure = listOf(1, 3).map(matcher::start).firstOrNull { it >= 0 }
+                if (figure != null && gramsFollowANutrient(line.text.substring(0, figure))) continue
                 val q1Str = matcher.group(1)?.trim()
                 val q1 = if (q1Str != null && q1Str.contains("/")) {
                     val parts = q1Str.split("/")
@@ -897,6 +1041,8 @@ class NutritionLabelParser {
                     servingNumber(q1Str)
                 }
                 val u1 = matcher.group(2)?.trim()?.lowercase(Locale.ROOT)
+                // "Per portion: 120 kcal" is its energy, not its size
+                if (u1 in ENERGY_UNITS) continue
                 val q2 = servingNumber(matcher.group(3))
                 val u2 = matcher.group(4)?.trim()?.lowercase(Locale.ROOT)
 
@@ -948,9 +1094,7 @@ class NutritionLabelParser {
         }
 
         if (grams == null) {
-            // A whole number, never the end of another ("2x15g", or the "5 g" of "12,5 g"), and a
-            // decimal comma has one or two digits, so "1,000 g" is never 1 g
-            val gramPattern = Pattern.compile("""(?<![0-9A-Za-z])(?<![0-9][.,])([0-9]+(?:\.[0-9]+|,[0-9]{1,2})?)\s*(?:g|gm|gms|grams)\b""", Pattern.CASE_INSENSITIVE)
+            val gramPattern = SERVING_GRAMS
             for (line in lines) {
                 val t = line.text.lowercase(Locale.ROOT)
                 if ((t.contains("serving") || t.contains("serve") || t.contains("portion")) &&
@@ -958,6 +1102,12 @@ class NutritionLabelParser {
                 ) {
                     val m = gramPattern.matcher(line.text)
                     while (m.find()) {
+                        // Right after a nutrient's name the grams are that nutrient's: "Amount per
+                        // serving: Fat 8g", "Protein per serving 24 g" or "Fett pro Portion 8 g" says
+                        // nothing of the serving's weight, and no later figure on the line can (audit of
+                        // 13 Dec, BUG-002). A nutrient's word in the serving's description does not
+                        // count: "Serving Size: 1 Protein Bar (60g)" is the bar's 60 g
+                        if (gramsFollowANutrient(line.text.substring(0, m.start()))) break
                         val gVal = servingNumber(m.group(1))
                         // Ignore 100g if it appears next to "per 100" or is the 100g column header
                         if (gVal == 100.0 && (t.contains("100g") || t.contains("100 g") || t.contains("100gm") || t.contains("per 100"))) {
@@ -1698,12 +1848,41 @@ class NutritionLabelParser {
             """\bper\s*100\s*(?:g|gm|ml)\b|\bamount\s+per\s+serving\b|\btypical\s+(?:values?|composition)\b|\bserving\s+size\b"""
     )
 
-    /** Any nutrient's word, longest first; "includes" opens the added sugars of a US label. */
-    private val ALL_NUTRIENT_WORDS: Regex = (
+    /** Every nutrient's word of every language the parser reads. */
+    private val NUTRIENT_WORDS: List<String> =
         ENERGY_PATTERNS + PROTEIN_PATTERNS + CARBS_PATTERNS + FAT_PATTERNS + SAT_FAT_PATTERNS + TRANS_FAT_PATTERNS +
             CHOLESTEROL_PATTERNS + FIBER_PATTERNS + SUGAR_PATTERNS + ADDED_SUGAR_PATTERNS.filterNot { it.contains(".*") } +
-            SODIUM_PATTERNS + SALT_PATTERNS + POTASSIUM_PATTERNS + CALCIUM_PATTERNS + IRON_PATTERNS + "includes"
-        ).sortedByDescending { it.length }.let { words -> Regex(words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""")) }
+            SODIUM_PATTERNS + SALT_PATTERNS + POTASSIUM_PATTERNS + CALCIUM_PATTERNS + IRON_PATTERNS
+
+    /** Any nutrient's word, longest first; "includes" opens the added sugars of a US label. */
+    private val ALL_NUTRIENT_WORDS: Regex = (NUTRIENT_WORDS + "includes")
+        .sortedByDescending { it.length }.let { words -> Regex(words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""")) }
+
+    /**
+     * A nutrient's word ending a line's text, maybe followed by "per serving" in a language the
+     * parser reads ("pro Portion", "par portion", "je Portion"): [ALL_NUTRIENT_WORDS] without
+     * "includes", anchored to the end (see [gramsFollowANutrient]).
+     */
+    internal val servingNutrientEnd: Regex = NUTRIENT_WORDS.sortedByDescending { it.length }.let { words ->
+        Regex(
+            words.joinToString("|", prefix = """\b(?:""", postfix = """)\b""") +
+                """[\s:,]*(?:\([^)0-9]*\)[\s:,]*)?(?:\(?\s*(?:per|pro|par|pour|por|je)\s+(?:serv\w*|portion\w*|porci\w*)\s*\)?[\s:]*)?$"""
+        )
+    }
+
+    /**
+     * A nutrient's word with its own figure right beside it: after it, with no more than its unit in
+     * brackets or "per serving" between ("Fat 8 g", "Energy (kcal) per portion 120"), or before it
+     * with its unit ("6 g protein"). "Protein Bar (60g)" is a food's name with the food's weight.
+     */
+    internal val nutrientWithFigure: Regex = NUTRIENT_WORDS.sortedByDescending { it.length }.joinToString("|").let { words ->
+        Regex(
+            """\b(?:$words)\b[\s:,]*(?:\([^)0-9]*\)[\s:,]*)?(?:(?:value|content)\b[\s:]*)?""" +
+                """(?:\(?\s*(?:per|pro|par|pour|por|je)\s+(?:serv\w*|portion\w*|porci\w*)\s*\)?[\s:]*)?[<>~]?\s*[0-9]""" +
+                """|[0-9]\s*(?:g|mg|mcg|kcal|cal|kj)\s+(?:of\s+)?(?:$words)\b""",
+            RegexOption.IGNORE_CASE
+        )
+    }
 
     /** [ocr] with every line and word through [normalizeOcrMisreads]; the full text stays as read, for review. */
     private fun withCorrectedWords(ocr: OcrResult): OcrResult = ocr.copy(
@@ -1716,7 +1895,7 @@ class NutritionLabelParser {
     )
 
     private fun normalizeOcrMisreads(text: String): String {
-        var normalized = NutritionDigitCorrector.correctRowText(text)
+        var normalized = NutritionDigitCorrector.correctRowText(withoutLatinAccents(text))
         // Text corrections
         normalized = normalized.replace(Regex("""\bProte1n\b""", RegexOption.IGNORE_CASE), "Protein")
         normalized = normalized.replace(Regex("""\bCarbohydrat\s+e\b""", RegexOption.IGNORE_CASE), "Carbohydrate")

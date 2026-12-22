@@ -144,7 +144,10 @@ class SpatialTableDetector {
             val top = (line.spatialBounds ?: NutritionLabelParser.SpatialBox.fromAndroidRect(line.boundingBox))?.top
             footnoteTop == null || top == null || top < footnoteTop
         }
-        val detectedRows = detectNutrientRows(tableLines, allElements, detectedColumns, logLines)
+        // A serving line printed under the column headers that says only what the serving is ("Serving
+        // Size: 1 Protein Bar (60g)") is not the protein's row
+        val servingLine = servingInfo.description?.takeIf(NutritionLabelParser::namesOnlyTheServing)
+        val detectedRows = detectNutrientRows(tableLines.filterNot { it.text.trim() == servingLine }, allElements, detectedColumns, logLines)
 
         // 4. Grid Cell Token Assignment (X in Column, Y in Row)
         val cells = assignTokensToCells(allElements, tableLines, detectedColumns, detectedRows, logLines, LabelRowFilters.numbersBeforePercentSign(ocrResult.lines))
@@ -247,10 +250,14 @@ class SpatialTableDetector {
 
             val matcher = pattern.matcher(text)
             if (matcher.find()) {
+                // "Protein per portion 24 g": the figure is the nutrient's, not the serving's
+                val figure = listOf(1, 3).map(matcher::start).firstOrNull { it >= 0 }
+                if (figure != null && NutritionLabelParser.gramsFollowANutrient(text.substring(0, figure))) continue
                 val q1Str = matcher.group(1)?.trim()
                 // A decimal comma ("12,5 g") reads as one number (BUG-033)
                 val q1 = q1Str?.let { NutritionDigitCorrector.parseDecimal(it, "g") }
                 val u1 = matcher.group(2)?.trim()?.lowercase(Locale.ROOT)
+                if (u1 in NutritionLabelParser.ENERGY_UNITS) continue
                 val q2 = matcher.group(3)?.let { NutritionDigitCorrector.parseDecimal(it, "g") }
                 val q2Unit = matcher.group(4)?.lowercase(Locale.ROOT)
 
@@ -272,6 +279,19 @@ class SpatialTableDetector {
                     unit = ServingUnit.GRAMS
                     desc = text.trim()
                     break
+                } else {
+                    // "Serving Size: 1 Protein Bar (60g)", "Serving size (protein bar) 45 g": the weight
+                    // follows words the pattern does not read, and the parser's own reading of the line
+                    // never reached this table's column check. A nutrient's grams are never it (review
+                    // of the audit of 13 Dec, BUG-002)
+                    val weight = NutritionLabelParser.servingGramsAfter(text, matcher.start())
+                    if (weight != null) {
+                        size = q1 ?: 1.0
+                        grams = weight
+                        unit = ServingUnit.GRAMS
+                        desc = text.trim()
+                        break
+                    }
                 }
             }
         }

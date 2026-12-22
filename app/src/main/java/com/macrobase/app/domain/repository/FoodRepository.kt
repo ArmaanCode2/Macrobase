@@ -16,7 +16,6 @@ interface FoodRepository {
     suspend fun getFoodByBarcode(barcode: String): Food?
     suspend fun getFoodServings(foodId: Long): List<Serving>
     suspend fun getRecentFoods(limit: Int = 10): List<Food>
-    suspend fun getFavoriteFoods(): List<Food>
     fun observeCustomFoods(): Flow<List<Food>>
     suspend fun getCustomFoods(): List<Food>
     suspend fun saveCustomFood(food: CustomFood): Long

@@ -107,11 +107,28 @@ object AppColors {
     val ChartLine = Color(0xFF7FDC48)
     val ChartArea = Color(0x1A7FDC48)       // rgba(127,220,72,0.10)
     val ChartGrid = Color(0x29FFFFFF)       // White at 16%
+    // The calories chart's bars, one for each heatmap category in that category's hue, each at
+    // least 3:1 against a panel (#050505) as a graphic must be. The heatmap's cells keep the
+    // calendar colours above, which a thin bar would lose against the panel (1.62:1 and 2.36:1).
+    val ChartBarUnder = Color(0xFF31723F)   // Under budget, CalendarGreenSubtle's hue: 3.50:1
+    val ChartBarOn = Color(0xFF3CB956)      // On target, as CalendarGreenOptimal: 8.02:1
+    val ChartBarOver = Color(0xFF75731F)    // Moderately over, as CalendarRedWarning: 4.10:1
+    val ChartBarHigh = Color(0xFFA74833)    // High over target, CalendarRedAlert's hue: 3.51:1
     val FabInk = Color(0xFF06200C)
     val AvatarInk = Color(0xFFA6F2AE)
     val AvatarFill = Color(0xFF0B120D)
     val SearchPillFill = Color(0x40000000)  // rgba(0,0,0,0.25)
     val ScanOutlineBorder = Color(0x8C5BD86A) // rgba(91,216,106,0.55)
+
+    /**
+     * How much of a disabled control is drawn: the whole control, fill and ink, at 60%. The
+     * lowest step of 0.05 at which every disabled label stays at least 3:1, worked out from the
+     * tokens in sRGB over the panel fill (white 1.8% on black): TextSecondary needs 0.52 (3.79:1
+     * at 0.6), TextPrimary 0.37 and ChipInk 0.39, and a Primary button's OnPrimary label against
+     * its own dimmed gradient needs 0.6 at the gradient's darkest stop (3.1:1). Only a
+     * placeholder (TextMuted) in a disabled field stays under it, at 2.75:1.
+     */
+    const val DisabledAlpha = 0.6f
 }
 
 /** The design's gradients (design.txt section 2). */

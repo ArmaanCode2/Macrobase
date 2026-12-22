@@ -1,5 +1,9 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.model.statesOnlyCalories
+import com.macrobase.app.domain.repository.DailyFoodLogs
+import com.macrobase.app.domain.repository.DailySecondaryNutrients
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.macrobase.app.core.util.settledOnLane
 import kotlinx.coroutines.CoroutineDispatcher
 import com.macrobase.app.core.util.onLane
@@ -53,6 +57,9 @@ class DiaryRepositoryImpl(
         return userDatabase.diaryDao().getEntryById(entryId)?.toDomain()
     }
 
+    override suspend fun getLastEntryForFood(foodId: Long): DiaryEntry? =
+        userDatabase.diaryDao().getLastEntryForFood(foodId)?.toDomain()
+
     /** The day's meals and totals, worked out on the calculation lane. */
     override fun observeDiaryForDate(date: LocalDate): Flow<DailyNutritionSummary> =
         observeDiaryForDateFlow(date).onLane(calculationDispatcher)
@@ -99,6 +106,9 @@ class DiaryRepositoryImpl(
                 totalFiberGrams = totalFiber,
                 totalSugarGrams = totalSugar,
                 totalSodiumMg = totalSodium,
+                totalPotassiumMg = secondaryTotals.potassiumMg,
+                totalCalciumMg = secondaryTotals.calciumMg,
+                totalIronMg = secondaryTotals.ironMg,
                 totalWaterMl = waterMl ?: 0.0,
                 waterGoalMl = prefs.dailyWaterGoalMl,
                 meals = meals,
@@ -234,6 +244,37 @@ class DiaryRepositoryImpl(
         }
     }
 
+    override fun observeDailySecondaryNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<DailySecondaryNutrients>> =
+        userDatabase.diaryDao().observeDaySecondaryNutrients(startDate.toEpochDay(), endDate.toEpochDay()).map { rows ->
+            rows.map {
+                DailySecondaryNutrients(
+                    date = LocalDate.ofEpochDay(it.dateEpochDay),
+                    calories = it.calories,
+                    fiberGrams = it.fiber,
+                    sugarGrams = it.sugar,
+                    sodiumMg = it.sodium,
+                    saturatedFatGrams = it.saturatedFat,
+                    transFatGrams = it.transFat,
+                    cholesterolMg = it.cholesterol,
+                    potassiumMg = it.potassium,
+                    calciumMg = it.calcium,
+                    ironMg = it.iron
+                )
+            }
+        }
+
+    override fun observeDailyFoodLogs(startDate: LocalDate, endDate: LocalDate): Flow<List<DailyFoodLogs>> =
+        userDatabase.diaryDao().observeDayFoodLogs(startDate.toEpochDay(), endDate.toEpochDay()).map { rows ->
+            rows.map { DailyFoodLogs(LocalDate.ofEpochDay(it.dateEpochDay), it.foodId, it.foodName, it.timesLogged, it.calories) }
+        }
+
+    override fun observeFirstLogDate(): Flow<LocalDate?> =
+        userDatabase.diaryDao().observeFirstEntryEpochDay()
+            .map { epochDay -> epochDay?.let(LocalDate::ofEpochDay) }
+            .distinctUntilChanged()
+
+    override fun observeLoggedDayCount(): Flow<Int> = userDatabase.diaryDao().observeLoggedDayCount().distinctUntilChanged()
+
     override fun observeMealNutrients(startDate: LocalDate, endDate: LocalDate): Flow<List<LoggedMealNutrients>> {
         return userDatabase.diaryDao().observeMealNutrients(startDate.toEpochDay(), endDate.toEpochDay()).map { rows ->
             rows.map {
@@ -243,7 +284,8 @@ class DiaryRepositoryImpl(
                     calories = it.loggedCalories,
                     proteinGrams = it.loggedProtein,
                     sugarGrams = it.loggedSugar,
-                    sodiumMg = it.loggedSodium
+                    sodiumMg = it.loggedSodium,
+                    statesMacros = !statesOnlyCalories(it.foodId, it.loggedCalories, it.loggedProtein, it.loggedCarbs, it.loggedFat)
                 )
             }
         }
@@ -269,6 +311,9 @@ class DiaryRepositoryImpl(
         loggedSaturatedFat = calculatedNutrition.saturatedFatGrams,
         loggedTransFat = calculatedNutrition.transFatGrams,
         loggedCholesterol = calculatedNutrition.cholesterolMg,
+        loggedPotassium = calculatedNutrition.potassiumMg,
+        loggedCalcium = calculatedNutrition.calciumMg,
+        loggedIron = calculatedNutrition.ironMg,
         createdAt = loggedAt.toEpochMilli()
     )
 
@@ -291,7 +336,10 @@ class DiaryRepositoryImpl(
             saturatedFatGrams = loggedSaturatedFat,
             transFatGrams = loggedTransFat,
             cholesterolMg = loggedCholesterol,
-            sodiumMg = loggedSodium
+            sodiumMg = loggedSodium,
+            potassiumMg = loggedPotassium,
+            calciumMg = loggedCalcium,
+            ironMg = loggedIron
         )
 
         // Catalog ids are huge (10^15+), so the custom and recipe ranges never overlap them.

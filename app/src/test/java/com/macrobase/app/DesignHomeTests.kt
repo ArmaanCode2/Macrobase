@@ -94,11 +94,11 @@ class DesignHomeTests {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(prefs: PreferencesRepository) = HomeViewModel(
+    private fun viewModel(prefs: PreferencesRepository, clock: MutableTestClock = MutableTestClock(today)) = HomeViewModel(
         getDailyDiaryUseCase = GetDailyDiaryUseCase(DiaryRepositoryImpl(db, goals)),
         deleteDiaryEntryUseCase = DeleteDiaryEntryUseCase(DiaryRepositoryImpl(db, goals)),
         addFoodToBasketUseCase = AddFoodToBasketUseCase(InMemoryBasketRepository()),
-        clock = MutableTestClock(today),
+        clock = clock,
         preferencesRepository = prefs,
         getGoalsUseCase = GetGoalsUseCase(goals),
         addWaterEntryUseCase = AddWaterEntryUseCase(WaterRepositoryImpl(db))
@@ -133,6 +133,31 @@ class DesignHomeTests {
         assertEquals(40.0, profile.carbPercentage, 0.0)
         assertEquals(30.0, profile.fatPercentage, 0.0)
         collector.cancel()
+    }
+
+    // The wiring no unit test can run: Home's own resume, and the day it opens on after logging
+    @Test
+    fun homeMovesToTheNewDayWhenShownAgainAndOpensOnTheDayLoggedTo() {
+        val nav = listOf(java.io.File("src/main/java"), java.io.File("app/src/main/java")).first { it.isDirectory }
+            .resolve("com/macrobase/app/core/navigation/NavGraph.kt").readText().replace("\r\n", "\n")
+        assertTrue(nav.contains("LifecycleResumeEffect(homeViewModel) {\n                homeViewModel.onAppResumed()"))
+        assertTrue(nav.contains("day?.let(homeViewModel::onSelectDate)"))
+        assertTrue(nav.contains("onLogSuccess = { day ->\n                    homeViewModel.onSelectDate(day)"))
+    }
+
+    // Home stayed on screen past midnight: its "+" logged to the new day and its water to the old one
+    @Test
+    fun quickAddAfterMidnightLogsToTheNewDay() = runBlocking {
+        val clock = MutableTestClock(today)
+        val vm = viewModel(FakePreferences(UserPreferences()), clock)
+        clock.advanceBy(java.time.Duration.ofDays(1))
+        vm.quickAddWater()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val water = WaterRepositoryImpl(db)
+        assertEquals(250.0, water.getWaterTotalForDate(today.plusDays(1)), 0.0)
+        assertEquals(0.0, water.getWaterTotalForDate(today), 0.0)
+        assertEquals(today.plusDays(1), vm.selectedDate.value)
     }
 
     @Test
@@ -170,7 +195,7 @@ class DesignHomeTests {
     fun dayAndCalorieLabels() {
         assertEquals("Today", homeDayLabel(today, today))
         assertEquals("Yesterday", homeDayLabel(today.minusDays(1), today))
-        assertEquals("Wednesday, 10/14", homeDayLabel(today.minusDays(3), today))
+        assertEquals("Wed, 14 Oct", homeDayLabel(today.minusDays(3), today))
         // Rounded, never truncated (AGENTS.md section 2.2), with a thousands separator
         assertEquals("2,000", formatKcal(1999.8))
         assertEquals("776", formatKcal(776.4))

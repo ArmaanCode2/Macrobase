@@ -16,11 +16,21 @@ object PortabilityConfig {
     // 1.x ignore it, and older backups restore it as unknown.
     // 1.5.0: preferences.json also carries finishedDays, the days marked "Done logging". Additive:
     // apps reading 1.x ignore it, and older backups restore as no finished days.
-    const val BACKUP_FORMAT_VERSION = "1.5.0"
+    // 1.6.0: preferences.json also carries statsFinishedDaysOnly, the Stats "Finished days" switch.
+    // Additive: apps reading 1.x ignore it; a restore from an older backup leaves this phone's switch.
+    // 1.7.0: diary entries also carry potassium, calcium and iron, recipes their cooked weight and
+    // custom foods their barcode, each null when not stated. Additive: apps reading 1.x ignore them.
+    // An older backup says nothing about them, so a Merge keeps this phone's barcode and cooked weight.
+    const val BACKUP_FORMAT_VERSION = "1.7.0"
     // The app that wrote the backup, shown on the import preview. Follows versionName in app/build.gradle.kts
     const val CURRENT_APP_VERSION = com.macrobase.app.BuildConfig.VERSION_NAME
     const val DATABASE_SCHEMA_VERSION = DatabaseConfig.USER_DATABASE_VERSION
     const val MIN_SUPPORTED_BACKUP_VERSION = "1.0.0"
+
+    // The years a diary, weight or water record restores on without its dateString agreeing: the
+    // app's date picker's (audit BUG-007; see BackupDays)
+    const val FIRST_RESTORABLE_YEAR = 1900
+    const val LAST_RESTORABLE_YEAR = 2100
 
     // A backup refused because of its size (BUG-047): over the limits, or more than this phone's memory
     const val BACKUP_OVER_LIMIT_MESSAGE = "This backup is larger than MacroBase can restore."

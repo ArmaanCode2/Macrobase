@@ -59,10 +59,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Updating from v1.2.8 to v1.2.9 with a phone's data in place. The update adds no Room version (the
- * database stays at 5) and only new keys to the profile's DataStore, so the diary, foods, weight,
- * water and profile are read exactly as v1.2.8 left them, and a user who never marks a day sees the
- * same averages as before. A v1.2.8 backup (format 1.4.0) still restores.
+ * Updating from v1.2.8 (database version 5, as v1.2.9's) with a phone's data in place. The database
+ * goes to version 6, which only adds empty columns, and the profile's DataStore gets only new keys, so
+ * the diary, foods, weight, water and profile are read exactly as v1.2.8 left them, and a user who
+ * never marks a day sees the same averages as before. A v1.2.8 backup (format 1.4.0) still restores.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -123,10 +123,11 @@ class UpgradeFromV128Tests {
         "loggedSaturatedFat, loggedTransFat, loggedCholesterol, createdAt"
 
     @Test
-    fun theDatabaseStaysAtVersion5() {
-        assertEquals(5, DatabaseConfig.USER_DATABASE_VERSION)
-        assertEquals(5, PortabilityConfig.DATABASE_SCHEMA_VERSION)
-        assertFalse("A new schema version needs a migration and a v1.2.8 upgrade test", File(schemaDir, "6.json").exists())
+    fun theDatabaseGoesToVersion6() {
+        assertEquals(6, DatabaseConfig.USER_DATABASE_VERSION)
+        assertEquals(6, PortabilityConfig.DATABASE_SCHEMA_VERSION)
+        assertTrue(File(schemaDir, "6.json").isFile)
+        assertFalse("A new schema version needs a migration and a v1.2.8 upgrade test", File(schemaDir, "7.json").exists())
     }
 
     // Every row keeps every value, an unstated nutrient stays null and a stated 0.0 stays 0.0
@@ -177,8 +178,12 @@ class UpgradeFromV128Tests {
         assertEquals(410.0, room.recipeDao().getAllRecipes().single().caloriesPerServing, 0.0)
         assertEquals(72.4, room.weightDao().getAllWeightEntriesList().single().weightKg, 0.0)
         assertEquals(250.0, room.waterDao().getAllWaterLogsList().single().amountMl, 0.0)
-        // Same version, so nothing was migrated and no pre-upgrade copy was made
-        assertFalse(File(File(context.filesDir, "database-backups"), "$name.v5").exists())
+        // What version 6 added was never stated for these rows
+        assertTrue(diary.all { it.loggedPotassium == null && it.loggedCalcium == null && it.loggedIron == null })
+        assertNull(customFood.barcode)
+        assertNull(room.recipeDao().getAllRecipes().single().cookedWeightGrams)
+        // The file as v1.2.8 left it was copied before the upgrade
+        assertTrue(File(File(context.filesDir, "database-backups"), "$name.v5").exists())
 
         // The new Patterns query reads the same rows, the nulls kept
         val diaryRepository = DiaryRepositoryImpl(room, goals)

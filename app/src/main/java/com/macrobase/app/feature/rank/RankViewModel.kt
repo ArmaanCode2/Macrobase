@@ -1,5 +1,11 @@
 package com.macrobase.app.feature.rank
 
+import com.macrobase.app.domain.usecase.rank.NoticeRankUpUseCase
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.Channel
+import java.io.IOException
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.domain.model.rank.LifestyleScore
@@ -41,7 +47,9 @@ class RankViewModel(
     private val dismissRankRulesNoticeUseCase: DismissRankRulesNoticeUseCase,
     private val dismissRankSeasonNoticeUseCase: DismissRankSeasonNoticeUseCase,
     /** Null leaves out the weekly review card. */
-    private val getWeeklyReviewUseCase: GetWeeklyReviewUseCase? = null
+    private val getWeeklyReviewUseCase: GetWeeklyReviewUseCase? = null,
+    /** Null never says a rank is new. */
+    private val noticeRankUpUseCase: NoticeRankUpUseCase? = null
 ) : ViewModel() {
 
     /** The profile, with this week against last week once the week's diary is read. */
@@ -63,6 +71,24 @@ class RankViewModel(
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = RankUiState(isLoading = true)
         )
+
+    private val _rankUps = Channel<RankTier>(Channel.CONFLATED)
+
+    /** Each new rank once, when the screen first shows it. */
+    val rankUps: Flow<RankTier> = _rankUps.receiveAsFlow()
+
+    /** The screen shows [profile]'s rank: a higher one than it showed last goes to [rankUps]. */
+    fun onRankShown(profile: RankProfile) {
+        val notice = noticeRankUpUseCase ?: return
+        viewModelScope.launch {
+            try {
+                notice(profile)?.let { _rankUps.trySend(it) }
+            } catch (e: IOException) {
+                // The store could not be written: the rank is shown all the same, only the moment is missed
+                Log.w("RankViewModel", "The rank seen could not be kept: ${e.message}")
+            }
+        }
+    }
 
     fun dismissRulesNotice() {
         viewModelScope.launch { dismissRankRulesNoticeUseCase() }

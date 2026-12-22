@@ -65,7 +65,11 @@ data class DiaryEntryBackupDto(
     /** Stable id of the logged custom food; Room row ids change when a backup is restored. */
     val customFoodUuid: String? = null,
     /** Stable id of the logged recipe, for the same reason. */
-    val recipeUuid: String? = null
+    val recipeUuid: String? = null,
+    // Added in backup format 1.7.0; null in older backups, which never stated them
+    val loggedPotassium: Double? = null,
+    val loggedCalcium: Double? = null,
+    val loggedIron: Double? = null
 )
 
 /**
@@ -90,7 +94,9 @@ data class CustomFoodBackupDto(
     val createdAt: Long,
     val customUnitName: String? = null,
     /** Format 1.4.0; null in older backups, which never stated it. */
-    val saturatedFatGrams: Double? = null
+    val saturatedFatGrams: Double? = null,
+    /** Format 1.7.0; null in older backups, which never stated it. */
+    val barcode: String? = null
 )
 
 /**
@@ -105,7 +111,9 @@ data class RecipeBackupDto(
     val proteinPerServing: Double,
     val carbsPerServing: Double,
     val fatPerServing: Double,
-    val createdAt: Long
+    val createdAt: Long,
+    /** Format 1.7.0; null in older backups, which never stated it. */
+    val cookedWeightGrams: Double? = null
 )
 
 /**
@@ -194,7 +202,9 @@ data class UserPreferencesBackupDto(
     val targetWeightKg: Double?,
     val dailyWaterGoalMl: Double,
     /** Format 1.5.0: ISO dates of the days marked "Done logging"; null in older backups. */
-    val finishedDays: List<String>? = null
+    val finishedDays: List<String>? = null,
+    /** Format 1.6.0: Stats counts finished days only; null in older backups (audit of 13 Dec, BUG-004). */
+    val statsFinishedDaysOnly: Boolean? = null
 )
 
 /**
@@ -208,8 +218,43 @@ data class MacroBaseBackupData(
     val weightEntries: List<WeightEntryBackupDto> = emptyList(),
     val waterEntries: List<WaterLogBackupDto> = emptyList(),
     val goals: GoalBackupDto? = null,
-    val preferences: UserPreferencesBackupDto? = null
+    val preferences: UserPreferencesBackupDto? = null,
+    /**
+     * Records left out because their day cannot be restored or written (audit BUG-007): read from a
+     * backup, they are named in the preview and the restore's result; at export, they are counted.
+     * Not part of the backup format.
+     */
+    val leftOut: List<LeftOutBackupRecord> = emptyList()
 )
+
+/**
+ * A diary, weight or water record left out of a restore (or an export) because its day cannot be
+ * restored (audit BUG-007): its file and place in it, 1 for the first, never its content.
+ */
+data class LeftOutBackupRecord(
+    val file: String,
+    val position: Int,
+    /** True when the record names a readable date outside the years restored; false when it names none. */
+    val datedOutsideRange: Boolean
+)
+
+/** How many left-out records [leftOutRecordsText] names before it only counts the rest. */
+private const val LEFT_OUT_NAMED = 5
+
+/**
+ * The records [records] names, for the backup preview and the restore's result, or null for none:
+ * "Left out, as their day cannot be restored: diary.json record 3 (no readable date), weight.json
+ * record 2 (dated outside 1900 to 2100)." Places only, never content (BUG-047).
+ */
+fun leftOutRecordsText(records: List<LeftOutBackupRecord>): String? {
+    if (records.isEmpty()) return null
+    val years = "${PortabilityConfig.FIRST_RESTORABLE_YEAR} to ${PortabilityConfig.LAST_RESTORABLE_YEAR}"
+    val named = records.take(LEFT_OUT_NAMED).joinToString(", ") { record ->
+        "${record.file} record ${record.position} (" + (if (record.datedOutsideRange) "dated outside $years" else "no readable date") + ")"
+    }
+    val more = if (records.size > LEFT_OUT_NAMED) ", and ${records.size - LEFT_OUT_NAMED} more" else ""
+    return "Left out, as their day cannot be restored: $named$more."
+}
 
 /**
  * Result of validating an archive prior to restoration.
@@ -229,7 +274,9 @@ data class BackupPreview(
     val appVersion: String,
     val backupVersion: String,
     val counts: BackupRecordCountsDto,
-    val backupData: MacroBaseBackupData
+    val backupData: MacroBaseBackupData,
+    /** The records the restore will leave out, named ([leftOutRecordsText]); null when none are. */
+    val leftOutText: String? = null
 )
 
 /**

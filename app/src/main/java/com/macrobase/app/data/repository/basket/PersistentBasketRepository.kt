@@ -1,9 +1,12 @@
 package com.macrobase.app.data.repository.basket
 
 import android.util.Log
+import com.macrobase.app.domain.model.basket.BasketItem
 import com.macrobase.app.domain.repository.basket.BasketRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
@@ -25,21 +28,50 @@ class PersistentBasketRepository private constructor(
 
     constructor(file: File, scope: CoroutineScope) : this(file, scope, InMemoryBasketRepository(load(file)))
 
+    /** Held while the file is written: the saver and [clearBasketDurably] share the file and its temporary one. */
+    private val fileLock = Any()
+
+    /**
+     * What the file holds now, read before the saver starts, so changes made before it runs are still
+     * saved. Comparing contents (not instances) means a basket that is emptied again is still written,
+     * and a value equal to the file is never rewritten. Only touched under [fileLock].
+     */
+    private var onDisk: List<BasketItem> = delegate.items.value
+
     init {
-        // Read before launching: changes made before the collector starts must still be saved
-        val loaded = delegate.items.value
         scope.launch {
-            // What the file holds now. Comparing contents (not instances) means a basket that is
-            // emptied again is still written, and a value equal to the file is never rewritten.
-            var onDisk = loaded
-            delegate.items.collect { items ->
-                if (items != onDisk && save(items)) onDisk = items
+            delegate.items.collect { saveLatest() }
+        }
+    }
+
+    /**
+     * Writes what the basket holds now, not the value that woke the saver: a save of an older value
+     * that started before [clearBasketDurably] then never lands after it (audit of 13 Dec, BUG-003).
+     * Returns false if the write failed; the next change then tries again.
+     */
+    private fun saveLatest(): Boolean = synchronized(fileLock) {
+        val items = delegate.items.value
+        items == onDisk || save(items).also { saved -> if (saved) onDisk = items }
+    }
+
+    /**
+     * Empties the basket and writes the file before returning, instead of leaving it to the saver,
+     * which runs later on its own thread: a process ended in between brought the old basket back at
+     * the next start (audit of 13 Dec, BUG-003). When the file cannot be written it is deleted, as no
+     * file reads as an empty basket.
+     */
+    override suspend fun clearBasketDurably() {
+        delegate.clearBasket()
+        withContext(Dispatchers.IO) {
+            if (saveLatest()) return@withContext
+            synchronized(fileLock) {
+                if (delegate.items.value.isEmpty() && runCatching { Files.deleteIfExists(file.toPath()) }.isSuccess) onDisk = emptyList()
             }
         }
     }
 
-    /** Returns false if the write failed; the next change then tries again. */
-    private fun save(items: List<com.macrobase.app.domain.model.basket.BasketItem>): Boolean {
+    /** Returns false if the write failed. Called under [fileLock]. */
+    private fun save(items: List<BasketItem>): Boolean {
         return try {
             file.parentFile?.mkdirs()
             val temp = File(file.parentFile, file.name + ".tmp")

@@ -310,10 +310,14 @@ object BackupArchiveManager {
             preferences = preferences
         )
 
+        // A diary, weight or water record on a day that does not restore is left out and named in
+        // the preview, after the record counts, which see the file as written. A missing day used to
+        // be read as 1970-01-01, one in milliseconds failed every later export, and then one such
+        // record refused the whole backup (audit of 13 Dec, BUG-007)
         return BackupValidationResult(
             isValid = true,
             manifest = manifest,
-            backupData = backupData
+            backupData = BackupDays.withRestorableDays(backupData)
         )
     }
 

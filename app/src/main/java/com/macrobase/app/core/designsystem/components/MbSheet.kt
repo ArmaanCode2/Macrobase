@@ -1,5 +1,9 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +57,31 @@ fun Modifier.topEdgeBorder(color: Color, radius: Dp): Modifier = drawWithContent
 }
 
 /**
+ * Slides a sheet away once one of its buttons has done its job, where removing it would make it
+ * vanish in one frame: [hide] (the sheet's own slide), then [dismiss], then [then]. The work
+ * itself is started before this is called, so it never waits for the slide.
+ *
+ * [dismiss] runs whenever this is entered, whether the slide finishes, is cut short (Back, a
+ * finger on the sheet) or its caller is cancelled, so no sheet is left behind with its buttons
+ * spent. It does not run if the caller's coroutine was cancelled before it started this.
+ *
+ * [then] is what follows on the screen (a message, the next screen). It runs once, after
+ * [dismiss], also after a slide that was cut short, because the work is already done. It does
+ * not run when the caller's coroutine was cancelled, for example by a rotation in the 0.3 s of
+ * the slide: the write is done then, but its confirmation is not shown.
+ */
+internal suspend fun slideSheetAway(hide: suspend () -> Unit, dismiss: () -> Unit, then: () -> Unit = {}) {
+    try {
+        hide()
+    } finally {
+        // Read before anything else runs: a slide cut short leaves this coroutine alive, a screen that left does not
+        val screenIsThere = currentCoroutineContext().isActive
+        dismiss()
+        if (screenIsThere) then()
+    }
+}
+
+/**
  * C10 Bottom sheet: #0A0D0B with 28 dp top corners and an Edge-2 top line, a grab handle, the title
  * at the top left with a close "X" at the top right, the content, then an optional footer row of
  * actions. [onDismiss] runs after the sheet has slid away. [onClose] replaces what the close button
@@ -68,6 +97,7 @@ fun MbSheet(
     scrollable: Boolean = true,
     onClose: (() -> Unit)? = null,
     footer: (@Composable RowScope.() -> Unit)? = null,
+    titleLiveRegion: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -117,7 +147,10 @@ fun MbSheet(
                             text = title,
                             style = AppTypography.Header1,
                             color = AppColors.TextPrimary,
-                            modifier = Modifier.weight(1f).semantics { heading() }
+                            modifier = Modifier.weight(1f).semantics {
+                                heading()
+                                if (titleLiveRegion) liveRegion = LiveRegionMode.Polite
+                            }
                         )
                         MbIconButton(icon = Ph.X.light, contentDescription = "Close", onClick = onClose ?: close, tint = AppColors.TextSecondary)
                     }

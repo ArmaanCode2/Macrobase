@@ -26,7 +26,7 @@ MacroBase is an offline-first, Android-only nutrition-tracking application engin
    - **User Database (`macrobase_user.db`)**: Read/write AndroidX Room database (`UserDatabase`) storing personal logs (`diary_entries`, `custom_foods`, `recipes`, `weight_entries`, `water_logs`).
    - **User Preferences**: Daily goals and display preferences persist via AndroidX DataStore (`user_goals`, `user_prefs`).
 4. **Immutable Historical Snapshot Strategy**:
-   - When a user logs a food or recipe, `DiaryEntryEntity` stores the food reference **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `servingDescription`, `gramWeight`). The six secondary nutrient columns are nullable: `null` means the food did not state the value, `0.0` means it has none (section 2.4).
+   - When a user logs a food or recipe, `DiaryEntryEntity` stores the food reference **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `loggedPotassium`, `loggedCalcium`, `loggedIron`, `servingDescription`, `gramWeight`). The nine secondary nutrient columns are nullable: `null` means the food did not state the value, `0.0` means it has none (section 2.4).
    - If the built-in database is updated, or if a custom food / recipe is later edited or deleted, **historical diary entries must remain 100% immutable and accurate**. Never retroactively modify or cascade-delete historical logs.
 
 ---
@@ -69,6 +69,7 @@ $$\text{Net Carbs} = \max(0.0, \text{Carbohydrates} - \text{Dietary Fiber})$$
   $$\text{Total Nutrition} = \sum_{i=1}^{N} \text{CalculateNutritionForServingUseCase}(\text{food}_i, \text{serving}_i, \text{quantity}_i)$$
 - Per-serving nutrition divides total nutrition by `servingsProduced`:
   $$\text{Nutrition Per Serving} = \frac{\text{Total Nutrition}}{\text{servingsProduced}}$$
+- A recipe may state its cooked weight $W$ (`cookedWeightGrams`, optional). Its `Serving` then weighs $W / \text{servingsProduced}$ and a `"1 g"` serving is added, so section 2.1's rule for user-owned foods logs it by grams. Without a cooked weight a logged serving has no gram weight.
 - A recipe is logged into the basket/diary as a single atomic `Food` item; never explode recipe ingredients into individual diary logs.
 
 ---
@@ -92,7 +93,7 @@ $$\text{Net Carbs} = \max(0.0, \text{Carbohydrates} - \text{Dietary Fiber})$$
 
 ### 4.1. Room Database Versions & Migrations
 - Active Room database: `macrobase_user.db` (`DatabaseConfig.USER_DATABASE_NAME`).
-- Current version: `DatabaseConfig.USER_DATABASE_VERSION = 5`.
+- Current version: `DatabaseConfig.USER_DATABASE_VERSION = 6`.
 - Registered migrations:
   - `MIGRATION_1_2`: Added `customUnitName TEXT` to `custom_foods`.
   - `MIGRATION_2_3`: Added nullable `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat` and `loggedCholesterol` (`REAL`, no default) to `diary_entries`. Rows from version 2 get `null` (not recorded).
@@ -101,6 +102,7 @@ $$\text{Net Carbs} = \max(0.0, \text{Carbohydrates} - \text{Dietary Fiber})$$
     - Any diary column the code does not know is kept, with every row, in `diary_entries_v3_backup`.
     - The tables are the same as in version 3.
   - `MIGRATION_4_5`: Added nullable `saturatedFatGrams REAL` (no default) to `custom_foods`. Custom foods saved before it get `null` (not stated).
+  - `MIGRATION_5_6`: Added nullable `loggedPotassium`, `loggedCalcium` and `loggedIron` (`REAL`) to `diary_entries`, `cookedWeightGrams` (`REAL`) to `recipes`, and `barcode` (`TEXT`, indexed) to `custom_foods`. Rows saved before it get `null` (not stated).
   - `UserDatabase.create()` copies the database file to `files/database-backups/<name>.v<N>` before Room upgrades it from version N, once per version.
 - **Migration Invariant**:
   - Every Room migration must keep every row. Prefer `ALTER TABLE ... ADD COLUMN ...` (nullable or with a `DEFAULT`). A change SQLite cannot make in place, such as dropping `NOT NULL`, rebuilds the table and copies every row, as `MIGRATION_3_4` does.
@@ -116,6 +118,8 @@ To prevent primary key collisions across federated food sources within a unified
   $$\text{foodId} = 100\_000\_000\text{L} + \text{customFoodEntity.id}$$
 - **Recipes**: IDs offset by `Recipe.FOOD_ID_OFFSET = 200_000_000L`, up to `Recipe.FOOD_ID_RANGE_END` (`300_000_000L`):
   $$\text{foodId} = 200\_000\_000\text{L} + \text{recipeEntity.id}$$
+- **Unlinked entries**: the first id of each range (`100_000_000L`, `200_000_000L`) names no food. A diary entry has it when its custom food or recipe is gone or replaced: a restore writes it, and so does logging a basket item whose food has since been renamed, deleted or replaced. Calories logged without a food (Quick calories, `quickCaloriesFood`) have the first one too. The entry keeps its own name and values.
+- **Barcodes**: a custom food's `barcode` holds digits only; a packaged product's is its `source_id` in `branded_foods.db`, `OFF:<digits>`. Compare numbers through `Barcode.spellings`, since the zeros in front are written differently by each source, and look in the user's own foods first (`FindFoodByBarcodeUseCase`).
 - Use `isUserOwned` and `FoodSource` (`BUILT_IN`, `CUSTOM_USER`, `RECIPE`) to check origin.
 
 ---
@@ -139,7 +143,7 @@ To prevent primary key collisions across federated food sources within a unified
                     ▼                                 ▼
 +───────────────────────────────────────+ +───────────────────────────────+
 |          BasketRepository             | |       DiaryRepository         |
-|   - In-memory StateFlow singleton     | |   - updateEntry(diaryEntry)   |
+|   - StateFlow, saved to a file        | |   - updateEntry(diaryEntry)   |
 |   - BasketItem snapshot created       | |   - Room UPDATE transaction   |
 +───────────────────┬───────────────────+ +───────────────────────────────+
                     │ User reviews & taps "Log All Foods"
@@ -167,7 +171,7 @@ To prevent primary key collisions across federated food sources within a unified
 ### Pipeline Rules:
 1. **New logs MUST pass through the Basket**: Direct insertion into `diary_entries` from Food Detail, Search, or Scanner is forbidden.
 2. **Edit Mode bypasses the Basket**: When a user taps an existing diary entry from the Dashboard, `FoodDetailScreen` operates in Edit Mode (`editingEntryId > 0`). Saving updates the existing record directly via `updateDiaryEntryUseCase(entry)`.
-3. **Food Detail Edit Mode Recalculation Guard**: If an existing logged entry has `null` (never recorded) secondary nutrients, fill only those from `catalogFood?.nutrition` when it exists and has a positive value, safely preserving historical snapshots when catalog food is absent. A logged `0.0` is a real zero and is never refilled.
+3. **Food Detail Edit Mode Recalculation Guard**: If an existing logged entry has `null` (never recorded) secondary nutrients, fill only those from `catalogFood?.nutrition` when it exists and has a positive value, safely preserving historical snapshots when catalog food is absent. A logged `0.0` is a real zero and is never refilled. Home's copies of an entry or a meal follow the same rule (`nutritionFilledFrom`).
 
 ---
 

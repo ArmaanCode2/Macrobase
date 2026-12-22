@@ -1,5 +1,10 @@
 package com.macrobase.app.core.navigation
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.imePadding
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
+import com.macrobase.app.core.designsystem.components.MbMessageHost
+import com.macrobase.app.core.designsystem.components.MbMessages
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -64,6 +69,31 @@ private fun String.routeBase(): String = substringBefore("?").substringBefore("/
 /** The tab roots that Back leaves for Home while keeping them to come back to. */
 private val TabsKeptOnBack = setOf(Screen.Statistics, Screen.Rank, Screen.Preferences).map { it.route.routeBase() }.toSet()
 
+/** The gap between a message and the system bar or the keyboard under it. */
+private val MessageGap = 16.dp
+
+/**
+ * How far above the bottom of the screen a message sits: above the keyboard while it is up (the
+ * keyboard's own inset is added to this, and it already holds the system bar); above the dock on a
+ * tab root, and above a bar the tab pins over the dock (Profile's Save); above a pushed screen's
+ * pinned bar (Food Detail, the Basket), whose fade is the gap; above the system bar elsewhere.
+ * The keyboard covers a pinned bar unless the bar moves up with it ([pinnedBarRidesKeyboard]),
+ * and then the message stays above that bar.
+ */
+internal fun messageBottomInset(
+    imeVisible: Boolean,
+    isTabRoot: Boolean,
+    dockInset: Dp,
+    navBarBottom: Dp,
+    pinnedBar: Dp,
+    pinnedBarRidesKeyboard: Boolean = false
+): Dp = when {
+    imeVisible -> if (pinnedBarRidesKeyboard && pinnedBar > 0.dp) pinnedBar else MessageGap
+    isTabRoot -> dockInset + pinnedBar
+    pinnedBar > 0.dp -> navBarBottom + pinnedBar
+    else -> navBarBottom + MessageGap
+}
+
 /** Whether [route] is one of the five tab roots, whatever its arguments. */
 internal fun isTabRootRoute(route: String?): Boolean =
     route != null && Screen.bottomNavScreens.any { it.route.routeBase() == route.routeBase() }
@@ -94,6 +124,20 @@ fun MacroBaseScaffold(
 
     val chrome = remember { ScaffoldChrome() }
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    // True from a tap in the "+" sheet until the sheet has slid away. Not saved, and the saved flag
+    // goes false with the tap: the next screen is already open, so a rebuilt screen (a rotation)
+    // must not bring the sheet back over it with its first tap unused
+    var addSheetLeaving by remember { mutableStateOf(false) }
+    // The app's icon or the widget can open a screen while the sheet is up: the sheet then gives way to it
+    var addSheetOver by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(showAddSheet, navBackStackEntry?.id) {
+        val openScreen = navBackStackEntry?.id ?: return@LaunchedEffect
+        when {
+            !showAddSheet -> addSheetOver = null
+            addSheetOver == null -> addSheetOver = openScreen
+            addSheetOver != openScreen -> showAddSheet = false
+        }
+    }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
     val density = LocalDensity.current
@@ -101,17 +145,23 @@ fun MacroBaseScaffold(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dockInset = if (isTabRoot) Dimensions.ContentBottomPadding + navBarBottom else 0.dp
 
-    val openScanner: () -> Unit = {
-        // The scan fills a new custom food form: the form opens first, so the result lands in it
-        navController.navigate(Screen.EditCustomFood.createRoute())
+    val openScanner: (LogContext) -> Unit = { context ->
+        // The scan fills a new custom food form: the form opens first, so the result lands in it.
+        // Saving it opens the food's own page for [context]'s meal and day, ready for the basket,
+        // from every tab; Back from that page is the tab the scan was started on
+        navController.navigate(Screen.EditCustomFood.createRoute(logAfterSave = context))
         navController.navigate(Screen.NutritionLabelScanner.route)
     }
     // Its route has no arguments, so a second tap reuses the Basket on top (BUG-023)
-    val openBasket: () -> Unit = { navController.navigate(Screen.Basket.route) { launchSingleTop = true } }
+    val openBasket: () -> Unit = { navController.openBasket() }
+
+    // The app's one-line confirmations, shown above the dock on every screen
+    val messages = remember { MbMessages() }
 
     CompositionLocalProvider(
         LocalScaffoldChrome provides chrome,
-        LocalDockInset provides dockInset
+        LocalDockInset provides dockInset,
+        LocalMbMessages provides messages
     ) {
         Box(modifier = modifier.fillMaxSize().background(AppColors.Background)) {
             // Home's saves and copies also run from the "+" sheet on any tab, so their message shows on every tab (BUG-022)
@@ -179,18 +229,48 @@ fun MacroBaseScaffold(
                     onFab = { showAddSheet = true }
                 )
             }
+
+            // Drawn after the dock, so the dock's fade is never over it. Above the dock on a tab;
+            // above the keyboard while it is up (its inset already holds the system bar); above a
+            // pushed screen's pinned buttons; above the system bar elsewhere
+            MbMessageHost(
+                messages = messages,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .imePadding()
+                    .padding(
+                        bottom = messageBottomInset(
+                            imeVisible = imeVisible,
+                            isTabRoot = isTabRoot,
+                            dockInset = dockInset,
+                            navBarBottom = navBarBottom,
+                            pinnedBar = chrome.pinnedBottomBarFor(navBackStackEntry?.id),
+                            pinnedBarRidesKeyboard = chrome.pinnedBottomBarRidesKeyboardFor(navBackStackEntry?.id)
+                        )
+                    )
+            )
         }
 
-        if (showAddSheet && homeViewModel != null) {
+        if ((showAddSheet || addSheetLeaving) && homeViewModel != null) {
             val onHome = routeBase == Screen.Home.route.routeBase()
-            // On Home the day on screen is used, as Home's own add buttons do; elsewhere today
+            // On Home the day on screen is used, as Home's own add buttons do; elsewhere today. The
+            // meal is the one the sheet's chips are on, which start on the meal for the time of day
             fun logContext(meal: MealType = homeViewModel.currentMeal()) =
                 if (onHome) homeViewModel.logContext(meal) else LogContext(date = null, meal = meal)
             AddFoodSheet(
                 homeViewModel = homeViewModel,
-                onDismiss = { showAddSheet = false },
+                onDismiss = {
+                    showAddSheet = false
+                    addSheetLeaving = false
+                },
+                onLeaving = {
+                    addSheetLeaving = true
+                    showAddSheet = false
+                },
                 onSearch = { meal -> navController.navigate(logContext(meal).searchRoute) },
-                onScanLabel = openScanner,
+                onScanLabelFor = { meal -> openScanner(logContext(meal)) },
+                onScanBarcode = { meal -> navController.navigate(logContext(meal).barcodeRoute) },
+                onQuickCalories = { meal -> navController.navigate(logContext(meal).quickCaloriesRoute()) },
                 onCreateCustomFood = { navController.navigate(Screen.EditCustomFood.createRoute()) },
                 onLogRecipe = { meal ->
                     val context = logContext(meal)
@@ -289,6 +369,8 @@ private fun getScreenTitle(route: String?): String {
         route.startsWith("preferences") -> "Profile"
         route.startsWith("import_export") -> "Data & backup"
         route.startsWith("basket") -> "Basket"
+        route.startsWith("quick_calories") -> "Quick calories"
+        route.startsWith("barcode") -> "Scan barcode"
         else -> "MacroBase"
     }
 }
@@ -334,6 +416,45 @@ fun NavHostController.navigateToTopLevel(screen: Screen, homeViewModel: HomeView
  * the dashboard. With [keepTabLeft] (the Home tab) the tab being left is saved, so Stats, Rank or
  * Profile come back with their ViewModel, figures and scroll position instead of loading again.
  */
+/** What opening the Basket does to the back stack. */
+internal enum class BasketOpening {
+    /** The Basket is the screen on top already: nothing happens, so a double tap opens one Basket (BUG-023). */
+    STAY,
+
+    /** A Basket is further down the stack: the screens above it are closed and that Basket is shown again. */
+    RETURN,
+
+    /** There is no Basket on the stack, or a form is open over it: one is opened on top. */
+    OPEN
+}
+
+/**
+ * The Basket is on the back stack once at most. Opened from a screen that was itself opened from
+ * the Basket (its "Add food" opens Search, where the header's basket button and a message's "View"
+ * both open the Basket), the Basket underneath is returned to. A second one on top would make
+ * Home, Basket, Search, Basket, and with an empty basket that loop has no end.
+ *
+ * The one exception is a form over that Basket ([formOverIt]), left open when a shortcut on the app's
+ * icon started something else: going back past it would throw away what was typed, unasked.
+ */
+internal fun basketOpening(isCurrent: Boolean, isOnBackStack: Boolean, formOverIt: Boolean = false): BasketOpening = when {
+    isCurrent -> BasketOpening.STAY
+    isOnBackStack && !formOverIt -> BasketOpening.RETURN
+    else -> BasketOpening.OPEN
+}
+
+/** Opens the Basket from anywhere: every basket button and "View" goes through here ([basketOpening]). */
+fun NavHostController.openBasket() {
+    val isCurrent = currentDestination?.route == Screen.Basket.route
+    val isOnBackStack = runCatching { getBackStackEntry(Screen.Basket.route) }.isSuccess
+    val formOverIt = formOverBasket()
+    when (basketOpening(isCurrent, isOnBackStack, formOverIt)) {
+        BasketOpening.STAY -> Unit
+        BasketOpening.RETURN -> popBackStack(Screen.Basket.route, inclusive = false)
+        BasketOpening.OPEN -> navigate(Screen.Basket.route) { launchSingleTop = true }
+    }
+}
+
 fun NavHostController.navigateToTodayDashboard(homeViewModel: HomeViewModel?, keepTabLeft: Boolean = false) {
     homeViewModel?.resetToToday()
     val save = keepTabLeft && savesTabLeft(openRoutes())
@@ -344,13 +465,28 @@ fun NavHostController.navigateToTodayDashboard(homeViewModel: HomeViewModel?, ke
 }
 
 /**
- * Whether the screens open above Home are saved when they are left, to come back to. The Foods
- * tab is never restored (a half-filled food form must not come back), so its screens are never
- * saved either: a saved copy would only keep its ViewModels in memory.
+ * Whether the screens open above Home ([openRoutes], bottom first) are saved when they are left,
+ * to come back to. Not when coming back would bring back something half done; the tab then
+ * reopens at its own screen:
+ * - the Foods tab, which is never restored, so a saved copy would only keep its ViewModels in memory;
+ * - a custom food form anywhere on them (the "+" sheet's "Create custom food", or its scan), since
+ *   a half-filled form must not come back, and the label scanner, which only opens over one;
+ * - the food's page a scan ended on ([ScannedFoodPage]), on top. The "+" sheet's scan ends on it in
+ *   place of the form, right over the tab (Profile, Stats, Rank), and the tab must not come back as
+ *   that page. Any other food's page is kept: a diary entry being edited comes back with its tab.
  */
-internal fun savesTabLeft(openRoutes: List<String?>): Boolean = openRoutes.none { it == Screen.CustomFoods.route }
+internal fun savesTabLeft(openRoutes: List<String?>): Boolean =
+    openRoutes.none { it == Screen.CustomFoods.route || it == Screen.EditCustomFood.route || it == Screen.NutritionLabelScanner.route } &&
+        openRoutes.lastOrNull() != ScannedFoodPage
 
-private fun NavHostController.openRoutes(): List<String?> = currentBackStack.value.map { it.destination.route }
+/** What [openRoutes] calls a food's page that a scan opened, which its plain route does not tell. */
+internal val ScannedFoodPage = "${Screen.FoodDetail.route}#afterScan"
+
+/** The route of every open screen, the first one first; a food's page opened by a scan is [ScannedFoodPage]. */
+internal fun NavHostController.openRoutes(): List<String?> = currentBackStack.value.map { entry ->
+    val route = entry.destination.route
+    if (route == Screen.FoodDetail.route && entry.arguments?.getString("afterScan") == "true") ScannedFoodPage else route
+}
 
 /**
  * Back from Stats, Rank or Profile: Home, as before, with the tab kept to come back to, like a tap

@@ -507,7 +507,7 @@ class RankRulesTests {
 
     @Test
     fun aHistoryPageIsNamedByItsOldestAndNewestDay() {
-        val format = DateTimeFormatter.ofPattern("MMM dd")
+        val format = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.US)
         val page = (0L until 30L).map { gainingDay.copy(date = today.minusDays(it)) }
         assertEquals("${today.minusDays(29).format(format)} \u2013 ${today.format(format)}", historyPageRange(page))
         assertEquals(today.format(format), historyPageRange(page.take(1)))
@@ -583,6 +583,7 @@ class RankRulesTests {
     }
 
     private class Entries(private val entries: List<LoggedFoodNutrients>) : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
         override fun observeDiaryForDate(date: LocalDate) = flowOf(DailyNutritionSummary(date = date))
         override suspend fun getEntryById(entryId: Long): DiaryEntry? = null
@@ -613,7 +614,6 @@ class RankRulesTests {
         override suspend fun getFoodByBarcode(barcode: String): com.macrobase.app.domain.model.Food? = null
         override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
         override suspend fun getRecentFoods(limit: Int) = emptyList<com.macrobase.app.domain.model.Food>()
-        override suspend fun getFavoriteFoods() = emptyList<com.macrobase.app.domain.model.Food>()
         override fun observeCustomFoods(): Flow<List<com.macrobase.app.domain.model.Food>> = flowOf(emptyList())
         override suspend fun getCustomFoods() = emptyList<com.macrobase.app.domain.model.Food>()
         override suspend fun saveCustomFood(food: CustomFood): Long = 0L

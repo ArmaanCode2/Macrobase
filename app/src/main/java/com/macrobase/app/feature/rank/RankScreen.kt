@@ -1,5 +1,13 @@
 package com.macrobase.app.feature.rank
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
+import com.macrobase.app.core.designsystem.components.rememberReducedMotion
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
+import com.macrobase.app.core.designsystem.components.mbGlow
+import com.macrobase.app.core.designsystem.components.MbGlow
+import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import androidx.compose.foundation.background
@@ -65,7 +73,6 @@ import com.macrobase.app.domain.model.rank.Tier
 import com.macrobase.app.domain.model.rank.ratingToRankTier
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -82,6 +89,21 @@ fun RankScreen(
     val scrollState = rememberScrollState()
     val scrolled = scrollState.rememberIsScrolled()
     val scope = rememberCoroutineScope()
+    // A new rank, the first time it is shown: the picture glows, one vibration and one line
+    val glow = remember { MbGlow() }
+    val haptics = rememberMbHaptics()
+    val messages = LocalMbMessages.current
+    val stillScreen by rememberUpdatedState(rememberReducedMotion())
+    LaunchedEffect(viewModel) {
+        viewModel.rankUps.collect { tier ->
+            haptics.confirm()
+            messages.show("New rank: ${tier.displayName}")
+            if (!stillScreen) launch { glow.pulse() }
+        }
+    }
+    LaunchedEffect(viewModel, uiState.isLoading, profile.rankTier, profile.season) {
+        if (!uiState.isLoading) viewModel.onRankShown(profile)
+    }
     // Where the history card starts in the scrolled column, so a new page opens at its top
     var historyTop by remember { mutableIntStateOf(0) }
 
@@ -136,7 +158,7 @@ fun RankScreen(
             }
 
             // The rank: its image, name, RR in the tier and the way to the next tier
-            RankHero(profile)
+            RankHero(profile, glow)
             RankHints(profile)
 
             LifestyleScoreSection(profile)
@@ -170,13 +192,13 @@ internal fun cleanWeekHint(gate: Int): String =
     "To reach ${ratingToRankTier(gate).rank.displayName}: a clean week, 7 days in a row in your calorie zone " +
         "(one day off or missed is allowed)"
 
-/** "Best this season: Gym Cat II \u2022 Sep 3". */
+/** "Best this season: Gym Cat II \u2022 3 Sep". */
 internal fun bestRankLine(best: BestRank): String =
-    "Best this season: ${best.rankTier.displayName} \u2022 ${best.date.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))}"
+    "Best this season: ${best.rankTier.displayName} \u2022 ${AppDates.dayOnly(best.date)}"
 
 /** What the "New season" notice says about the reset that started [season]. */
 internal fun newSeasonNoticeText(season: RankSeason, lastSeasonBest: BestRank?): String {
-    val resetOn = season.start.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+    val resetOn = AppDates.dayOnly(season.start)
     val best = lastSeasonBest?.let { " Last season's best: ${it.rankTier.displayName}." } ?: ""
     return "A new season started on $resetOn, so your rank starts again from Fat Bear.$best"
 }
@@ -250,9 +272,12 @@ private fun RankImageHeader(
             RankPicture(
                 id = drawableRes,
                 contentDescription = rankTier.displayName,
+                // The pictures differ in shape: each stands on the frame's floor, with no gap under
+                // it, so a bust's cut edge meets the frame and no picture floats in the middle
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(4.dp)
+                    .padding(start = 4.dp, top = 4.dp, end = 4.dp),
+                alignment = Alignment.BottomCenter
             )
         } else {
             // Safe fallback placeholder
@@ -263,7 +288,7 @@ private fun RankImageHeader(
 
 /** The image beside the rank name, "<rr> / 100 RR", its bar and how far the next tier is. */
 @Composable
-private fun RankHero(profile: RankProfile) {
+private fun RankHero(profile: RankProfile, glow: MbGlow) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -274,6 +299,7 @@ private fun RankHero(profile: RankProfile) {
         RankImageHeader(
             rankTier = profile.rankTier,
             modifier = Modifier
+                .mbGlow(glow, color = AppColors.Primary, cornerRadius = 20.dp)
                 .width(120.dp)
                 .height(180.dp)
         )
@@ -465,9 +491,6 @@ internal fun calorieZoneSubtitle(strategy: FitnessGoal, zone: ClosedFloatingPoin
 /** Days in a page of "Recent RR movement"; older pages are drawn when the user pages back. */
 private const val HISTORY_PAGE_DAYS = 15
 
-/** "Oct 05", as each history row names a day; English like the rest of the screen. */
-private val historyDateFormat = DateTimeFormatter.ofPattern("MMM dd", Locale.US)
-
 /**
  * Why a day lost RR, in a few words, or null when it did not. A day at the bottom of the ladder
  * that would have lost RR gets its reason too, though the rank could not fall further. Today gets
@@ -498,10 +521,10 @@ internal fun historyReasonLine(entry: RankHistoryEntry, stillEating: Boolean = f
 /** The history split into pages of [HISTORY_PAGE_DAYS] days, the newest page first. */
 internal fun historyPages(history: List<RankHistoryEntry>): List<List<RankHistoryEntry>> = history.chunked(HISTORY_PAGE_DAYS)
 
-/** "Oct 1 \u2013 Oct 15" for a page of [entries], the newest first. */
+/** "1 Oct \u2013 15 Oct" for a page of [entries], the newest first. */
 internal fun historyPageRange(entries: List<RankHistoryEntry>): String {
-    val newest = entries.first().date.format(historyDateFormat)
-    val oldest = entries.last().date.format(historyDateFormat)
+    val newest = AppDates.dayOnly(entries.first().date)
+    val oldest = AppDates.dayOnly(entries.last().date)
     return if (entries.size == 1) newest else "$oldest \u2013 $newest"
 }
 
@@ -542,7 +565,7 @@ private fun RecentHistoryCard(
                     // Not in the rating until the day ends (BUG-032); the RR side says so
                     entry.isInProgress || entry.date == today -> "Today"
                     entry.date == today.minusDays(1) -> "Yesterday"
-                    else -> entry.date.format(historyDateFormat)
+                    else -> AppDates.dayOnly(entry.date)
                 }
                 // Below the zone, today has simply not been eaten yet: no -15 preview each morning
                 val stillFillingUp = entry.isInProgress && entry.calorieScore == 0.0 && entry.calories < calorieZone.start
@@ -651,8 +674,7 @@ private fun RecentHistoryCard(
 
         // Under the oldest page, or alone when every logged day came before it
         if (rankCountsFrom != null && shownPage >= pages.lastIndex) {
-            val countsFrom = rankCountsFrom.format(historyDateFormat) +
-                if (rankCountsFrom.year == today.year) "" else ", ${rankCountsFrom.year}"
+            val countsFrom = AppDates.day(rankCountsFrom, today)
             Text(
                 text = "Your rank counts from $countsFrom, the first day with a saved goal.",
                 style = AppTypography.Body2.copy(fontSize = 12.5.sp),

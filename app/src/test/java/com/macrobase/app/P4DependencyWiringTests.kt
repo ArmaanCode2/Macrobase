@@ -1,5 +1,29 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.barcode.BarcodeViewModel
+import com.macrobase.app.feature.quickcalories.QuickCaloriesViewModel
+import org.koin.core.parameter.parametersOf
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Dispatchers
+import com.macrobase.app.feature.weight.WeightViewModel
+import com.macrobase.app.feature.water.WaterViewModel
+import com.macrobase.app.feature.statistics.StatisticsViewModel
+import com.macrobase.app.feature.search.SearchViewModel
+import com.macrobase.app.feature.scanner.NutritionLabelScannerViewModel
+import com.macrobase.app.feature.recipes.RecipesViewModel
+import com.macrobase.app.feature.rank.RankViewModel
+import com.macrobase.app.feature.preferences.PreferencesViewModel
+import com.macrobase.app.feature.importexport.ImportExportViewModel
+import com.macrobase.app.feature.detail.FoodDetailViewModel
+import com.macrobase.app.feature.customfoods.CustomFoodsViewModel
+import com.macrobase.app.feature.calendar.CalendarViewModel
+import com.macrobase.app.feature.basket.BasketViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.SavedStateHandle
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
@@ -85,6 +109,58 @@ class P4DependencyWiringTests {
         } finally {
             all.get<UserDatabase>().close()
             all.close()
+        }
+    }
+
+    // A screen whose ViewModel the modules cannot build crashes as it opens, and no other test would show it
+    @Test
+    fun everyScreensViewModelCanBeBuilt() = withTheWholeApp { all ->
+        val saved = { parametersOf(SavedStateHandle()) }
+        listOf(
+            all.get<HomeViewModel>(parameters = saved),
+            all.get<SearchViewModel>(parameters = saved),
+            all.get<QuickCaloriesViewModel>(parameters = saved),
+            all.get<BarcodeViewModel>(parameters = saved),
+            all.get<FoodDetailViewModel>(parameters = saved),
+            all.get<BasketViewModel>(parameters = saved),
+            all.get<CalendarViewModel>(parameters = saved),
+            all.get<WeightViewModel>(parameters = saved),
+            all.get<WaterViewModel>(parameters = saved),
+            all.get<StatisticsViewModel>(parameters = saved),
+            all.get<RankViewModel>(parameters = saved),
+            all.get<CustomFoodsViewModel>(parameters = saved),
+            all.get<RecipesViewModel>(parameters = saved),
+            all.get<PreferencesViewModel>(parameters = saved),
+            all.get<ImportExportViewModel>(parameters = saved),
+            all.get<NutritionLabelScannerViewModel>(parameters = saved)
+        ).forEach { it.viewModelScope.cancel() }
+    }
+
+    // Without their use cases the sections under Stats' averages are left out, and nothing says why
+    @Test
+    fun statsReadsItsAveragesSectionsFromTheAppsOwnStores() = withTheWholeApp { all ->
+        val stats = all.get<StatisticsViewModel>()
+        try {
+            val sections = runBlocking { withTimeout(20_000) { stats.averagesSections.first { it.sections != null } } }.sections!!
+
+            assertTrue(sections.meals != null && sections.nutrients != null && sections.foods != null && sections.water != null)
+        } finally {
+            stats.viewModelScope.cancel()
+        }
+    }
+
+    private fun withTheWholeApp(block: (Koin) -> Unit) {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val all = koinApplication {
+            androidContext(app)
+            modules(appModules)
+        }.koin
+        try {
+            block(all)
+        } finally {
+            all.get<UserDatabase>().close()
+            all.close()
+            Dispatchers.resetMain()
         }
     }
 

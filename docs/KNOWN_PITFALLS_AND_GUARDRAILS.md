@@ -20,8 +20,8 @@ This document serves as a living catalog of historical bugs, dangerous patterns,
 - **Symptoms**: Dietary fiber, sugar, and sodium values display as `0.0g` / `0.0mg` in the Daily Summary dialog and Nutrition Facts, even though the logged food has positive values.
 - **Root Cause**: `DiaryEntryEntity` in Room omitted columns for `loggedFiber`, `loggedSugar`, and `loggedSodium`. While `Food` and `Nutrition` supported secondary nutrients, writing an entry to Room dropped them, and reading back mapped them to `null` $\rightarrow$ `0.0`.
 - **Guardrail**:
-  - Database schema is at `USER_DATABASE_VERSION = 4`.
-  - Columns `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat` and `loggedCholesterol` (`REAL`, nullable) are persisted in `diary_entries`. `null` means not stated; never coerce it to `0.0` (BUG-037).
+  - Database schema is at `USER_DATABASE_VERSION = 6`.
+  - Columns `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `loggedPotassium`, `loggedCalcium` and `loggedIron` (`REAL`, nullable) are persisted in `diary_entries`. `null` means not stated; never coerce it to `0.0` (BUG-037).
   - `MIGRATION_2_3` safely migrates older databases without data loss.
   - When adding any new nutrient, you must update:
     1. `DiaryEntryEntity` (Room entity)

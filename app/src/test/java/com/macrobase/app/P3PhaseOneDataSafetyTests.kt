@@ -115,7 +115,8 @@ class P3PhaseOneDataSafetyTests {
             // The 7 Oct 2026 build had another layout under 3 (hash not recorded); MIGRATION_3_4 repairs it
             3 to "a9d13f890352564c1adaf487ceb42e6e",
             4 to "a9d13f890352564c1adaf487ceb42e6e", // 1.2.3: the same tables as 3, reached by MIGRATION_3_4
-            5 to "4c61bb5c6fdddcc32c9eacc14da0ec97" // custom_foods.saturatedFatGrams (MIGRATION_4_5)
+            5 to "4c61bb5c6fdddcc32c9eacc14da0ec97", // custom_foods.saturatedFatGrams (MIGRATION_4_5)
+            6 to "14d9d566239d12438521ef5fd9c746b1" // diary minerals, recipe cooked weight, custom food barcode (MIGRATION_5_6)
         )
         assertTrue(
             "Pin the identity hash of schema ${DatabaseConfig.USER_DATABASE_VERSION} here",

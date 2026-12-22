@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.flow.Flow
 import com.macrobase.app.data.repository.basket.InMemoryBasketRepository
 import com.macrobase.app.domain.model.CustomFood
 import com.macrobase.app.domain.model.DiaryEntry
@@ -56,7 +57,7 @@ import org.junit.Test
 import java.io.File
 import java.time.LocalDate
 
-/** BUG-005: one tap asks; only the answer deletes. */
+/** BUG-005: one tap never destroys a row. It asks first, or it waits for an Undo (water and weight, Phase 6). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeleteConfirmationTests {
 
@@ -79,14 +80,15 @@ class DeleteConfirmationTests {
         override suspend fun getWaterEntriesForDate(date: LocalDate) = emptyList<WaterEntry>()
         override fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate) = flowOf(emptyList<WaterEntry>())
         override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate) = emptyList<WaterEntry>()
+        override fun observeFirstWaterDate(): Flow<LocalDate?> = flowOf(null)
     }
 
     private class Weight : WeightRepository {
-        val deleted = mutableListOf<LocalDate>()
+        val deleted = mutableListOf<Long>()
         override suspend fun addWeightEntry(entry: WeightEntry) = 0L
         override suspend fun updateWeightEntry(entry: WeightEntry) {}
-        override suspend fun deleteWeightEntry(entryId: Long) {}
-        override suspend fun deleteWeightEntryForDate(date: LocalDate) { deleted += date }
+        override suspend fun deleteWeightEntry(entryId: Long) { deleted += entryId }
+        override suspend fun deleteWeightEntryForDate(date: LocalDate) {}
         override fun observeWeightForDate(date: LocalDate) = flowOf<WeightEntry?>(null)
         override suspend fun getWeightForDate(date: LocalDate): WeightEntry? = null
         override fun observeWeightHistory() = flowOf(emptyList<WeightEntry>())
@@ -102,7 +104,6 @@ class DeleteConfirmationTests {
         override suspend fun getFoodByBarcode(barcode: String): Food? = null
         override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
         override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-        override suspend fun getFavoriteFoods() = emptyList<Food>()
         override fun observeCustomFoods() = flowOf(emptyList<Food>())
         override suspend fun getCustomFoods() = emptyList<Food>()
         override suspend fun saveCustomFood(food: CustomFood) = 0L
@@ -120,6 +121,7 @@ class DeleteConfirmationTests {
     }
 
     private class NoDiary : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun addEntries(entries: List<DiaryEntry>) {}
         override suspend fun addEntry(entry: DiaryEntry) = 0L
         override suspend fun getDiaryForDate(date: LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
@@ -222,27 +224,27 @@ class DeleteConfirmationTests {
     }
 
     @Test
-    fun aWaterLogGoesOnlyAfterItIsConfirmed() {
+    fun aWaterLogGoesOnlyOnceItsUndoHasPassed() {
         val repo = Water()
         val vm = water(repo)
 
-        vm.pendingDelete.ask(5L, "250 mL at 08:15 AM")
+        vm.undoableDelete.request(5L)
         assertEquals(emptyList<Long>(), repo.deleted)
-        vm.confirmDelete()
+        vm.undoableDelete.commit()
 
         assertEquals(listOf(5L), repo.deleted)
     }
 
     @Test
-    fun aWeighInGoesOnlyAfterItIsConfirmed() {
+    fun aWeighInGoesOnlyOnceItsUndoHasPassed() {
         val repo = Weight()
         val vm = weight(repo)
 
-        vm.pendingDelete.ask(day, "79.6 kg on Tuesday, 10/20")
-        assertEquals(emptyList<LocalDate>(), repo.deleted)
-        vm.confirmDelete()
+        vm.undoableDelete.request(5L)
+        assertEquals(emptyList<Long>(), repo.deleted)
+        vm.undoableDelete.commit()
 
-        assertEquals(listOf(day), repo.deleted)
+        assertEquals(listOf(5L), repo.deleted)
     }
 
     @Test

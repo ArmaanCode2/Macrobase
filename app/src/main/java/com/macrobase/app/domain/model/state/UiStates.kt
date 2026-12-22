@@ -44,7 +44,8 @@ data class FoodSearchUiState(
     val searchResults: List<Food> = emptyList(),
     val customFoods: List<Food> = emptyList(),
     val recentFoods: List<Food> = emptyList(),
-    val favoriteFoods: List<Food> = emptyList(),
+    /** The foods and recipes logged most often lately (GetUsualFoodsUseCase). */
+    val usualFoods: List<Food> = emptyList(),
     val isInitialLoading: Boolean = true,
     val isLoading: Boolean = false,
     val errorMessage: String? = null

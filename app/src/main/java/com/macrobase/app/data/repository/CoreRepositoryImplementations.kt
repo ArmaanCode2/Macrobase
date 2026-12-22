@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.macrobase.app.core.util.settledOnLane
 import com.macrobase.app.core.util.onLane
 import kotlin.math.roundToInt
@@ -53,6 +54,7 @@ class RecipeRepositoryImpl(
             proteinPerServing = recipe.nutritionPerServing.proteinGrams,
             carbsPerServing = recipe.nutritionPerServing.carbsGrams,
             fatPerServing = recipe.nutritionPerServing.fatGrams,
+            cookedWeightGrams = recipe.cookedWeightGrams,
             createdAt = recipe.createdAt.toEpochMilli()
         )
         return userDatabase.recipeDao().insertRecipe(entity)
@@ -93,7 +95,8 @@ class RecipeRepositoryImpl(
             proteinGrams = proteinPerServing,
             carbsGrams = carbsPerServing,
             fatGrams = fatPerServing
-        )
+        ),
+        cookedWeightGrams = cookedWeightGrams
     )
 
     override suspend fun getRecipeById(recipeId: Long): Recipe? {
@@ -227,6 +230,9 @@ class WaterRepositoryImpl(
         return observeWaterHistory(startDate, endDate).first()
     }
 
+    override fun observeFirstWaterDate(): Flow<LocalDate?> =
+        userDatabase.waterDao().observeFirstWaterDay().map { day -> day?.let(LocalDate::ofEpochDay) }.distinctUntilChanged()
+
     private fun WaterLogEntity.toDomain(): WaterEntry {
         return WaterEntry(
             id = id,
@@ -256,11 +262,14 @@ class StatisticsRepositoryImpl(
         return combine(
             diaryRepository.observeNutritionAggregations(startDate, endDate).settledOnLane(calculationDispatcher),
             // Each day is judged against the goal in force on it, not today's (BUG-049)
-            goalsRepository.observeGoalsForDates(days)
-        ) { aggregations, dayGoals ->
+            goalsRepository.observeGoalsForDates(days),
+            diaryRepository.observeFirstLogDate()
+        ) { aggregations, dayGoals, firstEntry ->
             val goalByDate = days.zip(dayGoals).toMap()
             val aggMap = aggregations.associateBy { it.date }
             val today = LocalDate.now(clock)
+            // A day whose entries have no calories does not start the count, as in the query
+            val firstLog = consistencyFirstLogDay(firstEntry, aggregations.filter { it.calories > 0.0 }.map { it.date })
             val allCells = mutableListOf<com.macrobase.app.domain.model.HeatmapCellData>()
 
             var curr = startDate
@@ -268,8 +277,9 @@ class StatisticsRepositoryImpl(
                 val agg = aggMap[curr]
                 val cals = agg?.calories ?: 0.0
                 val goalCals = goalByDate.getValue(curr).dailyCalorieGoal
-                // Today counts once something is logged; until then it is not a missed day (BUG-032)
-                val isEligible = curr.isBefore(today) || (curr == today && cals > 0.0)
+                // Today counts once something is logged; until then it is not a missed day (BUG-032).
+                // Nor is a day before the first day with calories: there was nothing to miss yet
+                val isEligible = isConsistencyEligible(curr, today, cals, firstLog)
                 val isFuture = curr.isAfter(today)
                 val category = if (isFuture) {
                     com.macrobase.app.core.config.CalendarPerformanceConfig.PerformanceCategory.EMPTY_MISSED
@@ -464,6 +474,8 @@ class StatisticsRepositoryImpl(
     override fun observeWeightStatistics(startDate: LocalDate, endDate: LocalDate): Flow<WeightStatistics> =
         observeWeightStatisticsFlow(startDate, endDate).onLane(calculationDispatcher)
 
+    override fun observeFirstLogDate(): Flow<LocalDate?> = diaryRepository.observeFirstLogDate()
+
     private fun observeWeightStatisticsFlow(startDate: LocalDate, endDate: LocalDate): Flow<WeightStatistics> {
         return weightRepository.observeWeightRange(startDate, endDate).settledOnLane(calculationDispatcher).map { entries ->
             val sorted = entries.sortedBy { it.date }
@@ -491,4 +503,22 @@ class StatisticsRepositoryImpl(
     override suspend fun getWeightStatistics(startDate: LocalDate, endDate: LocalDate): WeightStatistics {
         return observeWeightStatistics(startDate, endDate).first()
     }
+}
+
+/**
+ * The day Consistency starts counting from: the first diary entry with calories ([firstEntry]), or
+ * an earlier day with calories in the range read ([daysWithEntries]), which the two reads can show
+ * for a moment while a new entry lands. Null when nothing with calories was ever logged.
+ */
+internal fun consistencyFirstLogDay(firstEntry: LocalDate?, daysWithEntries: List<LocalDate>): LocalDate? =
+    (listOfNotNull(firstEntry) + daysWithEntries).minOrNull()
+
+/**
+ * Whether [day] counts in the consistency score (logged or missed): a day before [today], or
+ * today once [calories] are logged (BUG-032), and never a day before [firstLog], the first day
+ * with calories; with no such day at all ([firstLog] null) no day counts.
+ */
+internal fun isConsistencyEligible(day: LocalDate, today: LocalDate, calories: Double, firstLog: LocalDate?): Boolean {
+    if (firstLog == null || day.isBefore(firstLog)) return false
+    return day.isBefore(today) || (day == today && calories > 0.0)
 }

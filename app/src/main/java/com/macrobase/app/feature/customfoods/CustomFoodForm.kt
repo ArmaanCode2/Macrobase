@@ -34,7 +34,9 @@ data class CustomFoodForm(
      * Number texts the app wrote, by field: from a scan or the stored food. "4.125" there is
      * 4.125, never a typed 4,125 (BUG-036).
      */
-    val written: Map<String, String> = emptyMap()
+    val written: Map<String, String> = emptyMap(),
+    /** The product's barcode, as typed or scanned; empty when none is given. */
+    val barcode: String = ""
 ) : Parcelable {
 
     /** [field] read as a number; a text the app wrote there is read as written. */
@@ -115,7 +117,8 @@ data class CustomFoodForm(
                 sodium = nutrition.sodiumMg?.let { formatQuantityForInput(it) } ?: "",
                 potassium = nutrition.potassiumMg?.let { formatQuantityForInput(it) } ?: "",
                 calcium = nutrition.calciumMg?.let { formatQuantityForInput(it) } ?: "",
-                iron = nutrition.ironMg?.let { formatQuantityForInput(it) } ?: ""
+                iron = nutrition.ironMg?.let { formatQuantityForInput(it) } ?: "",
+                barcode = food.barcode ?: ""
             )
             return form.copy(written = form.numberTexts().filterValues { it.isNotEmpty() })
         }

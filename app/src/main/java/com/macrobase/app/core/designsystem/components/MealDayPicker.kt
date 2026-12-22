@@ -1,5 +1,8 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredWidth
+import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.DatePicker
@@ -16,7 +18,6 @@ import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -78,6 +79,16 @@ fun MealAndDayPicker(
     showDays: Boolean = true
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
+    // A meal or a day picked is felt, and only when it changes the choice
+    val haptics = rememberMbHaptics()
+    val pickMeal: (MealType) -> Unit = { meal ->
+        if (meal != selectedMeal) haptics.tick()
+        onMealSelected(meal)
+    }
+    val pickDate: (LocalDate) -> Unit = { date ->
+        if (date != selectedDate) haptics.tick()
+        onDateSelected(date)
+    }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (header != null) {
@@ -99,7 +110,7 @@ fun MealAndDayPicker(
                     PickerButton(
                         text = mealLabel(meal),
                         isSelected = meal == selectedMeal,
-                        onClick = { onMealSelected(meal) }
+                        onClick = { pickMeal(meal) }
                     )
                 }
             }
@@ -116,10 +127,10 @@ fun MealAndDayPicker(
             val isToday = selectedDate == today
             val isOther = selectedDate != null && !isYesterday && !isToday
 
-            PickerButton(text = "Yesterday", isSelected = isYesterday, onClick = { onDateSelected(today.minusDays(1)) })
-            PickerButton(text = "Today", isSelected = isToday, onClick = { onDateSelected(today) })
+            PickerButton(text = "Yesterday", isSelected = isYesterday, onClick = { pickDate(today.minusDays(1)) })
+            PickerButton(text = "Today", isSelected = isToday, onClick = { pickDate(today) })
             PickerButton(
-                text = selectedDate?.takeIf { isOther }?.format(DateTimeFormatter.ofPattern("MM/dd")) ?: "Choose a day",
+                text = selectedDate?.takeIf { isOther }?.let { AppDates.day(it, today) } ?: "Choose a day",
                 isSelected = isOther,
                 onClick = { showDatePicker = true }
             )
@@ -129,15 +140,16 @@ fun MealAndDayPicker(
     if (showDatePicker) {
         MbDatePickerDialog(
             initialDate = selectedDate ?: today,
-            onDateSelected = onDateSelected,
+            onDateSelected = pickDate,
             onDismiss = { showDatePicker = false }
         )
     }
 }
 
 /**
- * The app's date picker dialog in the design's colours. Any day can be picked, as before;
- * [onDateSelected] gets the chosen day and the dialog closes.
+ * The app's date picker dialog in the design's colours and with its dialog look: MbDialog's fill
+ * with no tonal tint, its Edge2 outline and corners, and the app's Cancel and OK buttons. Any day
+ * can be picked, as before; [onDateSelected] gets the chosen day and the dialog closes.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -151,23 +163,33 @@ fun MbDatePickerDialog(
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(onClick = {
-                datePickerState.selectedDateMillis?.let { millis ->
-                    onDateSelected(Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")).toLocalDate())
+            MbButton(
+                text = "OK",
+                onClick = {
+                    datePickerState.selectedDateMillis?.let { millis ->
+                        onDateSelected(Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")).toLocalDate())
+                    }
+                    onDismiss()
                 }
-                onDismiss()
-            }) { Text("OK", color = AppColors.Primary) }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = AppColors.Primary) }
+            MbButton(text = "Cancel", onClick = onDismiss, kind = MbButtonKind.Secondary)
         },
+        // Material 3 1.3.1 hands this modifier to the dialog's outer box (280 to 560 dp, held to the
+        // window), not to the panel: the panel is a Surface of requiredWidth(360.dp) inside it, and
+        // no parameter reaches it. So the outline's box is given the panel's own width first: it is
+        // then the panel's box on every window, on one narrower than 360 dp too, where the outer box
+        // alone was narrower than the panel and its outline was drawn inside it
+        modifier = Modifier.requiredWidth(DatePickerPanelWidth).border(1.dp, AppColors.Edge2, AppShapes.Dialog),
         shape = AppShapes.Dialog,
-        colors = DatePickerDefaults.colors(containerColor = AppColors.Surface)
+        tonalElevation = 0.dp,
+        colors = DatePickerDefaults.colors(containerColor = AppColors.SheetFill)
     ) {
         DatePicker(
             state = datePickerState,
             colors = DatePickerDefaults.colors(
-                containerColor = AppColors.Surface,
+                containerColor = AppColors.SheetFill,
                 titleContentColor = AppColors.TextPrimary,
                 headlineContentColor = AppColors.TextPrimary,
                 weekdayContentColor = AppColors.TextSecondary,
@@ -187,17 +209,27 @@ fun MbDatePickerDialog(
 }
 
 /**
+ * The width of Material's date picker panel (DatePickerModalTokens.ContainerWidth in material3
+ * 1.3.1, which the dialog's Surface is given as requiredWidth). The outline's box takes it, so the
+ * outline and the panel's fill always have the same edges.
+ */
+internal val DatePickerPanelWidth = 360.dp
+
+/**
  * One 46 dp cell of the table, in chip colours: outlined, or green-tinted when selected. The label
  * stays on one line, so a narrow screen or large text shortens it rather than cutting a second line.
  */
 @Composable
 private fun RowScope.PickerButton(text: String, isSelected: Boolean, onClick: () -> Unit) {
     val shape = AppShapes.InputBox
+    val touch = rememberMbTouchArea()
     Box(
         modifier = Modifier
             .weight(1f)
-            .height(46.dp)
+            .then(touch.around)
             .mbSelectable(selected = isSelected, role = Role.RadioButton, pressedScale = 0.97f, onClick = onClick)
+            .then(touch.drawn)
+            .heightIn(min = 46.dp)
             .clip(shape)
             .background(if (isSelected) AppColors.ChipOnFill else Color.Transparent)
             .border(1.dp, if (isSelected) AppColors.ChipOnBorder else AppColors.ChipBorder, shape)

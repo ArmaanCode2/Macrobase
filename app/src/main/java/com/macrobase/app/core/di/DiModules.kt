@@ -1,5 +1,20 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.feature.barcode.BarcodeViewModel
+import com.macrobase.app.domain.usecase.FindFoodByBarcodeUseCase
+import com.macrobase.app.domain.usecase.GetIntakeDaysUseCase
+import com.macrobase.app.domain.usecase.rank.NoticeRankUpUseCase
+import com.macrobase.app.core.util.RunningDeletes
+import com.macrobase.app.domain.usecase.BackupReminderUseCase
+import com.macrobase.app.feature.quickcalories.QuickCaloriesViewModel
+import com.macrobase.app.domain.usecase.GetUsualFoodsUseCase
+import com.macrobase.app.domain.usecase.GetLastPortionUseCase
+import com.macrobase.app.feature.statistics.AveragesSectionUseCases
+import com.macrobase.app.domain.usecase.GetMostLoggedFoodsUseCase
+import com.macrobase.app.domain.usecase.GetNutrientHistoryUseCase
+import com.macrobase.app.domain.usecase.GetCaloriesByMealUseCase
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_END
+import com.macrobase.app.feature.weight.WEIGHT_HISTORY_START
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
@@ -131,6 +146,8 @@ private fun loggingHandler(tag: String) = CoroutineExceptionHandler { _, e -> an
 val repositoryModule = module {
     // "Now" for every class that reads the date; tests pass a fixed clock instead
     single<java.time.Clock> { com.macrobase.app.core.util.DeviceClock }
+    // One for the whole app: an export or a restore waits for the deletes other screens are still writing
+    single { RunningDeletes() }
     single<PreferencesRepository> { PreferencesRepositoryImpl(get()) }
     single<GoalsRepository> { GoalsRepositoryImpl(get()) }
 
@@ -163,6 +180,8 @@ val repositoryModule = module {
             )
             val goals = get<GoalsRepository>()
             cacheScope.launch { goals.observeGoals().drop(1).collect { cache.onGoalsChanged() } }
+            // The weight copies saved under the old key per range end go once, off the main thread
+            cacheScope.launch { cache.dropOldWeightFigures(FiguresCache.weightKey(WEIGHT_HISTORY_START, WEIGHT_HISTORY_END)) }
         }
     }
 
@@ -187,9 +206,13 @@ val repositoryModule = module {
     single<PortabilityRepository> {
         val context = get<Context>()
         val snapshots = get<SnapshotStore>()
-        PortabilityRepositoryImpl(get(), get(), get(), onUserDataChanged = {
-            // A restored backup replaces the data every saved figure was worked out from
+        val figures = get<FiguresCache>()
+        // An Overwrite empties the basket: its food ids name rows the restore replaced (audit BUG-003)
+        PortabilityRepositoryImpl(get(), get(), get(), basketRepository = get(), onUserDataChanged = {
+            // A restored backup replaces the data every saved figure was worked out from, on disk
+            // and in memory (audit BUG-009)
             snapshots.clear()
+            figures.clearAll()
             MacroBaseWidgetProvider.updateAllWidgets(context)
         })
     }
@@ -219,6 +242,7 @@ val useCaseModule = module {
     singleOf(::SearchFoodsUseCase)
     singleOf(::GetFoodDetailsUseCase)
     singleOf(::GetFoodServingsUseCase)
+    singleOf(::GetLastPortionUseCase)
     singleOf(::CalculateNutritionForServingUseCase)
     singleOf(::GetDailyDiaryUseCase)
     singleOf(::GetDailyNutritionSummaryUseCase)
@@ -233,6 +257,8 @@ val useCaseModule = module {
     singleOf(::AddWeightEntryUseCase)
     singleOf(::DeleteWeightEntryUseCase)
     singleOf(::GetWaterForDateUseCase)
+    singleOf(::GetIntakeDaysUseCase)
+    singleOf(::FindFoodByBarcodeUseCase)
     singleOf(::GetWaterEntriesUseCase)
     singleOf(::AddWaterEntryUseCase)
     singleOf(::UpdateWaterEntryUseCase)
@@ -242,6 +268,11 @@ val useCaseModule = module {
     singleOf(::UpdateGoalsUseCase)
     singleOf(::CancelScheduledGoalUseCase)
     singleOf(::GetStatisticsUseCase)
+    singleOf(::GetCaloriesByMealUseCase)
+    singleOf(::GetNutrientHistoryUseCase)
+    singleOf(::GetMostLoggedFoodsUseCase)
+    singleOf(::GetUsualFoodsUseCase)
+    singleOf(::BackupReminderUseCase)
     singleOf(::ExportUserDataUseCase)
     singleOf(::ValidateBackupUseCase)
     singleOf(::ImportUserDataUseCase)
@@ -258,13 +289,15 @@ val useCaseModule = module {
     singleOf(::UpdateBasketItemUseCase)
     singleOf(::UpdateAllBasketItemsUseCase)
     singleOf(::ClearBasketUseCase)
-    singleOf(::CommitBasketUseCase)
-    singleOf(::CommitSingleBasketItemUseCase)
+    // With the food and recipe repositories, so a stale custom food or recipe is never logged (audit BUG-003)
+    single { CommitBasketUseCase(get(), get(), get(), get()) }
+    single { CommitSingleBasketItemUseCase(get(), get(), get(), get()) }
 
     // Rank
     singleOf(::GetRankProfileUseCase)
     singleOf(::DismissRankRulesNoticeUseCase)
     singleOf(::DismissRankSeasonNoticeUseCase)
+    singleOf(::NoticeRankUpUseCase)
     singleOf(::GetWeeklyReviewUseCase)
     singleOf(::CalculateLifestyleScoreUseCase)
 }
@@ -272,11 +305,19 @@ val useCaseModule = module {
 val viewModelModule = module {
     viewModelOf(::HomeViewModel)
     viewModelOf(::SearchViewModel)
+    viewModelOf(::QuickCaloriesViewModel)
+    viewModelOf(::BarcodeViewModel)
     viewModelOf(::FoodDetailViewModel)
-    viewModelOf(::CalendarViewModel)
-    viewModelOf(::WeightViewModel)
+    viewModel { CalendarViewModel(get(), get(), get()) }
+    viewModel { WeightViewModel(get(), get(), get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher, runningDeletes = get()) }
     viewModelOf(::WaterViewModel)
-    viewModel { StatisticsViewModel(get(), get(), get(), get()) }
+    viewModel {
+        StatisticsViewModel(
+            get(), get(), get(), get(),
+            calculationDispatcher = CalculationLane.dispatcher,
+            averagesSectionUseCases = AveragesSectionUseCases(get(), get(), get(), get())
+        )
+    }
     viewModelOf(::CustomFoodsViewModel)
     viewModelOf(::RecipesViewModel)
     viewModelOf(::PreferencesViewModel)

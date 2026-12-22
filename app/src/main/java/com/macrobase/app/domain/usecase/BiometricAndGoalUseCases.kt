@@ -1,5 +1,8 @@
 package com.macrobase.app.domain.usecase
 
+import kotlinx.coroutines.flow.combine
+import com.macrobase.app.domain.model.WaterDayTotal
+import com.macrobase.app.domain.model.WaterHistory
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 import com.macrobase.app.domain.model.ConsistencyStatistics
@@ -120,6 +123,32 @@ class GetWaterHistoryUseCase(
     operator fun invoke(startDate: LocalDate, endDate: LocalDate): Flow<List<WaterEntry>> {
         return waterRepository.observeWaterHistory(startDate, endDate)
     }
+
+    /**
+     * Section 4 of the Averages view: every calendar day from [startDate] to [endDate] with its
+     * water added up, 0 for a day with none. Water counts every day, logged or finished or not,
+     * from the first day any water was logged ([waterHistory]).
+     */
+    fun observeDailyTotals(startDate: LocalDate, endDate: LocalDate): Flow<WaterHistory> =
+        combine(invoke(startDate, endDate), waterRepository.observeFirstWaterDate()) { entries, firstDay ->
+            waterHistory(entries, startDate, endDate, firstDay)
+        }
+}
+
+/**
+ * [entries] as one total per calendar day from [startDate] to [endDate], oldest first; an entry
+ * outside them is left out. The days before [firstDay], the first day water was ever logged, are
+ * not days without water but days before the user kept count, so they are left out too, as the
+ * Consistency view leaves out the days before the first food. No day at all when none was logged.
+ */
+fun waterHistory(entries: List<WaterEntry>, startDate: LocalDate, endDate: LocalDate, firstDay: LocalDate?): WaterHistory {
+    if (firstDay == null) return WaterHistory()
+    val from = maxOf(startDate, firstDay)
+    val byDay = entries.groupBy { it.date }.mapValues { (_, day) -> day.sumOf { it.amountMl } }
+    val days = generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(endDate) }
+        .map { WaterDayTotal(it, byDay[it] ?: 0.0) }
+        .toList()
+    return WaterHistory(days, countedFrom = firstDay.takeIf { it.isAfter(startDate) && days.isNotEmpty() })
 }
 
 class GetGoalsUseCase(
@@ -195,6 +224,12 @@ class GetStatisticsUseCase(
     fun observeWeightStatistics(startDate: LocalDate, endDate: LocalDate): Flow<WeightStatistics> {
         return statisticsRepository.observeWeightStatistics(startDate, endDate)
     }
+
+    /** The day of the first diary entry with calories, or null with none. */
+    fun observeFirstLogDate(): Flow<LocalDate?> = statisticsRepository.observeFirstLogDate()
+
+    /** How many times the data behind the figures has changed: kept figures from an older count are reloading. */
+    fun observeDataGeneration(): Flow<Long> = statisticsRepository.observeDataGeneration()
 
     suspend fun getWeightStatistics(startDate: LocalDate, endDate: LocalDate): WeightStatistics {
         return statisticsRepository.getWeightStatistics(startDate, endDate)

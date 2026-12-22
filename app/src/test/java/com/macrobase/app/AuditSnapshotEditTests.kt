@@ -80,6 +80,7 @@ class SnapshotEditTests {
     )
 
     private class Diary(var entry: DiaryEntry?) : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         override suspend fun addEntries(entries: List<DiaryEntry>) {}
         override suspend fun addEntry(entry: DiaryEntry) = 0L
         override suspend fun getDiaryForDate(date: LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
@@ -99,7 +100,6 @@ class SnapshotEditTests {
         override suspend fun getFoodByBarcode(barcode: String): Food? = null
         override suspend fun getFoodServings(foodId: Long) = food.servings
         override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-        override suspend fun getFavoriteFoods() = emptyList<Food>()
         override fun observeCustomFoods() = flowOf(emptyList<Food>())
         override suspend fun getCustomFoods() = emptyList<Food>()
         override suspend fun saveCustomFood(food: CustomFood) = 0L
@@ -203,6 +203,23 @@ class SnapshotEditTests {
 
         assertEquals(400.0, vm.uiState.value.calculatedNutrition.calories, 0.001)
         assertEquals(8.0, vm.uiState.value.calculatedNutrition.fiberGrams!!, 0.001)
+    }
+
+    // Logged before version 6 kept minerals: null is "not recorded", and a logged 0.0 is a real zero
+    @Test
+    fun mineralsAnOlderVersionDidNotRecordAreFilledAndARealZeroStays() {
+        diary.entry = loggedEntry.copy(calculatedNutrition = nutrition(200.0, 20.0).copy(calciumMg = 0.0))
+        val vm = foodDetail(editedFood.copy(nutrition = nutrition(250.0, 25.0).copy(potassiumMg = 180.0, calciumMg = 90.0, ironMg = 0.0)))
+        vm.openEntry()
+        vm.onQuantityChange("2")
+        vm.logFood {}
+
+        val saved = diary.entry!!.calculatedNutrition
+        assertEquals(400.0, saved.calories, 0.001)
+        assertEquals(360.0, saved.potassiumMg!!, 0.001)
+        assertEquals(0.0, saved.calciumMg!!, 0.0)
+        // A food that says 0 fills nothing in, as for the other nutrients
+        assertEquals(null, saved.ironMg)
     }
 
     @Test

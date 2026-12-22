@@ -103,4 +103,10 @@ class GetCalendarAdherenceUseCase(
     fun observe(year: Int, month: Int): Flow<List<CalendarDaySummary>> {
         return diaryRepository.observeMonthlyAdherence(year, month)
     }
+
+    /** The day of the first diary entry with calories, or null when there is none: no day before it is missed. */
+    fun observeFirstLogDate(): Flow<LocalDate?> = diaryRepository.observeFirstLogDate()
+
+    /** How many times the data behind the months has changed: a kept month from an older count is reloading. */
+    fun observeDataGeneration(): Flow<Long> = diaryRepository.observeDataGeneration()
 }

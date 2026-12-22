@@ -19,6 +19,10 @@ class ExportUserDataUseCase(
     suspend fun writeBackupArchive(outputStream: OutputStream) {
         portabilityRepository.writeBackupArchive(outputStream)
     }
+
+    /** [writeBackupArchive], returning how many stored records it left out (audit of 13 Dec, BUG-007). */
+    suspend fun writeBackupArchiveCountingLeftOut(outputStream: OutputStream): Int =
+        portabilityRepository.writeBackupArchiveCountingLeftOut(outputStream)
 }
 
 class ValidateBackupUseCase(

@@ -36,6 +36,10 @@ interface DiaryDao {
     )
     suspend fun getRecentCatalogFoods(userIdsStart: Long, userIdsEnd: Long, limit: Int): List<RecentFoodRef>
 
+    /** The entry [foodId] was logged with last, on whatever day it was logged for. */
+    @Query("SELECT * FROM diary_entries WHERE foodId = :foodId ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getLastEntryForFood(foodId: Long): DiaryEntryEntity?
+
     @Query("SELECT * FROM diary_entries WHERE foodId > :fromExclusive AND foodId < :toExclusive")
     suspend fun getEntriesWithFoodIdBetween(fromExclusive: Long, toExclusive: Long): List<DiaryEntryEntity>
 
@@ -83,9 +87,63 @@ interface DiaryDao {
     fun observeEntryNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<EntryNutrientRow>>
 
     // Per entry with its meal, for the Stats patterns; unstated sugar and sodium stay null
-    @Query("SELECT dateEpochDay, mealType, loggedCalories, loggedProtein, loggedSugar, loggedSodium FROM diary_entries WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay")
+    @Query("SELECT dateEpochDay, mealType, foodId, loggedCalories, loggedProtein, loggedCarbs, loggedFat, loggedSugar, loggedSodium FROM diary_entries WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay")
     fun observeMealNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<MealNutrientRow>>
+
+    // The day of the first entry with calories, or null with none: Consistency and the Calendar do not
+    // count days before it as missed. Entries with no calories do not start it, as the rank and the
+    // patterns start at the first day with calories
+    @Query("SELECT MIN(dateEpochDay) FROM diary_entries WHERE loggedCalories > 0")
+    fun observeFirstEntryEpochDay(): Flow<Long?>
+
+    // How many days have food, for the backup reminder
+    @Query("SELECT COUNT(DISTINCT dateEpochDay) FROM diary_entries")
+    fun observeLoggedDayCount(): Flow<Int>
+
+    // Each day's calories and secondary nutrients, for Stats' Averages view. SUM() over a column is
+    // NULL only when every entry of the day left it NULL (not stated), and otherwise adds the stated
+    // values, as addNullable does (AGENTS.md 2.4). Read from the logged snapshot columns only
+    @Query(
+        "SELECT dateEpochDay, SUM(loggedCalories) AS calories, SUM(loggedFiber) AS fiber, SUM(loggedSugar) AS sugar, " +
+            "SUM(loggedSodium) AS sodium, SUM(loggedSaturatedFat) AS saturatedFat, SUM(loggedTransFat) AS transFat, " +
+            "SUM(loggedCholesterol) AS cholesterol, SUM(loggedPotassium) AS potassium, SUM(loggedCalcium) AS calcium, " +
+            "SUM(loggedIron) AS iron FROM diary_entries " +
+            "WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay GROUP BY dateEpochDay"
+    )
+    fun observeDaySecondaryNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<DaySecondaryNutrientsRow>>
+
+    // How many times each food was logged on each day, and its calories, for Stats' most logged
+    // foods: a food is its stored id with the name it was logged under, and a recipe is one food
+    @Query(
+        "SELECT dateEpochDay, foodId, foodName, COUNT(*) AS timesLogged, SUM(loggedCalories) AS calories FROM diary_entries " +
+            "WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay GROUP BY dateEpochDay, foodId, foodName"
+    )
+    fun observeDayFoodLogs(startEpochDay: Long, endEpochDay: Long): Flow<List<DayFoodLogRow>>
 }
+
+/** One day's calories and secondary nutrients, as [DiaryDao.observeDaySecondaryNutrients] sums them; null is "not stated". */
+data class DaySecondaryNutrientsRow(
+    val dateEpochDay: Long,
+    val calories: Double,
+    val fiber: Double?,
+    val sugar: Double?,
+    val sodium: Double?,
+    val saturatedFat: Double?,
+    val transFat: Double?,
+    val cholesterol: Double?,
+    val potassium: Double?,
+    val calcium: Double?,
+    val iron: Double?
+)
+
+/** One food on one day, as [DiaryDao.observeDayFoodLogs] counts it. */
+data class DayFoodLogRow(
+    val dateEpochDay: Long,
+    val foodId: Long,
+    val foodName: String,
+    val timesLogged: Int,
+    val calories: Double
+)
 
 data class EntryNutrientRow(
     val dateEpochDay: Long,
@@ -104,8 +162,11 @@ data class EntryNutrientRow(
 data class MealNutrientRow(
     val dateEpochDay: Long,
     val mealType: String,
+    val foodId: Long,
     val loggedCalories: Double,
     val loggedProtein: Double,
+    val loggedCarbs: Double,
+    val loggedFat: Double,
     val loggedSugar: Double?,
     val loggedSodium: Double?
 )
@@ -131,7 +192,21 @@ interface CustomFoodDao {
     @Query("SELECT * FROM custom_foods ORDER BY name ASC")
     suspend fun getAllCustomFoods(): List<CustomFoodEntity>
 
-    @Query("SELECT * FROM custom_foods WHERE name LIKE '%' || :query || '%' LIMIT :limit")
+    /**
+     * Custom foods whose name holds [query] as typed (audit of 13 Dec, BUG-001). The query is
+     * escaped here, "/" first and then "%" and "_", so "100% whey" or "_" match only that text, as
+     * in the catalog search. Names that start with the query come first, then shorter names, then
+     * by name; the row id settles the rest, so the same search always lists the same foods.
+     */
+    @Query(
+        """
+        SELECT * FROM custom_foods
+        WHERE name LIKE '%' || REPLACE(REPLACE(REPLACE(:query, '/', '//'), '%', '/%'), '_', '/_') || '%' ESCAPE '/'
+        ORDER BY CASE WHEN name LIKE REPLACE(REPLACE(REPLACE(:query, '/', '//'), '%', '/%'), '_', '/_') || '%' ESCAPE '/' THEN 0 ELSE 1 END,
+                 LENGTH(name), name COLLATE NOCASE, id
+        LIMIT :limit
+        """
+    )
     suspend fun searchCustomFoods(query: String, limit: Int): List<CustomFoodEntity>
 
     @Query("SELECT * FROM custom_foods WHERE id = :id")
@@ -139,6 +214,10 @@ interface CustomFoodDao {
 
     @Query("SELECT * FROM custom_foods WHERE uuid = :uuid LIMIT 1")
     suspend fun getCustomFoodByUuid(uuid: String): CustomFoodEntity?
+
+    // The spellings of one barcode; the food saved last when two have it
+    @Query("SELECT * FROM custom_foods WHERE barcode IN (:spellings) ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun getCustomFoodByBarcode(spellings: List<String>): CustomFoodEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCustomFood(food: CustomFoodEntity): Long
@@ -238,6 +317,10 @@ interface WaterDao {
 
     @Query("SELECT * FROM water_logs WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay ORDER BY dateEpochDay ASC, timestamp ASC")
     fun getWaterLogsBetween(startEpochDay: Long, endEpochDay: Long): Flow<List<WaterLogEntity>>
+
+    /** The first day with any water logged, or null when there is none. */
+    @Query("SELECT MIN(dateEpochDay) FROM water_logs WHERE amountMl > 0")
+    fun observeFirstWaterDay(): Flow<Long?>
 }
 
 /** A food the diary logged recently, as [DiaryDao.getRecentCatalogFoods] returns it. */

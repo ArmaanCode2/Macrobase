@@ -1,5 +1,9 @@
 package com.macrobase.app.data.provider
 
+import java.io.IOException
+import com.macrobase.app.domain.model.Barcode
+import com.macrobase.app.core.util.searchWordsOf
+import com.macrobase.app.core.util.foldSearchText
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.macrobase.app.data.database.BuiltInDatabaseManager
@@ -23,22 +27,44 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class LocalFoodDatabaseProvider(
     private val databaseManager: BuiltInDatabaseManager,
-    private val brandedManager: BuiltInDatabaseManager? = null
+    private val brandedManager: BuiltInDatabaseManager? = null,
+    /** A clock that only moves forward, in ms, for the wait after branded failures; tests pass their own. */
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : FoodDataProvider {
 
     /** A search result and how well it matched: see [matchTier]. */
     private data class Hit(val food: Food, val tier: Int)
 
-    // Set when the branded file cannot be installed or read: the app then uses the catalog alone until it restarts,
-    // rather than copying the asset again on every keystroke
+    // When the branded file cannot be installed or read it is left out, but not for the rest of the
+    // session as it was (audit of 13 Dec, BUG-006): the next search tries again, and only failures
+    // in a row wait longer ([brandedRetryDelayMs]), so the asset is not copied on every keystroke
+    private val brandedRetryLock = Any()
     @Volatile
-    private var brandedFailed = false
+    private var brandedFailures = 0
+    @Volatile
+    private var brandedRetryAtMs = Long.MIN_VALUE
 
-    private fun branded(): BuiltInDatabaseManager? = brandedManager?.takeIf { !brandedFailed }
+    /** The branded catalog, unless it failed and its wait has not passed. */
+    private fun branded(): BuiltInDatabaseManager? = brandedManager?.takeIf { nowMs() >= brandedRetryAtMs }
 
     private fun noteReadFailure(manager: BuiltInDatabaseManager, e: Exception) {
-        if (manager === brandedManager) brandedFailed = true
+        if (manager === brandedManager) {
+            synchronized(brandedRetryLock) {
+                brandedFailures = if (brandedFailures == Int.MAX_VALUE) brandedFailures else brandedFailures + 1
+                brandedRetryAtMs = nowMs() + brandedRetryDelayMs(brandedFailures)
+            }
+        }
         android.util.Log.e("LocalFoodDb", "Food catalog read failed: ${e.message}", e)
+    }
+
+    /** A branded read worked: the next failure is a first one again. */
+    private fun noteBrandedRead(manager: BuiltInDatabaseManager) {
+        if (manager === brandedManager && brandedFailures != 0) {
+            synchronized(brandedRetryLock) {
+                brandedFailures = 0
+                brandedRetryAtMs = Long.MIN_VALUE
+            }
+        }
     }
 
     override val providerId: String = "BUILT_IN_INDIAN"
@@ -53,16 +79,25 @@ class LocalFoodDatabaseProvider(
         val words = searchWords(trimmed)
         if (words.isEmpty()) return@withContext emptyList()
 
-        var hits = searchBothCatalogs { db -> searchCatalog(db, words, trimmed, limit) }
+        // The branded catalog is tried once per search: after a failure this search's other passes
+        // leave it out, so one search counts as one failure
+        var brandedForSearch = branded()
+        suspend fun bothCatalogs(search: (SQLiteDatabase, Boolean) -> List<Hit>): List<Hit> {
+            val (hits, brandedFailed) = searchBothCatalogs(brandedForSearch, search)
+            if (brandedFailed) brandedForSearch = null
+            return hits
+        }
+
+        var hits = bothCatalogs { db, strict -> searchCatalog(db, words, trimmed, limit, strict) }
         // No food holds every word (BUG-004), so what the query can still say is tried, once neither
         // catalog has a full match: a catalog that lacks "parle" must not answer "parle g" with "g"
         if (hits.isEmpty()) {
             val meaningful = words.filterNot { it in CONNECTOR_WORDS }
             if (meaningful.isNotEmpty() && meaningful.size < words.size) {
-                hits = searchBothCatalogs { db -> searchCatalog(db, meaningful, meaningful.joinToString(" "), limit) }
+                hits = bothCatalogs { db, strict -> searchCatalog(db, meaningful, meaningful.joinToString(" "), limit, strict) }
             }
             if (hits.isEmpty() && meaningful.size > 1) {
-                hits = searchBothCatalogs { db -> searchAnyWord(db, meaningful.map(::singularOf).distinct(), limit) }
+                hits = bothCatalogs { db, strict -> searchAnyWord(db, meaningful.map(::singularOf).distinct(), limit, strict) }
             }
         }
         val foods = hits.sortedBy { it.tier }.take(limit).map { it.food }
@@ -71,28 +106,32 @@ class LocalFoodDatabaseProvider(
     }
 
     /**
-     * [search] over the catalog, then the branded products. Branded products rank among the catalog's
-     * foods by how well they match, after them on a tie, so "parle g" finds Parle-G first and
-     * "biscuit" the plain biscuits.
+     * [search] over the catalog, then the branded products ([branded], when it is to be tried), and
+     * whether the branded read failed. Branded products rank among the catalog's foods by how well
+     * they match, after them on a tie, so "parle g" finds Parle-G first and "biscuit" the plain
+     * biscuits. [search] is told whether a query error must fail it: for the branded file it must, so
+     * a file that opens but cannot be searched counts as a failed read for the wait (review of the
+     * audit of 13 Dec, BUG-006); the catalog keeps the hits of its queries that worked.
      */
-    private suspend fun searchBothCatalogs(search: (SQLiteDatabase) -> List<Hit>): List<Hit> {
-        val hits = search(databaseManager.getDatabase()).toMutableList()
-        branded()?.let { branded ->
-            try {
-                hits += search(branded.getDatabase())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                noteReadFailure(branded, e)
-            }
+    private suspend fun searchBothCatalogs(branded: BuiltInDatabaseManager?, search: (SQLiteDatabase, Boolean) -> List<Hit>): Pair<List<Hit>, Boolean> {
+        val hits = search(databaseManager.getDatabase(), false).toMutableList()
+        if (branded == null) return hits to false
+        return try {
+            hits += search(branded.getDatabase(), true)
+            noteBrandedRead(branded)
+            hits to false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            noteReadFailure(branded, e)
+            hits to true
         }
-        return hits
     }
 
-    /** One catalog's matches for [words], best first, each with its servings. */
-    private fun searchCatalog(db: SQLiteDatabase, words: List<String>, trimmed: String, limit: Int): List<Hit> {
+    /** One catalog's matches for [words], best first, each with its servings; a query error fails it when [strict]. */
+    private fun searchCatalog(db: SQLiteDatabase, words: List<String>, trimmed: String, limit: Int, strict: Boolean): List<Hit> {
         // Foods with a word starting with every query word, in their name, an alias or a spelling of one
-        val hits = queryHits(db, wordSearchSql(words.size), wordSearchArgs(words, limit)) { cursor ->
+        val hits = queryHits(db, wordSearchSql(words.size), wordSearchArgs(words, limit), strict) { cursor ->
             matchTier(cursor.getStringOrNull("search_names"), cursor.getStringOrNull("search_terms"), words)
         }.toMutableList()
         // A plural of a food the catalog holds in the singular: "apples" finds Apple, and "tomatoes"
@@ -101,7 +140,7 @@ class LocalFoodDatabaseProvider(
         val singular = words.map(::singularOf).distinct()
         if (singular != words) {
             val found = hits.mapTo(HashSet()) { it.food.id }
-            queryHits(db, wordSearchSql(singular.size), wordSearchArgs(singular, limit)) { cursor ->
+            queryHits(db, wordSearchSql(singular.size), wordSearchArgs(singular, limit), strict) { cursor ->
                 matchTier(cursor.getStringOrNull("search_names"), cursor.getStringOrNull("search_terms"), singular)
             }
                 .filter { it.food.id !in found && (found.isEmpty() || it.tier < WORD_START_TIER) }
@@ -111,7 +150,7 @@ class LocalFoodDatabaseProvider(
         // "peanut") or a script the catalog does not use (BUG-054), after every word match
         if (hits.size < limit) {
             val found = hits.mapTo(HashSet()) { it.food.id }
-            queryHits(db, LIKE_SEARCH_SQL, likeSearchArgs(trimmed, limit)) { SUBSTRING_TIER }
+            queryHits(db, LIKE_SEARCH_SQL, likeSearchArgs(trimmed, limit), strict) { SUBSTRING_TIER }
                 .filter { it.food.id !in found }
                 .take(limit - hits.size)
                 .forEach { hits.add(it) }
@@ -120,10 +159,10 @@ class LocalFoodDatabaseProvider(
     }
 
     /** One catalog's foods holding some of [words], those with the most first, after every full match. */
-    private fun searchAnyWord(db: SQLiteDatabase, words: List<String>, limit: Int): List<Hit> =
+    private fun searchAnyWord(db: SQLiteDatabase, words: List<String>, limit: Int, strict: Boolean): List<Hit> =
         withServings(
             db,
-            queryHits(db, anyWordSearchSql(words.size), anyWordSearchArgs(words, limit)) { cursor ->
+            queryHits(db, anyWordSearchSql(words.size), anyWordSearchArgs(words, limit), strict) { cursor ->
                 ANY_WORD_TIER + words.size - cursor.getInt(cursor.getColumnIndexOrThrow("words_matched"))
             }
         )
@@ -165,6 +204,7 @@ class LocalFoodDatabaseProvider(
                 }
             }
 
+            noteBrandedRead(manager)
             val baseFood = food ?: return null
             baseFood.copy(servings = servingsOf(manager, id))
         } catch (e: CancellationException) {
@@ -175,9 +215,30 @@ class LocalFoodDatabaseProvider(
         }
     }
 
-    override suspend fun getFoodByBarcode(barcode: String): Food? {
-        // Neither catalog is looked up by barcode yet
-        return null
+    /**
+     * The packaged product with this barcode, however either side writes the zeros in front
+     * ([Barcode.spellings]). The packaged catalog keeps each product's number as its source id,
+     * "OFF:8901234567894"; the main one holds no products. A catalog that cannot be read is an
+     * error and not "no such product": the caller would offer to add a food that is there.
+     */
+    override suspend fun getFoodByBarcode(barcode: String): Food? = withContext(Dispatchers.IO) {
+        if (brandedManager == null) return@withContext null
+        val manager = branded() ?: throw IOException("The packaged foods could not be read a moment ago")
+        val sourceIds = Barcode.spellings(barcode).map { "OFF:$it" }
+        val id = try {
+            manager.getDatabase().rawQuery(
+                "SELECT id FROM foods WHERE source_id IN (${sourceIds.joinToString { "?" }}) AND (is_active = 1 OR is_active IS NULL) ORDER BY id LIMIT 1",
+                sourceIds.toTypedArray()
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            noteReadFailure(manager, e)
+            throw e
+        }
+        noteBrandedRead(manager)
+        // getFoodById answers null for a read that failed, and this product is there
+        id?.let { getFoodById(it) ?: throw IOException("The product with this barcode could not be read") }
     }
 
     override suspend fun getFoodServings(foodId: Long): List<Serving> = withContext(Dispatchers.IO) {
@@ -203,6 +264,7 @@ class LocalFoodDatabaseProvider(
                     servings.add(cursor.extractServing())
                 }
             }
+            noteBrandedRead(manager)
             servings
         } catch (e: CancellationException) {
             throw e
@@ -326,26 +388,38 @@ class LocalFoodDatabaseProvider(
         return getDouble(idx)
     }
 
-    private fun queryHits(db: SQLiteDatabase, sql: String, args: Array<String>, tier: (Cursor) -> Int): List<Hit> {
+    /**
+     * The hits of one query. When it fails, [strict] rethrows (the branded file: its search then counts
+     * as a failed read, so its foods do not vanish from every search with no wait between tries);
+     * otherwise it is logged and gives none, and the catalog's other queries still count.
+     */
+    private fun queryHits(db: SQLiteDatabase, sql: String, args: Array<String>, strict: Boolean, tier: (Cursor) -> Int): List<Hit> {
         val hits = mutableListOf<Hit>()
         try {
             db.rawQuery(sql, args).use { cursor ->
                 while (cursor.moveToNext()) hits.add(Hit(cursor.extractFoodWithoutServings(), tier(cursor)))
             }
         } catch (e: Exception) {
+            if (strict) throw e
             android.util.Log.e("LocalFoodDb", "Food search failed: ${e.message}", e)
         }
         return hits
     }
 
     companion object {
-        private val NOT_A_WORD_CHARACTER = Regex("""[^\p{L}\p{M}\p{N}]+""")
+        private const val BRANDED_RETRY_FIRST_WAIT_MS = 2_000L
+        private const val BRANDED_RETRY_LONGEST_WAIT_MS = 5 * 60_000L
+
+        /**
+         * How long the branded catalog is left out after [failures] failures in a row (audit of 13
+         * Dec, BUG-006): not at all after one, so the next search tries again; then 2 s, doubling up
+         * to 5 minutes, so a file that cannot be installed is not copied again on every keystroke.
+         */
+        fun brandedRetryDelayMs(failures: Int): Long =
+            if (failures <= 1) 0L
+            else minOf(BRANDED_RETRY_LONGEST_WAIT_MS, BRANDED_RETRY_FIRST_WAIT_MS shl minOf(failures - 2, 20))
+
         private val WHITESPACE = Regex("""\s+""")
-        // Accents on Latin letters only: the vowel signs of Indic scripts are part of the word
-        private val LATIN_ACCENTS = Regex("""(?<=\p{IsLatin})\p{Mn}+""")
-        // Dropped from a word rather than splitting it: apostrophes ("lady's" is "ladys") and the
-        // zero-width joiners Indic keyboards type
-        private val JOINED_INSIDE_WORDS = Regex("['\u2019\u200C\u200D]")
         // Words past this many are ignored, so a pasted paragraph stays a small query
         private const val MAX_SEARCH_WORDS = 8
         // matchTier of word starts only
@@ -402,10 +476,7 @@ class LocalFoodDatabaseProvider(
          * the catalog's words the same way. Empty when no word is left.
          */
         internal fun searchWords(raw: String): List<String> =
-            foldForNormalizedName(raw).replace(JOINED_INSIDE_WORDS, "").split(NOT_A_WORD_CHARACTER)
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .take(MAX_SEARCH_WORDS)
+            searchWordsOf(raw).take(MAX_SEARCH_WORDS)
 
         /**
          * Foods with a word starting with each of [wordCount] query words, in any order, in their name,
@@ -520,8 +591,6 @@ class LocalFoodDatabaseProvider(
 
         /** [text] lower-cased without accents on Latin letters, as the catalog's normalized_name is stored. */
         internal fun foldForNormalizedName(text: String): String =
-            java.text.Normalizer.normalize(text.lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFD)
-                .replace(LATIN_ACCENTS, "")
-                .let { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFC) }
+            foldSearchText(text)
     }
 }

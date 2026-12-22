@@ -496,7 +496,6 @@ class P3PhaseFourLoggingFlowTests {
         override suspend fun getFoodByBarcode(barcode: String): Food? = null
         override suspend fun getFoodServings(foodId: Long) = foods.firstOrNull { it.id == foodId }?.servings.orEmpty()
         override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-        override suspend fun getFavoriteFoods() = emptyList<Food>()
         override fun observeCustomFoods() = flowOf(emptyList<Food>())
         override suspend fun getCustomFoods() = emptyList<Food>()
         override suspend fun saveCustomFood(food: CustomFood) = 0L
@@ -504,6 +503,7 @@ class P3PhaseFourLoggingFlowTests {
     }
 
     private class RecordingDiaryRepository : DiaryRepository {
+        override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
         val entries = mutableListOf<DiaryEntry>()
 
         /** Stores [entry], replacing one with the same id, as a save from another screen would. */

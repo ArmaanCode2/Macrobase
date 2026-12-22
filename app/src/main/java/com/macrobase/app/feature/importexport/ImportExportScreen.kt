@@ -1,5 +1,15 @@
 package com.macrobase.app.feature.importexport
 
+import com.macrobase.app.core.util.RunningDeletes
+import java.time.Clock
+import com.macrobase.app.core.util.DeviceClock
+import com.macrobase.app.domain.repository.PreferencesRepository
+import java.time.ZoneId
+import java.time.Instant
+import com.macrobase.app.core.util.AppDates
+import android.text.format.DateFormat
+import com.macrobase.app.core.util.wholeNumber
+import com.macrobase.app.core.designsystem.components.MbDialog
 import android.provider.OpenableColumns
 import android.content.Context
 import android.net.Uri
@@ -23,11 +33,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,7 +54,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.core.config.PortabilityConfig
@@ -68,6 +75,7 @@ import com.macrobase.app.domain.model.BackupRecordCountsDto
 import com.macrobase.app.domain.model.ImportMode
 import com.macrobase.app.domain.model.ImportResult
 import com.macrobase.app.domain.model.MacroBaseBackupData
+import com.macrobase.app.domain.model.leftOutRecordsText
 import com.macrobase.app.domain.usecase.ExportUserDataUseCase
 import com.macrobase.app.domain.usecase.ImportUserDataUseCase
 import com.macrobase.app.domain.usecase.ValidateBackupUseCase
@@ -100,7 +108,12 @@ data class ImportExportUiState(
 class ImportExportViewModel(
     private val exportUserDataUseCase: ExportUserDataUseCase,
     private val validateBackupUseCase: ValidateBackupUseCase,
-    private val importUserDataUseCase: ImportUserDataUseCase
+    private val importUserDataUseCase: ImportUserDataUseCase,
+    /** Remembers the day of the last export, for Profile and Home's reminder. */
+    private val preferencesRepository: PreferencesRepository? = null,
+    private val clock: Clock = DeviceClock,
+    /** Deletes made real by leaving their screen for this one: read and restored only once they are written. */
+    private val runningDeletes: RunningDeletes = RunningDeletes()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ImportExportUiState())
@@ -125,7 +138,9 @@ class ImportExportViewModel(
             withContext(Dispatchers.IO + NonCancellable) {
                 var writeStarted = false
                 try {
-                    val archive = ByteArrayOutputStream().also { exportUserDataUseCase.writeBackupArchive(it) }.toByteArray()
+                    runningDeletes.await()
+                    var leftOut = 0
+                    val archive = ByteArrayOutputStream().also { leftOut = exportUserDataUseCase.writeBackupArchiveCountingLeftOut(it) }.toByteArray()
                     val stream = outputStreamSupplier()
                     if (stream == null) {
                         val note = discardAfterFailure(writeStarted, discardOutput, discardIfEmpty)
@@ -136,10 +151,11 @@ class ImportExportViewModel(
                         writeStarted = true
                         out.write(archive)
                     }
+                    rememberBackupDay()
                     _uiState.update {
                         it.copy(
                             isExporting = false,
-                            exportSuccessMessage = "Backup exported successfully!"
+                            exportSuccessMessage = "Backup exported successfully!" + exportLeftOutNote(leftOut)
                         )
                     }
                 } catch (e: OutOfMemoryError) {
@@ -158,6 +174,15 @@ class ImportExportViewModel(
                     }
                 }
             }
+        }
+    }
+
+    /** The backup is written and closed. A day that cannot be kept does not make it a failed export. */
+    private suspend fun rememberBackupDay() {
+        try {
+            preferencesRepository?.setLastBackupDay(LocalDate.now(clock))
+        } catch (e: Exception) {
+            android.util.Log.w("ImportExport", "The day of this backup was not kept: ${e.message}")
         }
     }
 
@@ -198,7 +223,9 @@ class ImportExportViewModel(
                             goals = if (data.goals != null) 1 else 0,
                             preferences = if (data.preferences != null) 1 else 0
                         ),
-                        backupData = data
+                        backupData = data,
+                        // Records the restore will leave out, named (audit of 13 Dec, BUG-007)
+                        leftOutText = leftOutRecordsText(data.leftOut)
                     )
                     _uiState.update { it.copy(isValidating = false, previewData = preview) }
                 } else {
@@ -240,6 +267,7 @@ class ImportExportViewModel(
     private fun executeImport(backupData: MacroBaseBackupData, mode: ImportMode) {
         viewModelScope.launch {
             _uiState.update { it.copy(isImporting = true, previewData = null) }
+            runningDeletes.await()
             val result = importUserDataUseCase(backupData, mode)
             _uiState.update { it.copy(isImporting = false, importResult = result) }
         }
@@ -258,6 +286,13 @@ class ImportExportViewModel(
     }
 }
 
+/** What an export says of the stored records it left out, as their day cannot be written (audit of 13 Dec, BUG-007). */
+internal fun exportLeftOutNote(leftOut: Int): String = when {
+    leftOut <= 0 -> ""
+    leftOut == 1 -> " 1 record whose date cannot be read was left out."
+    else -> " $leftOut records whose dates cannot be read were left out."
+}
+
 /**
  * Data & backup. The scaffold draws the pinned "Data & backup" header, so this screen starts with
  * its lead line, then the status banners and the export and restore cards.
@@ -268,6 +303,8 @@ fun ImportExportScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    // The backup preview's time, as the phone shows its clock
+    val is24Hour = remember { DateFormat.is24HourFormat(context) }
     val uiState by viewModel.uiState.collectAsState()
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -369,7 +406,7 @@ fun ImportExportScreen(
                 BusyRow(label = "Creating backup archive...")
             } else {
                 MbButton(
-                    text = "Export Backup File",
+                    text = "Export backup file",
                     icon = Ph.Export.regular,
                     onClick = {
                         val defaultName = "${PortabilityConfig.BACKUP_ZIP_FILENAME_PREFIX}${LocalDate.now()}.zip"
@@ -392,7 +429,7 @@ fun ImportExportScreen(
                 BusyRow(label = label)
             } else {
                 MbButton(
-                    text = "Select Backup File to Restore",
+                    text = "Select backup file to restore",
                     kind = MbButtonKind.Secondary,
                     icon = Ph.Database.light,
                     onClick = {
@@ -405,7 +442,7 @@ fun ImportExportScreen(
 
         // Schema & Compatibility Footer
         Text(
-            text = "Backup Format: ${PortabilityConfig.BACKUP_FORMAT_NAME} (Schema v${PortabilityConfig.DATABASE_SCHEMA_VERSION})",
+            text = "Backup format: ${PortabilityConfig.BACKUP_FORMAT_NAME}, database version ${PortabilityConfig.DATABASE_SCHEMA_VERSION}",
             style = AppTypography.Caption,
             color = AppColors.TextMuted,
             textAlign = TextAlign.Center,
@@ -423,45 +460,22 @@ fun ImportExportScreen(
 
     // 1. Backup Preview Dialog
     uiState.previewData?.let { preview ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissPreview() },
-            title = { Text(text = "Backup Archive Preview", style = AppTypography.Header1) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(text = "Created: ${preview.exportedAt}", style = AppTypography.Caption, color = AppColors.TextSecondary)
-                    Text(text = "App Version: ${preview.appVersion} (Format v${preview.backupVersion})", style = AppTypography.Caption, color = AppColors.TextSecondary)
-                    Spacer(modifier = Modifier.height(AppSpacing.lg))
-                    Text(text = "Archive Contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    CountList(
-                        rows = listOf(
-                            "Diary Entries" to preview.counts.diaryEntries,
-                            "Custom Foods" to preview.counts.customFoods,
-                            "Recipes" to preview.counts.recipes,
-                            "Weight Entries" to preview.counts.weightEntries,
-                            "Water Logs" to preview.counts.waterEntries,
-                            "Goals Configuration" to preview.counts.goals,
-                            "Profile Preferences" to preview.counts.preferences
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(AppSpacing.lg))
-                    Text(text = "Select Restore Mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
-                }
-            },
-            confirmButton = {
+        MbDialog(
+            onDismiss = { viewModel.dismissPreview() },
+            title = "Backup archive preview",
+            // Three choices, one under the other, as before
+            buttons = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
                 ) {
                     MbButton(
-                        text = "Merge with Existing Data",
+                        text = "Merge with existing data",
                         onClick = { viewModel.onSelectImportMode(ImportMode.MERGE) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     MbButton(
-                        text = "Overwrite Entire Database",
+                        text = "Overwrite entire database",
                         kind = MbButtonKind.Danger,
                         onClick = { viewModel.onSelectImportMode(ImportMode.OVERWRITE) },
                         modifier = Modifier.fillMaxWidth()
@@ -473,52 +487,64 @@ fun ImportExportScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+            }
+        ) {
+            // The dialog scrolls its content itself; a second scroll in here would have no height to measure against
+            Text(text = "Created: ${backupCreatedText(preview.exportedAt, ZoneId.systemDefault(), is24Hour)}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+            Text(text = "App version ${preview.appVersion}, backup format ${preview.backupVersion}", style = AppTypography.Caption, color = AppColors.TextSecondary)
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            Text(text = "Archive contents:", style = AppTypography.Body1, color = AppColors.TextPrimary)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            CountList(
+                rows = listOf(
+                    "Diary entries" to preview.counts.diaryEntries,
+                    "Custom foods" to preview.counts.customFoods,
+                    "Recipes" to preview.counts.recipes,
+                    "Weight entries" to preview.counts.weightEntries,
+                    "Water logs" to preview.counts.waterEntries,
+                    "Goals configuration" to preview.counts.goals,
+                    "Profile preferences" to preview.counts.preferences
+                )
+            )
+            preview.leftOutText?.let { text ->
+                Spacer(modifier = Modifier.height(AppSpacing.md))
+                Text(text = text, style = AppTypography.Caption, color = AppColors.TextSecondary)
+            }
+
+            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            Text(text = "Select restore mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
+        }
     }
 
     // 2. Overwrite Confirmation Dialog
     if (uiState.showOverwriteConfirmation) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissOverwriteConfirmation() },
-            icon = { MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 36.dp, tint = AppColors.Error) },
-            title = { Text(text = "Confirm Database Overwrite", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    Text(
-                        text = "This action will completely REPLACE all your existing food diary entries, custom foods, recipes, weight history, and water logs with the backup data.",
-                        style = AppTypography.Body1,
-                        color = AppColors.TextPrimary
-                    )
-                    Text(
-                        text = "Note: Your built-in 50k food catalog will NOT be affected.",
-                        style = AppTypography.Caption,
-                        color = AppColors.AccentStrong
-                    )
-                    Text(
-                        text = "This cannot be undone. Are you sure you want to overwrite?",
-                        style = AppTypography.Body2,
-                        color = AppColors.Error
-                    )
-                }
-            },
-            confirmButton = {
-                MbButton(
-                    text = "Overwrite Database",
-                    kind = MbButtonKind.Danger,
-                    onClick = { viewModel.confirmOverwriteImport() }
+        MbDialog(
+            onDismiss = { viewModel.dismissOverwriteConfirmation() },
+            title = "Replace your data?",
+            confirmText = "Replace my data",
+            onConfirm = { viewModel.confirmOverwriteImport() },
+            confirmKind = MbButtonKind.Danger,
+            icon = { MbIcon(icon = Ph.Warning.light, contentDescription = null, size = 36.dp, tint = AppColors.Error) }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                Text(
+                    text = "This replaces all your food diary entries, custom foods, recipes, weight history and water logs with the ones in the backup, and empties your basket.",
+                    style = AppTypography.Body1,
+                    color = AppColors.TextPrimary
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissOverwriteConfirmation() }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+                Text(
+                    text = "The built-in food catalog is not changed.",
+                    style = AppTypography.Caption,
+                    color = AppColors.AccentStrong
+                )
+                Text(
+                    text = "This cannot be undone.",
+                    style = AppTypography.Body2,
+                    color = AppColors.Error
+                )
+            }
+        }
     }
 
     // Export in progress: it blocks Back and the header arrow, so its result is seen. An export
@@ -526,77 +552,67 @@ fun ImportExportScreen(
     // answers; the card still shows the export running
     var exportDialogHidden by remember(uiState.isExporting) { mutableStateOf(false) }
     if (uiState.isExporting && !exportDialogHidden) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(text = "Exporting your data", style = AppTypography.Header1) },
-            text = { BusyRow(label = "Keep MacroBase open until this finishes.") },
-            confirmButton = {
-                TextButton(onClick = { exportDialogHidden = true }) {
-                    Text("Hide", color = AppColors.TextSecondary)
-                }
-            },
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+        MbDialog(
+            onDismiss = {},
+            title = "Exporting your data",
+            // Its one button is the quiet kind: hiding is a way out, not the thing to do
+            confirmText = "Hide",
+            onConfirm = { exportDialogHidden = true },
+            dismissText = null,
+            confirmKind = MbButtonKind.Secondary,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ) {
+            BusyRow(label = "Keep MacroBase open until this finishes.")
+        }
     }
 
     // 3. Restore in progress: it blocks Back and the header arrow, so the result below is always
     // seen. A restore that is left anyway still finishes in the repository (BUG-010)
     if (uiState.isImporting) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(text = "Restoring your data", style = AppTypography.Header1) },
-            text = { BusyRow(label = "Keep MacroBase open until this finishes.") },
-            confirmButton = {},
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+        MbDialog(
+            onDismiss = {},
+            title = "Restoring your data",
+            // No button: nothing closes it until the restore has finished
+            buttons = null,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ) {
+            BusyRow(label = "Keep MacroBase open until this finishes.")
+        }
     }
 
     // 4. Import Result Dialog
     uiState.importResult?.let { result ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissResult() },
+        MbDialog(
+            onDismiss = { viewModel.dismissResult() },
+            title = if (result.isSuccess) "Restore complete" else "Restore failed",
+            confirmText = "Done",
+            onConfirm = { viewModel.dismissResult() },
+            dismissText = null,
             icon = {
                 val icon = if (result.isSuccess) Ph.CheckCircle.regular else Ph.WarningCircle.regular
                 val tint = if (result.isSuccess) AppColors.Success else AppColors.Error
                 MbIcon(icon = icon, contentDescription = null, size = 36.dp, tint = tint)
-            },
-            title = {
-                val title = if (result.isSuccess) "Restore Complete" else "Restore Failed"
-                Text(text = title, style = AppTypography.Header1)
-            },
-            text = {
-                Column {
-                    Text(
-                        text = result.message.ifBlank { result.errorMessage ?: "" },
-                        style = AppTypography.Body1,
-                        color = AppColors.TextPrimary
+            }
+        ) {
+            Text(
+                text = result.message.ifBlank { result.errorMessage ?: "" },
+                style = AppTypography.Body1,
+                color = AppColors.TextPrimary
+            )
+            if (result.isSuccess) {
+                Spacer(modifier = Modifier.height(AppSpacing.lg))
+                CountList(
+                    rows = listOf(
+                        "Records imported" to result.recordsImported,
+                        "Records updated" to result.recordsUpdated,
+                        "Records skipped" to result.recordsSkipped,
+                        "Conflicts resolved" to result.conflictsResolved
                     )
-                    if (result.isSuccess) {
-                        Spacer(modifier = Modifier.height(AppSpacing.lg))
-                        CountList(
-                            rows = listOf(
-                                "Records Imported" to result.recordsImported,
-                                "Records Updated" to result.recordsUpdated,
-                                "Records Skipped" to result.recordsSkipped,
-                                "Conflicts Resolved" to result.conflictsResolved
-                            )
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                MbButton(
-                    text = "Done",
-                    onClick = { viewModel.dismissResult() }
                 )
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+            }
+        }
     }
 }
 
@@ -692,6 +708,16 @@ private fun StatusBanner(message: String, isSuccess: Boolean, maxLines: Int = In
     }
 }
 
+/**
+ * When a backup was made, from its manifest's [exportedAt] (an ISO instant such as
+ * "2026-12-11T09:23:45.123Z"), in the phone's [zone]: "11 Dec 2026, 14:53", the time as the
+ * phone shows its clock ([is24Hour]). Text that is not an instant is shown as it is.
+ */
+internal fun backupCreatedText(exportedAt: String, zone: ZoneId, is24Hour: Boolean): String {
+    val created = runCatching { Instant.parse(exportedAt.trim()).atZone(zone) }.getOrNull() ?: return exportedAt
+    return "${AppDates.dayWithYear(created.toLocalDate())}, ${AppDates.time(created.toLocalTime(), is24Hour)}"
+}
+
 /** Label / value rows (the backup's counts), with a thin line between rows. */
 @Composable
 private fun CountList(rows: List<Pair<String, Int>>) {
@@ -715,7 +741,7 @@ private fun CountList(rows: List<Pair<String, Int>>) {
             ) {
                 Text(text = label, style = AppTypography.Body2, color = AppColors.TextSecondary)
                 Text(
-                    text = "$count",
+                    text = wholeNumber(count),
                     style = AppTypography.Body1,
                     color = AppColors.TextPrimary,
                     textAlign = TextAlign.End

@@ -125,6 +125,9 @@ object BackupJsonSerializer {
     "loggedSaturatedFat": ${e.loggedSaturatedFat ?: "null"},
     "loggedTransFat": ${e.loggedTransFat ?: "null"},
     "loggedCholesterol": ${e.loggedCholesterol ?: "null"},
+    "loggedPotassium": ${e.loggedPotassium ?: "null"},
+    "loggedCalcium": ${e.loggedCalcium ?: "null"},
+    "loggedIron": ${e.loggedIron ?: "null"},
     "customFoodUuid": ${e.customFoodUuid?.let { "\"${escapeJson(it)}\"" } ?: "null"},
     "recipeUuid": ${e.recipeUuid?.let { "\"${escapeJson(it)}\"" } ?: "null"},
     "createdAt": ${e.createdAt}
@@ -139,7 +142,9 @@ object BackupJsonSerializer {
         return SimpleJsonParser.parseRecords(reader, limits) { obj ->
             DiaryEntryBackupDto(
                 uuid = obj.getString("uuid") ?: java.util.UUID.randomUUID().toString(),
-                dateEpochDay = obj.getLong("dateEpochDay") ?: 0L,
+                // Never 1970-01-01 for a missing day: the dateString's day, or one the archive check
+                // refuses (audit of 13 Dec, BUG-007)
+                dateEpochDay = BackupDays.of(obj.getLong("dateEpochDay"), obj.getString("dateString")),
                 dateString = obj.getString("dateString") ?: "",
                 mealType = obj.getString("mealType") ?: "BREAKFAST",
                 foodId = obj.getLong("foodId") ?: 0L,
@@ -151,13 +156,18 @@ object BackupJsonSerializer {
                 loggedProtein = obj.getDouble("loggedProtein") ?: 0.0,
                 loggedCarbs = obj.getDouble("loggedCarbs") ?: 0.0,
                 loggedFat = obj.getDouble("loggedFat") ?: 0.0,
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis(),
+                // None in the file: the oldest, so a dated copy wins (audit of 13 Dec, BUG-012)
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN,
                 loggedFiber = obj.getDouble("loggedFiber"),
                 loggedSugar = obj.getDouble("loggedSugar"),
                 loggedSodium = obj.getDouble("loggedSodium"),
                 loggedSaturatedFat = obj.getDouble("loggedSaturatedFat"),
                 loggedTransFat = obj.getDouble("loggedTransFat"),
                 loggedCholesterol = obj.getDouble("loggedCholesterol"),
+                // Absent before format 1.7.0: not known
+                loggedPotassium = obj.getDouble("loggedPotassium"),
+                loggedCalcium = obj.getDouble("loggedCalcium"),
+                loggedIron = obj.getDouble("loggedIron"),
                 customFoodUuid = obj.getString("customFoodUuid"),
                 recipeUuid = obj.getString("recipeUuid")
             )
@@ -218,6 +228,7 @@ object BackupJsonSerializer {
     "potassiumMg": ${f.potassiumMg ?: "null"},
     "calciumMg": ${f.calciumMg ?: "null"},
     "ironMg": ${f.ironMg ?: "null"},
+    "barcode": ${f.barcode?.let { "\"${escapeJson(it)}\"" } ?: "null"},
     "createdAt": ${f.createdAt}
   }"""
         }
@@ -247,7 +258,9 @@ object BackupJsonSerializer {
                 potassiumMg = obj.getDouble("potassiumMg"),
                 calciumMg = obj.getDouble("calciumMg"),
                 ironMg = obj.getDouble("ironMg"),
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis()
+                // Absent before format 1.7.0: not known
+                barcode = obj.getString("barcode"),
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }
     }
@@ -267,6 +280,7 @@ object BackupJsonSerializer {
     "proteinPerServing": ${r.proteinPerServing},
     "carbsPerServing": ${r.carbsPerServing},
     "fatPerServing": ${r.fatPerServing},
+    "cookedWeightGrams": ${r.cookedWeightGrams ?: "null"},
     "createdAt": ${r.createdAt}
   }"""
         }
@@ -287,7 +301,9 @@ object BackupJsonSerializer {
                 proteinPerServing = obj.getDouble("proteinPerServing") ?: 0.0,
                 carbsPerServing = obj.getDouble("carbsPerServing") ?: 0.0,
                 fatPerServing = obj.getDouble("fatPerServing") ?: 0.0,
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis()
+                // Absent before format 1.7.0: not known
+                cookedWeightGrams = obj.getDouble("cookedWeightGrams"),
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }
     }
@@ -314,11 +330,11 @@ object BackupJsonSerializer {
     fun parseWeightEntries(reader: Reader, limits: RecordLimits): List<WeightEntryBackupDto> {
         return SimpleJsonParser.parseRecords(reader, limits) { obj ->
             WeightEntryBackupDto(
-                dateEpochDay = obj.getLong("dateEpochDay") ?: 0L,
+                dateEpochDay = BackupDays.of(obj.getLong("dateEpochDay"), obj.getString("dateString")),
                 dateString = obj.getString("dateString") ?: "",
                 weightKg = obj.getDouble("weightKg") ?: 0.0,
                 note = obj.getString("note"),
-                createdAt = obj.getLong("createdAt") ?: System.currentTimeMillis()
+                createdAt = obj.getLong("createdAt") ?: CREATED_AT_UNKNOWN
             )
         }
     }
@@ -344,7 +360,7 @@ object BackupJsonSerializer {
     fun parseWaterLogs(reader: Reader, limits: RecordLimits): List<WaterLogBackupDto> {
         return SimpleJsonParser.parseRecords(reader, limits) { obj ->
             WaterLogBackupDto(
-                dateEpochDay = obj.getLong("dateEpochDay") ?: 0L,
+                dateEpochDay = BackupDays.of(obj.getLong("dateEpochDay"), obj.getString("dateString")),
                 dateString = obj.getString("dateString") ?: "",
                 amountMl = obj.getDouble("amountMl") ?: 0.0,
                 timestamp = obj.getLong("timestamp") ?: System.currentTimeMillis()
@@ -429,7 +445,8 @@ object BackupJsonSerializer {
   "currentWeightKg": ${prefs.currentWeightKg ?: "null"},
   "targetWeightKg": ${prefs.targetWeightKg ?: "null"},
   "dailyWaterGoalMl": ${prefs.dailyWaterGoalMl},
-  "finishedDays": ${prefs.finishedDays?.joinToString(", ", prefix = "[", postfix = "]") { "\"${escapeJson(it)}\"" } ?: "null"}
+  "finishedDays": ${prefs.finishedDays?.joinToString(", ", prefix = "[", postfix = "]") { "\"${escapeJson(it)}\"" } ?: "null"},
+  "statsFinishedDaysOnly": ${prefs.statsFinishedDaysOnly ?: "null"}
 }"""
     }
 
@@ -445,7 +462,9 @@ object BackupJsonSerializer {
             targetWeightKg = obj.getDouble("targetWeightKg"),
             dailyWaterGoalMl = obj.getDouble("dailyWaterGoalMl") ?: 2500.0,
             // Format 1.5.0; absent (null) in older backups, which restore as no finished days
-            finishedDays = obj.getArray("finishedDays")?.mapNotNull { it as? String }
+            finishedDays = obj.getArray("finishedDays")?.mapNotNull { it as? String },
+            // Format 1.6.0; absent (null) in older backups (audit of 13 Dec, BUG-004)
+            statsFinishedDaysOnly = obj.getBoolean("statsFinishedDaysOnly")
         )
     }
 

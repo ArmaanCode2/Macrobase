@@ -14,7 +14,9 @@ data class CustomFood(
     val servingUnit: ServingUnit = ServingUnit.SERVING,
     val customUnitName: String? = null,
     val nutritionPerServing: Nutrition,
-    val createdAt: Instant = Instant.now()
+    val createdAt: Instant = Instant.now(),
+    /** The digits of the product's barcode, null when none was given. */
+    val barcode: String? = null
 ) {
     /**
      * Converts custom food into standard Food domain representation.
@@ -28,6 +30,7 @@ data class CustomFood(
             brand = brand,
             category = "Custom Foods",
             foodType = FoodType.CUSTOM,
+            barcode = barcode,
             isUserOwned = true,
             nutrition = nutritionPerServing,
             servings = buildServings()

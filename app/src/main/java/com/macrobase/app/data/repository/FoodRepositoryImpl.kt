@@ -1,5 +1,11 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.model.Barcode
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.withContext
+import com.macrobase.app.core.util.ownFoodSearchWords
+import com.macrobase.app.core.util.nameHoldsWords
+import java.util.Locale
 import kotlinx.coroutines.CoroutineDispatcher
 import com.macrobase.app.core.util.onLane
 import com.macrobase.app.data.database.dao.CustomFoodDao
@@ -13,6 +19,7 @@ import com.macrobase.app.domain.model.Recipe
 import com.macrobase.app.domain.model.Serving
 import com.macrobase.app.domain.model.ServingUnit
 import com.macrobase.app.domain.repository.FoodRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -48,15 +55,50 @@ class FoodRepositoryImpl(
             } else null
     }
 
+    /**
+     * Custom foods first, then the built-in and branded catalog. Custom matches never take the whole
+     * list (audit of 13 Dec, BUG-001): they keep at most half of it while the catalog has matches
+     * for the rest, and any room the catalog leaves goes back to them. A catalog that fails (one
+     * that cannot be installed or read) leaves the custom matches: it used to take them down too.
+     */
     override suspend fun searchFoods(query: String, limit: Int): List<Food> {
-        val customMatches = customFoodDao.searchCustomFoods(query, limit).map { it.toDomainFood() }
-        val remainingLimit = limit - customMatches.size
-        val builtInMatches = if (remainingLimit > 0) {
-            localDatabaseProvider.searchFoods(query, remainingLimit)
-        } else emptyList()
-
-        return customMatches + builtInMatches
+        if (limit <= 0) return emptyList()
+        val customMatches = customMatches(query, limit)
+        val catalogMatches = try {
+            localDatabaseProvider.searchFoods(query, limit - minOf(customMatches.size, customShare(limit)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("FoodRepository", "Catalog search failed; custom foods only", e)
+            emptyList()
+        }
+        val customKept = customMatches.take(limit - catalogMatches.size).map { it.toDomainFood() }
+        return customKept + catalogMatches.take(limit - customKept.size)
     }
+
+    /**
+     * The custom foods for [query]: those whose name holds it as typed, then those with a word
+     * starting with each of its words, in any order and whatever the accents, as the catalog is
+     * searched. So "creme brulee" finds a "Cr\u00E8me br\u00FBl\u00E9e" and "grilled chicken" a
+     * "Chicken, grilled". One with a sign in it ("100% whey", "1/2") is only looked for as typed
+     * ([ownFoodSearchWords]). Reading every name is left to [calculationDispatcher], off the main thread.
+     */
+    private suspend fun customMatches(query: String, limit: Int): List<CustomFoodEntity> {
+        val asTyped = customFoodDao.searchCustomFoods(query, limit)
+        val words = ownFoodSearchWords(query)
+        if (asTyped.size >= limit || words.isEmpty()) return asTyped
+        val found = asTyped.mapTo(HashSet()) { it.id }
+        val everyFood = customFoodDao.getAllCustomFoods()
+        val byWords = withContext(calculationDispatcher ?: EmptyCoroutineContext) {
+            everyFood
+                .filter { food -> food.id !in found && nameHoldsWords(food.name, words) }
+                .sortedWith(compareBy({ it.name.length }, { it.name.lowercase(Locale.ROOT) }, { it.id }))
+        }
+        return (asTyped + byWords).take(limit)
+    }
+
+    /** The custom matches a list of [limit] always keeps room for: half, rounded up. */
+    private fun customShare(limit: Int): Int = (limit + 1) / 2
 
     override suspend fun getFoodById(id: Long): Food? {
         val builtInFood = localDatabaseProvider.getFoodById(id)
@@ -70,9 +112,10 @@ class FoodRepositoryImpl(
         return customFoodDao.getCustomFoodById(customId)?.toDomainFood()
     }
 
-    override suspend fun getFoodByBarcode(barcode: String): Food? {
-        return localDatabaseProvider.getFoodByBarcode(barcode)
-    }
+    /** One of the user's own foods first: they made it for this product, over what the catalog says. */
+    override suspend fun getFoodByBarcode(barcode: String): Food? =
+        customFoodDao.getCustomFoodByBarcode(Barcode.spellings(barcode))?.toDomainFood()
+            ?: localDatabaseProvider.getFoodByBarcode(barcode)
 
     override suspend fun getFoodServings(foodId: Long): List<Serving> {
         val builtInServings = localDatabaseProvider.getFoodServings(foodId)
@@ -109,10 +152,6 @@ class FoodRepositoryImpl(
         return recents
     }
 
-    override suspend fun getFavoriteFoods(): List<Food> {
-        return emptyList()
-    }
-
     override fun observeCustomFoods(): Flow<List<Food>> {
         return customFoodDao.observeAllCustomFoods().map { list ->
             list.map { it.toDomainFood() }
@@ -144,6 +183,7 @@ class FoodRepositoryImpl(
             potassiumMg = food.nutritionPerServing.potassiumMg,
             calciumMg = food.nutritionPerServing.calciumMg,
             ironMg = food.nutritionPerServing.ironMg,
+            barcode = food.barcode,
             createdAt = food.createdAt.toEpochMilli()
         )
         val insertedId = customFoodDao.insertCustomFood(entity)
@@ -193,6 +233,7 @@ class FoodRepositoryImpl(
                 calciumMg = calciumMg,
                 ironMg = ironMg
             ),
+            barcode = barcode,
             createdAt = java.time.Instant.ofEpochMilli(createdAt)
         )
     }

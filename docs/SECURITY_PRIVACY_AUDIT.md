@@ -63,7 +63,7 @@ MacroBase was designed and verified under an **offline-first, zero-cloud, privac
 
 ## 5. Android Permissions & Component Exposure
 - **Hardware Permissions**:
-  - `android.permission.CAMERA`: Declared with `android.hardware.camera` (`required="false"`). Strictly requested at runtime only when the user explicitly opens the on-device nutrition label scanner. Captured image frames are processed in-memory on-device and are never persisted or transmitted.
+  - `android.permission.CAMERA`: Declared with `android.hardware.camera` (`required="false"`). Strictly requested at runtime only when the user opens the nutrition label scanner or the barcode screen. Captured image frames are processed in-memory on-device and are never persisted or transmitted.
 - **Network Permissions**:
   - **NONE**. `android.permission.INTERNET` is absent from `AndroidManifest.xml`. The app has zero network attack surface and makes zero outbound HTTP/HTTPS requests.
 - **Storage Access Framework (SAF)**:

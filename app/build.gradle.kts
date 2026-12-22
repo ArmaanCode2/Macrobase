@@ -26,8 +26,8 @@ android {
         applicationId = "com.macrobase.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.2.9"
+        versionCode = 21
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -58,6 +58,10 @@ android {
             // No debug-key fallback: without a release key the APK is left unsigned and
             // checkReleaseSigning stops the packaging step with an explanation.
             signingConfigs.findByName("release")?.let { signingConfig = it }
+            // Phones only: the label scanner's native code for x86 (emulators, some Chromebooks) is
+            // almost half of the app. Debug keeps all four. Not APK splits: VerifyReleaseApkTask and
+            // the release script take exactly one APK
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -67,6 +71,7 @@ android {
         // release, but signed with the debug key and installed next to the real app as "MacroBase Fast"
         // (com.macrobase.app.fast), with its own data. Debug builds run slower than what users get.
         create("fast") {
+            // The processors too
             initWith(getByName("release"))
             applicationIdSuffix = ".fast"
             versionNameSuffix = "-fast"
@@ -336,6 +341,9 @@ dependencies {
 
     // Google ML Kit On-Device Text Recognition (Bundled offline model)
     implementation(libs.mlkit.text.recognition)
+
+    // ZXing core: reads product barcodes from the camera's pictures, on the phone
+    implementation(libs.zxing.core)
 
     // Installs the startup profile, so a release install starts precompiled
     implementation(libs.androidx.profileinstaller)

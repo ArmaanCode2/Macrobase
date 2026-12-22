@@ -12,7 +12,7 @@
    - **Built-in Food Data (`built_in_foods.db`)**: Read-only static catalog loaded from bundled asset storage (`app/src/main/assets/databases/built_in_foods.db`). Never mutated by user actions.
    - **User Data (`macrobase_user.db`) & Preferences (DataStore)**: Read/write user personal data (meal diary, custom foods, recipes, body weight logs, water intake) stored in AndroidX Room; user preferences and daily macro/calorie goals persisted via AndroidX DataStore.
 4. **Historical Correctness for Diary Entries (Hybrid Snapshot Strategy)**:
-   - When a user logs a food or recipe to their diary, `DiaryEntryEntity` stores the stable food reference (`foodId`, `uuid`) **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`) and portion description (`servingDescription`, `gramWeight`, `userQuantity`). If `built_in_foods.db` is updated, or if a custom food / recipe / daily goal is later edited or deleted, historical diary logs remain 100% immutable, readable, and accurate.
+   - When a user logs a food or recipe to their diary, `DiaryEntryEntity` stores the stable food reference (`foodId`, `uuid`) **and** snapshots the calculated nutritional values (`loggedCalories`, `loggedProtein`, `loggedCarbs`, `loggedFat`, `loggedFiber`, `loggedSugar`, `loggedSodium`, `loggedSaturatedFat`, `loggedTransFat`, `loggedCholesterol`, `loggedPotassium`, `loggedCalcium`, `loggedIron`) and portion description (`servingDescription`, `gramWeight`, `userQuantity`). If `built_in_foods.db` is updated, or if a custom food / recipe / daily goal is later edited or deleted, historical diary logs remain 100% immutable, readable, and accurate.
 5. **No Direct Storage Access in UI**: Composables observe immutable `StateFlow<UiState>` emitted by ViewModels. UI never queries SQLite, Room, or DataStore directly.
 6. **Explicit Nullability for Missing Nutrients**: Unanalyzed or missing micronutrient data points are represented as nullable (`null`), never silently coerced to `0.0`.
 
@@ -60,7 +60,7 @@
 MacroBase leverages **Koin** for dependency injection. All modules are declared in `app/src/main/java/com/macrobase/app/core/di/DiModules.kt`:
 
 1. **`databaseModule`**:
-   - `UserDatabase`: Built by `UserDatabase.create()` with `DatabaseConfig.USER_DATABASE_NAME`, registering `UserDatabase.ALL_MIGRATIONS` (`MIGRATION_1_2`, `MIGRATION_2_3`) and no destructive fallback.
+   - `UserDatabase`: Built by `UserDatabase.create()` with `DatabaseConfig.USER_DATABASE_NAME`, registering `UserDatabase.ALL_MIGRATIONS` (`MIGRATION_1_2` to `MIGRATION_5_6`) and no destructive fallback.
    - DAOs: `diaryDao()`, `customFoodDao()`, `recipeDao()`, `weightDao()`, `waterDao()`.
    - Static Asset DB: `BuiltInDatabaseManager(get())` and `LocalFoodDatabaseProvider(get())` (`FoodDataProvider`).
 2. **`repositoryModule`**:
@@ -73,7 +73,7 @@ MacroBase leverages **Koin** for dependency injection. All modules are declared 
    - `WaterRepository` $\rightarrow$ `WaterRepositoryImpl` (Room Water DAO)
    - `StatisticsRepository` $\rightarrow$ `StatisticsRepositoryImpl`
    - `PortabilityRepository` $\rightarrow$ `PortabilityRepositoryImpl`
-   - `BasketRepository` $\rightarrow$ `InMemoryBasketRepository` (In-memory staging singleton)
+   - `BasketRepository` $\rightarrow$ `PersistentBasketRepository` (staging singleton, saved to a file so it survives the app being closed)
    - `RankRepository` $\rightarrow$ `RankRepositoryImpl` (Lifestyle ranking & scoring)
 3. **`useCaseModule`**:
    - Domain operations registered as singletons via `singleOf(::...)` (e.g. `SearchFoodsUseCase`, `GetFoodDetailsUseCase`, `CalculateNutritionForServingUseCase`, `LogFoodUseCase`, `CommitBasketUseCase`, etc.).
@@ -98,6 +98,9 @@ loggedSodium REAL,
 loggedSaturatedFat REAL,
 loggedTransFat REAL,
 loggedCholesterol REAL,
+loggedPotassium REAL,
+loggedCalcium REAL,
+loggedIron REAL,
 servingDescription TEXT NOT NULL,
 gramWeight REAL NOT NULL,
 userQuantity REAL NOT NULL
@@ -343,6 +346,6 @@ userQuantity REAL NOT NULL
 ### 8.2. Storage & Component Isolation
 - **Built-in Database Immutability**: `built_in_foods.db` is opened strictly with `SQLiteDatabase.OPEN_READONLY`. User operations cannot mutate or overwrite catalog tables.
 - **Zero Network Surface**: Manifest declares zero network permissions (`android.permission.INTERNET` is absent). No HTTP clients, no WebView, no analytics, no cloud backends.
-- **Android Auto Backup Isolation**: `data_extraction_rules.xml` and `backup_rules.xml` exclude large immutable catalog databases from system cloud backups.
+- **Android Auto Backup Isolation**: `data_extraction_rules.xml` and `backup_rules.xml` keep everything out of Google's cloud backup, personal data included. A direct transfer to a new phone (Android 9 and later) copies the user's data, not the bundled catalogs.
 - **Scoped SAF Permissions**: All backup file operations occur via user-mediated Storage Access Framework with zero broad external storage permissions.
 

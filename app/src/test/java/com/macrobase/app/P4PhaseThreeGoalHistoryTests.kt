@@ -290,8 +290,9 @@ class P4PhaseThreeGoalHistoryTests {
 
         val state = withTimeout(10_000) { calendar.uiState.first { it.dayCells.isNotEmpty() } }
 
-        // 1 to 19 October minus the 5th; today is logged, so it is judged, not missed
-        assertEquals(18, state.daysMissed)
+        // 5 to 19 October minus the 5th: the 1st to the 4th are before the first log, so not missed
+        // (they were, as 18); today is logged, so it is judged, not missed
+        assertEquals(14, state.daysMissed)
         assertEquals(2000.0, state.dayCells.single { it.isCurrentMonth && it.date == october10 }.calorieGoal, 0.0)
         assertEquals(1600.0, state.dayCells.single { it.isCurrentMonth && it.date == today }.calorieGoal, 0.0)
     }

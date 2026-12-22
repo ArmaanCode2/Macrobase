@@ -149,10 +149,10 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
 
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long): com.macrobase.app.domain.model.DiaryEntry? = null
@@ -265,7 +265,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun getFoodByBarcode(barcode: String) = null
             override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override fun observeCustomFoods() = customFoodsFlow
             override suspend fun getCustomFoods() = customFoodsFlow.value
             override suspend fun saveCustomFood(food: CustomFood) = 1L
@@ -324,7 +323,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun getFoodByBarcode(barcode: String) = null
             override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override fun observeCustomFoods() = customFoodsFlow
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
@@ -378,12 +376,12 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
 
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long): com.macrobase.app.domain.model.DiaryEntry? = storedEntry
@@ -485,12 +483,12 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
 
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = storedEntry
@@ -554,12 +552,12 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
 
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = storedEntry
@@ -626,6 +624,7 @@ class FoodSearchAndDetailUnitTests {
 
         val entries = mutableListOf(entry1, entry2)
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = entries.firstOrNull { it.id == entryId }
@@ -687,6 +686,7 @@ class FoodSearchAndDetailUnitTests {
 
         var diaryEntryCount = 1
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = entry
@@ -753,6 +753,7 @@ class FoodSearchAndDetailUnitTests {
 
         val storedEntries = mutableListOf(originalEntry)
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = storedEntries.firstOrNull { it.id == entryId }
@@ -786,7 +787,6 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
@@ -871,6 +871,7 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun getAllCustomFoods() = customDb.values.toList()
             override suspend fun getCustomFoodById(id: Long) = customDb[id]
             override suspend fun getCustomFoodByUuid(uuid: String) = customDb.values.firstOrNull { it.uuid == uuid }
+            override suspend fun getCustomFoodByBarcode(spellings: List<String>) = customDb.values.firstOrNull { it.barcode in spellings }
             override suspend fun insertCustomFood(food: com.macrobase.app.data.database.entity.CustomFoodEntity): Long {
                 val assignedId = if (food.id > 0) food.id else (customDb.keys.maxOrNull() ?: 0L) + 1
                 val entity = food.copy(id = assignedId)
@@ -998,9 +999,9 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long): com.macrobase.app.domain.model.DiaryEntry? = null
@@ -1207,11 +1208,11 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = storedEntry
@@ -1288,6 +1289,7 @@ class FoodSearchAndDetailUnitTests {
         )
 
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: LocalDate) = kotlinx.coroutines.flow.flowOf(DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = entry
@@ -1311,7 +1313,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
 
         val fakeBasketRepo = com.macrobase.app.data.repository.basket.InMemoryBasketRepository()
@@ -1372,9 +1373,9 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long): com.macrobase.app.domain.model.DiaryEntry? = null
@@ -1448,9 +1449,9 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long): com.macrobase.app.domain.model.DiaryEntry? = null
@@ -1536,10 +1537,10 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val loggedEntries = mutableListOf<com.macrobase.app.domain.model.DiaryEntry>()
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: java.time.LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: java.time.LocalDate) = kotlinx.coroutines.flow.flowOf(com.macrobase.app.domain.model.DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long): com.macrobase.app.domain.model.DiaryEntry? = null

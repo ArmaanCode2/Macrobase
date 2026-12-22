@@ -1,5 +1,8 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.designsystem.Ph
+import com.macrobase.app.core.designsystem.components.MbEmptyState
+import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
@@ -65,8 +68,8 @@ data class RankHistoryUiState(
     val hasRank: Boolean = false,
     /** This season has fewer than 7 logged days, so no rank of its own yet. */
     val seasonIsProvisional: Boolean = false,
-    /** Dates from another year than this one name their year. */
-    val currentYear: Int = LocalDate.now().year,
+    /** Dates from another year than this one name their year: the ViewModel's clock gives it. */
+    val currentYear: Int,
     val isLoading: Boolean = true
 )
 
@@ -110,19 +113,35 @@ internal fun rankAxisRange(points: List<RatingPoint>): IntRange {
     return low..high.coerceAtMost(perRank * RankScoringConfig.TOTAL_RANKS)
 }
 
-/** "Oct 12 \u2022 Fat Bear I \u2022 83 RR", as the rank screen names a day; another year's day names its year. */
+/**
+ * Where the "Reset" label starts for a reset line at [lineX]: [gap] right of the line, or [gap]
+ * left of it when it would run past [rightLimit] (a reset near the chart's last day), never left
+ * of the canvas.
+ */
+internal fun rankResetLabelX(lineX: Float, labelWidth: Float, gap: Float, rightLimit: Float): Float =
+    if (lineX + gap + labelWidth <= rightLimit) lineX + gap else (lineX - gap - labelWidth).coerceAtLeast(0f)
+
+/**
+ * The indexes of [points] that stand alone in their season on the graph: no day of the same season
+ * just before or after them, so the season's line has no length there and needs a dot to show.
+ */
+internal fun rankLonePoints(points: List<RatingPoint>): List<Int> = points.indices.filter { i ->
+    val season = points[i].seasonNumber
+    points.getOrNull(i - 1)?.seasonNumber != season && points.getOrNull(i + 1)?.seasonNumber != season
+}
+
+/** "12 Oct \u2022 Fat Bear I \u2022 83 RR", as the rank screen names a day; another year's day names its year. */
 internal fun rankPointLabel(point: RatingPoint, currentYear: Int): String =
     "${graphDate(point.date, currentYear)} \u2022 " +
         "${ratingToRankTier(point.rating).displayName} \u2022 ${point.rating % RankScoringConfig.RR_PER_TIER} RR"
 
-/** "Oct 12", or "Oct 12, 2026" for a day in another year than [currentYear]. */
+/** "12 Oct", or "12 Oct 2026" for a day in another year than [currentYear]. */
 internal fun graphDate(date: LocalDate, currentYear: Int): String =
-    date.format(DateTimeFormatter.ofPattern(if (date.year == currentYear) "MMM d" else "MMM d, yyyy", Locale.US))
+    AppDates.day(date, currentYear)
 
-/** "Aug 29, 2026 \u2013 Aug 28, 2027 \u2022 best Gym Cat II". */
+/** "29 Aug 2026 \u2013 28 Aug 2027 \u2022 best Gym Cat II". */
 internal fun pastSeasonLine(past: PastSeason): String {
-    val format = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
-    val span = "${past.season.start.format(format)} \u2013 ${past.season.nextReset.minusDays(1).format(format)}"
+    val span = "${AppDates.dayWithYear(past.season.start)} \u2013 ${AppDates.dayWithYear(past.season.nextReset.minusDays(1))}"
     val best = past.best
     return if (best == null) "$span \u2022 no rank" else "$span \u2022 best ${best.rankTier.displayName}"
 }
@@ -152,8 +171,15 @@ internal fun RankHistoryTab(state: RankHistoryUiState, onSelectInterval: (RankHi
         }
     ) {
         when {
-            state.isLoading -> StatsMessagePanel(text = "Working out your rank history...")
-            !state.hasRank -> StatsMessagePanel(text = "Log 7 days to get your first rank.")
+            state.isLoading -> StatsFirstLoad()
+            !state.hasRank -> MbEmptyState(
+                icon = Ph.Trophy.light,
+                title = RANK_EMPTY_TITLE,
+                text = RANK_EMPTY_TEXT,
+                actionText = STATS_LOG_FOOD,
+                onAction = LocalStatsActions.current.onLogFood,
+                actionIcon = Ph.Plus.regular
+            )
             else -> RankHistoryContent(state)
         }
     }
@@ -295,7 +321,10 @@ private fun RankHistoryGraph(points: List<RatingPoint>, resetDates: List<LocalDa
                     strokeWidth = 1.dp.toPx(),
                     pathEffect = dashes
                 )
-                drawText(textMeasurer.measure("Reset", ChartLabelStyle), topLeft = Offset(x + 3.dp.toPx(), paddingTop))
+                // Left of the line when a reset near the last day would cut it off at the right (audit BUG-015)
+                val label = textMeasurer.measure("Reset", ChartLabelStyle)
+                val labelX = rankResetLabelX(x, label.size.width.toFloat(), gap = 3.dp.toPx(), rightLimit = size.width - paddingRight)
+                drawText(label, topLeft = Offset(labelX, paddingTop))
             }
         }
 
@@ -310,6 +339,10 @@ private fun RankHistoryGraph(points: List<RatingPoint>, resetDates: List<LocalDa
             if (i == 0 || point.seasonNumber != points[i - 1].seasonNumber) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
         }
         drawPath(path, AppColors.ChartLine, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // A season with one day in range has no line: a dot of the line's colour shows it (BUG-015)
+        for (i in rankLonePoints(points)) {
+            if (i != offsets.lastIndex) drawCircle(AppColors.ChartLine, radius = 3.dp.toPx(), center = offsets[i])
+        }
         drawChartEndDot(offsets.last())
 
         // 5. The first and last dates

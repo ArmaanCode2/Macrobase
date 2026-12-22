@@ -45,6 +45,17 @@ class ScaffoldChrome {
     /** The screens scrolled under the header, each with its entry id; a screen is here only while scrolled. */
     private val scrolledSlots = mutableStateMapOf<Any, String?>()
 
+    /** The screens that pin a bar at the bottom, each with its entry id and the bar's height. */
+    private val pinnedBarSlots = mutableStateMapOf<Any, PinnedBar>()
+
+    /** The height of the pinned bottom bar of the screen of back stack entry [current]; zero when it has none. */
+    fun pinnedBottomBarFor(current: String?): Dp =
+        pinnedBarSlots.values.firstOrNull { it.screen.isShownFor(current) }?.height ?: 0.dp
+
+    /** Whether that bar moves up with the keyboard (Profile's Save) and is not covered by it (Food Detail, the Basket). */
+    fun pinnedBottomBarRidesKeyboardFor(current: String?): Boolean =
+        pinnedBarSlots.values.firstOrNull { it.screen.isShownFor(current) }?.ridesKeyboard ?: false
+
     /** Whether the screen of back stack entry [current] has scrolled under the header. */
     fun isScrolled(current: String?): Boolean = scrolledSlots.values.any { it.isShownFor(current) }
 
@@ -66,11 +77,27 @@ class ScaffoldChrome {
         }
     }
 
+    internal fun setPinnedBottomBar(owner: Any, screen: String?, height: Dp, ridesKeyboard: Boolean = false) {
+        val bar = PinnedBar(screen, height, ridesKeyboard)
+        if (height <= 0.dp) {
+            pinnedBarSlots.remove(owner)
+        } else if (pinnedBarSlots[owner] != bar) {
+            pinnedBarSlots[owner] = bar
+        }
+    }
+
     internal fun clear(owner: Any) {
         dockSlots.remove(owner)
         scrolledSlots.remove(owner)
+        pinnedBarSlots.remove(owner)
     }
 }
+
+/**
+ * A screen's pinned bottom bar: the id of its back stack entry (null outside navigation), its
+ * height, and whether it moves up with the keyboard.
+ */
+private data class PinnedBar(val screen: String?, val height: Dp, val ridesKeyboard: Boolean = false)
 
 /** A value set from back stack entry [this] shows while that entry is the current one; outside navigation, always. */
 private fun String?.isShownFor(current: String?): Boolean = this == null || this == current
@@ -94,6 +121,35 @@ fun ReportContentScrolled(scrolled: Boolean) {
     val owner = remember { Any() }
     val screen = currentScreenId()
     SideEffect { chrome.setScrolled(owner, screen, scrolled) }
+    DisposableEffect(chrome) { onDispose { chrome.clear(owner) } }
+}
+
+/**
+ * The room a scrolling screen leaves at its end for its pinned bottom bar: the bar's measured
+ * [barHeight] (its fade included) and a gap, so the last content scrolls clear of a bar that an
+ * error line or a large font has made taller. Never less than the 112 dp the bar's usual height
+ * needs, which is also what it leaves before the bar has been measured.
+ */
+fun pinnedBarContentSpace(barHeight: Dp): Dp = maxOf(PinnedBarMinContentSpace, barHeight + PinnedBarContentGap)
+
+/** The room left under the content for a pinned bar of the usual height (76 dp with its fade). */
+private val PinnedBarMinContentSpace = 112.dp
+
+/** The space between the end of the content and the top of a pinned bar's fade. */
+private val PinnedBarContentGap = 36.dp
+
+/**
+ * Tells the scaffold how tall this screen's pinned bottom bar is, its fade included, so a message
+ * sits above the bar and never on its buttons. Called only where the bar is drawn; zero until the
+ * bar has been measured. [ridesKeyboard] is for a bar that stays above the keyboard: a message then
+ * stays above the bar while the keyboard is up, too.
+ */
+@Composable
+fun ReportPinnedBottomBar(height: Dp, ridesKeyboard: Boolean = false) {
+    val chrome = LocalScaffoldChrome.current
+    val owner = remember { Any() }
+    val screen = currentScreenId()
+    SideEffect { chrome.setPinnedBottomBar(owner, screen, height, ridesKeyboard) }
     DisposableEffect(chrome) { onDispose { chrome.clear(owner) } }
 }
 

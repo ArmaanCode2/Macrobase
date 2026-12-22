@@ -620,9 +620,10 @@ class P3PhaseThreeRepositoryTests {
         assertEquals(172.0, prefs.getPreferences().heightCm!!, 0.0)
     }
 
-    // Saving null now clears a value, so a restore must not pass on a backup's missing height
+    // Saving null clears a value. Every backup format writes the height, null when the phone had
+    // none, so an Overwrite takes that null as none, not this phone's (audit of 13 Dec, BUG-004)
     @Test
-    fun restoringABackupWithoutAHeightKeepsThePhonesHeight() = runBlocking {
+    fun overwritingWithABackupWithoutAHeightLeavesNoHeight() = runBlocking {
         val prefs = prefsRepo("b")
         prefs.updatePreferences(UserPreferences(heightCm = 172.0, currentWeightKg = 70.0))
         val db = Room.inMemoryDatabaseBuilder(context, UserDatabase::class.java)
@@ -640,7 +641,7 @@ class P3PhaseThreeRepositoryTests {
         assertTrue(portability.importUserData(backup, ImportMode.OVERWRITE).isSuccess)
 
         val restored = prefs.getPreferences()
-        assertEquals(172.0, restored.heightCm!!, 0.0)
+        assertNull(restored.heightCm)
         assertEquals(68.0, restored.currentWeightKg!!, 0.0)
         assertEquals("Asha", restored.firstName)
     }

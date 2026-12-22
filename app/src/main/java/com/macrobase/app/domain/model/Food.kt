@@ -154,6 +154,21 @@ data class Food(
         } else null) ?: logged
     }
 
+    /**
+     * This food's own serving that [logged] stands for, to log the same amount again: the one with
+     * its description (and its weight, when several have it), then the one with its weight; null
+     * when none matches. Unlike [resolveLoggedServing], a portion re-weighed since still matches by
+     * its name: this is for a new entry, which uses the food as it is now.
+     */
+    fun servingLike(logged: Serving): Serving? {
+        val description = normalizeAmounts(logged.description)
+        val sameName = servings.filter { normalizeAmounts(it.description).equals(description, ignoreCase = true) }
+        val match = sameName.firstOrNull { it.hasSameWeightAs(logged) }
+            ?: sameName.firstOrNull()
+            ?: servings.firstOrNull { logged.hasKnownWeight && it.hasKnownWeight && it.hasSameWeightAs(logged) }
+        return match?.takeIf { canScale(it) }
+    }
+
     /** Earlier versions labelled servings "250.0 ml"; current ones say "250 ml". */
     private fun normalizeAmounts(description: String): String =
         description.trim().replace(WHOLE_NUMBER_WITH_ZERO_DECIMALS, "$1")

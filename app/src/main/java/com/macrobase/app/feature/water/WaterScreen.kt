@@ -1,11 +1,38 @@
 package com.macrobase.app.feature.water
 
+import kotlin.math.abs
+import androidx.compose.foundation.layout.heightIn
+import com.macrobase.app.core.designsystem.components.rememberMbTouchArea
+import kotlinx.coroutines.flow.first
+import com.macrobase.app.core.designsystem.components.UndoDeleteMessage
+import com.macrobase.app.core.util.UndoableDelete
+import com.macrobase.app.core.util.RunningDeletes
+import com.macrobase.app.domain.model.waterGoalIsMet
+import androidx.compose.ui.graphics.SolidColor
+import com.macrobase.app.core.designsystem.components.MbMotion
+import com.macrobase.app.core.designsystem.components.MbAnimatedBar
+import kotlin.math.floor
+import java.util.Locale
+import android.text.format.DateFormat
+import androidx.compose.ui.platform.LocalContext
+import com.macrobase.app.core.util.wholeNumber
+import com.macrobase.app.core.designsystem.components.mbRowMotionShown
+import androidx.compose.ui.unit.Dp
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.feature.dashboard.homeRowMotion
+import com.macrobase.app.core.designsystem.components.rememberReducedMotion
+import com.macrobase.app.core.designsystem.components.rememberMbListShown
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
+import com.macrobase.app.core.designsystem.components.MbDialog
+import com.macrobase.app.core.designsystem.components.rememberSearchFocus
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
+import com.macrobase.app.core.util.AppDates
 import com.macrobase.app.core.designsystem.components.WriteFailedDialog
 import com.macrobase.app.core.util.SafeWrites
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,23 +44,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,8 +75,6 @@ import com.macrobase.app.core.designsystem.AppShapes
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Ph
-import com.macrobase.app.core.designsystem.components.MbButton
-import com.macrobase.app.core.designsystem.components.MbConfirmDialog
 import com.macrobase.app.core.designsystem.components.MbIcon
 import com.macrobase.app.core.designsystem.components.MbIconButton
 import com.macrobase.app.core.designsystem.components.MbPanel
@@ -64,7 +84,6 @@ import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.mbClickable
 import com.macrobase.app.core.navigation.ReportContentScrolled
 import com.macrobase.app.core.util.hasThousandsSeparator
-import com.macrobase.app.core.util.PendingDelete
 import com.macrobase.app.core.util.TrackedDay
 import com.macrobase.app.core.util.parseDecimalInput
 import com.macrobase.app.feature.detail.formatQuantityForInput
@@ -87,7 +106,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 data class WaterUiState(
@@ -96,7 +114,9 @@ data class WaterUiState(
     val dailyGoalMl: Double = 2500.0,
     val unitSystem: UnitSystem = UnitSystem.METRIC,
     val entries: List<WaterEntry> = emptyList(),
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    /** True once the day's own figures have arrived; the first state is drawn before they do. */
+    val isLoaded: Boolean = false
 ) {
     val progressRatio: Float
         get() = if (dailyGoalMl > 0) (totalIntakeMl / dailyGoalMl).toFloat().coerceIn(0f, 1f) else 0f
@@ -108,7 +128,7 @@ data class WaterUiState(
         get() = (dailyGoalMl - totalIntakeMl).coerceAtLeast(0.0)
 
     val isGoalReached: Boolean
-        get() = totalIntakeMl >= dailyGoalMl && dailyGoalMl > 0
+        get() = waterGoalIsMet(totalIntakeMl, dailyGoalMl)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -119,13 +139,15 @@ class WaterViewModel(
     private val updateWaterEntryUseCase: UpdateWaterEntryUseCase,
     private val deleteWaterEntryUseCase: DeleteWaterEntryUseCase,
     private val preferencesRepository: PreferencesRepository,
-    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock
+    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
+    runningDeletes: RunningDeletes = RunningDeletes()
 ) : ViewModel() {
 
     private val day = TrackedDay(clock)
     val selectedDate: StateFlow<LocalDate> = day.selected
 
-    val uiState: StateFlow<WaterUiState> = day.selected.flatMapLatest { date ->
+    /** The day as it is stored, a log whose delete waits for its Undo included. */
+    private val storedState: StateFlow<WaterUiState> = day.selected.flatMapLatest { date ->
         combine(
             getWaterForDateUseCase(date),
             getWaterEntriesUseCase(date),
@@ -137,7 +159,8 @@ class WaterViewModel(
                 dailyGoalMl = prefs.dailyWaterGoalMl,
                 unitSystem = prefs.unitSystem,
                 entries = entries,
-                isLoading = false
+                isLoading = false,
+                isLoaded = true
             )
         }
     }.stateIn(
@@ -146,21 +169,49 @@ class WaterViewModel(
         initialValue = WaterUiState()
     )
 
-    fun onSelectDate(date: LocalDate) = day.select(date)
-
-    fun onPreviousDay() = day.shift(-1)
-
-    fun onNextDay() = day.shift(1)
-
-    /** The screen is shown again: left on today, it moves to the new day (BUG-006). */
-    fun refreshDay() = day.refresh()
-
     /** Saves and deletes, and the message of the last one that failed (BUG-022). */
     val writes = SafeWrites(viewModelScope)
 
+    /** The log whose delete waits for its Undo, by row id. */
+    val undoableDelete = UndoableDelete<Long>(
+        scope = viewModelScope,
+        writes = writes,
+        running = runningDeletes,
+        awaitDropped = { id ->
+            storedState.first { state ->
+                state.entries.none { it.id == id } && abs(state.totalIntakeMl - state.entries.sumOf { it.amountMl }) < 0.5
+            }
+        },
+        delete = { id -> deleteWaterEntryUseCase(id) }
+    )
+
+    val uiState: StateFlow<WaterUiState> = combine(storedState, undoableDelete.hidden, ::waterWithoutEntries).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = WaterUiState()
+    )
+
+    fun onSelectDate(date: LocalDate) = changeDay { day.select(date) }
+
+    fun onPreviousDay() = changeDay { day.shift(-1) }
+
+    fun onNextDay() = changeDay { day.shift(1) }
+
+    /** The screen is shown again: left on today, it moves to the new day (BUG-006). */
+    fun refreshDay() = changeDay { day.refresh() }
+
+    /** On another day the log that waits is no longer on screen, so its delete is made real, as on Home. */
+    private fun changeDay(change: () -> Unit) {
+        val before = day.selected.value
+        change()
+        if (day.selected.value != before) undoableDelete.commit()
+    }
+
+    override fun onCleared() = undoableDelete.commitOnCleared()
+
     fun addWater(amountMl: Double, onSaved: () -> Unit = {}, onFailed: () -> Unit = {}) {
         if (amountMl <= 0.0) return
-        day.refresh()
+        refreshDay()
         val date = day.selected.value
         writes.launch(onSaved, onFailed) { addWaterEntryUseCase(date, amountMl) }
     }
@@ -170,16 +221,26 @@ class WaterViewModel(
         writes.launch(onSaved) { updateWaterEntryUseCase(entry) }
     }
 
-    /** The entry a delete button asked about, by row id. */
-    val pendingDelete = PendingDelete<Long>()
+    /**
+     * The log being edited. Held here and not in saved state: a rotation keeps the dialog, a save
+     * that ends after one still closes it, and a restarted app comes back with none open.
+     */
+    val entryBeingEdited = mutableStateOf<WaterEntry?>(null)
 
-    fun confirmDelete() {
-        pendingDelete.confirm()?.let { deleteWaterEntry(it) }
-    }
+    /** Names this ViewModel's lifetime: text typed in the dialog is restored only while it lives. */
+    val dialogSession: String = java.util.UUID.randomUUID().toString()
+}
 
-    fun deleteWaterEntry(entryId: Long) {
-        writes.launch { deleteWaterEntryUseCase(entryId) }
-    }
+/**
+ * [state] without the logs in [hidden]: their rows are gone and the total is what the others add up
+ * to. The total is read apart from the rows, and once a log is really deleted either can answer
+ * first, so while a log is hidden the total is always added up from the rows that are left: never
+ * taken off twice, and never back at what it was.
+ */
+internal fun waterWithoutEntries(state: WaterUiState, hidden: Set<Long>): WaterUiState {
+    if (hidden.isEmpty()) return state
+    val left = state.entries.filterNot { it.id in hidden }
+    return state.copy(entries = left, totalIntakeMl = left.sumOf { it.amountMl })
 }
 
 /**
@@ -194,8 +255,9 @@ fun WaterScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, MM/dd") }
-    val timeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a") }
+    // Log times as the phone shows its clock: "21:05" on a 24-hour phone, "9:05 PM" on a 12-hour one
+    val context = LocalContext.current
+    val is24Hour = remember { DateFormat.is24HourFormat(context) }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshDay()
@@ -203,43 +265,37 @@ fun WaterScreen(
     }
 
     WriteFailedDialog(viewModel.writes)
-    val deleteRequest by viewModel.pendingDelete.request.collectAsState()
-    deleteRequest?.let {
-        MbConfirmDialog(
-            title = "Delete ${it.label}?",
-            text = "This cannot be undone.",
-            confirmText = "Delete",
-            onConfirm = { viewModel.confirmDelete() },
-            onDismiss = { viewModel.pendingDelete.cancel() }
-        )
-    }
+    val deleteHaptics = rememberMbHaptics()
+    // A quick add is felt once it is saved, as Home's water quick add is
+    val addHaptics = rememberMbHaptics()
+    // "Water log deleted" with its Undo, and what makes a waiting delete real
+    UndoDeleteMessage(viewModel.undoableDelete, "Water log deleted")
 
+    // Adding a custom amount writes a new log, so its dialog is not kept across a rotation: a tap
+    // after one could add the amount twice
     var showCustomAmountDialog by remember { mutableStateOf(false) }
-    var entryToEdit by remember { mutableStateOf<WaterEntry?>(null) }
+    // The edit dialog is kept across a rotation by the ViewModel
+    var entryToEdit by viewModel.entryBeingEdited
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = uiState.progressRatio,
-        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
-        label = "WaterProgressBarAnimation"
-    )
+    // What the page draws: the ViewModel's state, a frame behind. One log coming or going on the
+    // day on screen makes the rows fade and slide; another day, and the first one to load, are
+    // swapped in one piece with the rows still
+    val shown = rememberMbListShown(uiState, settled = WaterUiState::isLoaded, sameList = ::waterListIsTheSame)
+    val page = shown.content
+    // With animations removed in the system nothing moves: every change shows at once
+    val reducedMotion = rememberReducedMotion()
+    val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)
+
 
     val isImperial = uiState.unitSystem == UnitSystem.IMPERIAL
+    val pageIsImperial = page.unitSystem == UnitSystem.IMPERIAL
 
-    // The hero shows the number large and the goal (with its unit) small after it
-    val totalNumber = if (isImperial) {
-        UnitConversions.mlToFlOz(uiState.totalIntakeMl).roundToInt()
-    } else {
-        uiState.totalIntakeMl.roundToInt()
-    }
-
-    val displayGoal = if (isImperial) {
-        "${UnitConversions.mlToFlOz(uiState.dailyGoalMl).roundToInt()} fl oz"
-    } else {
-        "${uiState.dailyGoalMl.roundToInt()} mL"
-    }
+    // The hero shows the number large and the goal (with its unit) small after it; dashes until
+    // the day's figures have arrived
+    val hero = waterHeroText(page)
 
     // The three quick amounts; the chip's "+" icon stands for the "+" of "+250 mL"
-    val quickAddList = if (isImperial) {
+    val quickAddList = if (pageIsImperial) {
         listOf(
             "8 oz" to UnitConversions.flOzToMl(8.0),
             "16 oz" to UnitConversions.flOzToMl(16.0),
@@ -253,120 +309,147 @@ fun WaterScreen(
         )
     }
 
-    val scrollState = rememberScrollState()
-    ReportContentScrolled(scrollState.rememberIsScrolled())
+    val listState = rememberLazyListState()
+    ReportContentScrolled(listState.rememberIsScrolled())
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = AppSpacing.screenMargin)
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(horizontal = AppSpacing.screenMargin)
     ) {
         // 1. Date ribbon
-        TrackerDateRibbon(
-            label = uiState.selectedDate.format(dateFormatter),
-            onPrevious = { viewModel.onPreviousDay() },
-            onNext = { viewModel.onNextDay() }
-        )
+        item(key = "ribbon", contentType = "ribbon") {
+            TrackerDateRibbon(
+                label = AppDates.weekdayAndDay(page.selectedDate),
+                onPrevious = { viewModel.onPreviousDay() },
+                onNext = { viewModel.onNextDay() },
+                modifier = homeRowMotion(rowMotion)
+            )
+        }
 
         // 2. Hero: intake against the goal
-        MbPanel(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp)
-                .semantics(mergeDescendants = true) {},
-            contentPadding = PaddingValues(18.dp)
-        ) {
-            Row(verticalAlignment = Alignment.Bottom) {
+        item(key = "hero", contentType = "hero") {
+            MbPanel(
+                modifier = homeRowMotion(rowMotion)
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .semantics(mergeDescendants = true) {},
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = hero.total,
+                        style = AppTypography.BigStat,
+                        color = AppColors.TextPrimary,
+                        modifier = Modifier.alignByBaseline()
+                    )
+                    Text(
+                        text = " / ${hero.goal}",
+                        style = AppTypography.HeroUnit,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.alignByBaseline()
+                    )
+                }
                 Text(
-                    text = "$totalNumber",
-                    style = AppTypography.BigStat,
-                    color = AppColors.TextPrimary,
-                    modifier = Modifier.alignByBaseline()
-                )
-                Text(
-                    text = " / $displayGoal",
-                    style = AppTypography.HeroUnit,
+                    text = hero.share,
+                    style = AppTypography.Body2,
                     color = AppColors.TextSecondary,
-                    modifier = Modifier.alignByBaseline()
+                    modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
+                )
+                // The shared bar, in the water colour: it moves with no ring, so at a tap's pace
+                MbAnimatedBar(
+                    fraction = page.progressRatio,
+                    brush = SolidColor(AppColors.WaterCyan),
+                    height = 8.dp,
+                    durationMs = MbMotion.LabelMs
                 )
             }
-            Text(
-                text = "${uiState.progressPercentage}% of your daily goal",
-                style = AppTypography.Body2,
-                color = AppColors.TextSecondary,
-                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
-            )
-            WaterProgressBar(progress = animatedProgress)
         }
 
         // 3. Quick add
-        TrackerSection(title = "Quick add") {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                quickAddList.forEach { (label, ml) ->
-                    QuickAddChip(
-                        text = label,
-                        icon = Ph.Plus.light,
-                        onClickLabel = "Add $label",
-                        onClick = { viewModel.addWater(ml) }
-                    )
-                }
-                QuickAddChip(
-                    text = "Custom",
-                    icon = Ph.PencilSimple.light,
-                    onClickLabel = "Add a custom amount",
-                    onClick = { showCustomAmountDialog = true }
-                )
-            }
-        }
-
-        // 4. The day's logs
-        TrackerSection(title = "Water logs (${uiState.entries.size})") {
-            if (uiState.entries.isEmpty()) {
-                Text(
-                    text = "No water logged for this date. Use Quick Add above to log water.",
-                    style = AppTypography.Body2,
-                    color = AppColors.TextMuted
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)) {
-                    uiState.entries.forEach { entry ->
-                        val entryTime = entry.loggedAt.atZone(ZoneId.systemDefault()).format(timeFormatter)
-                        val entryAmountDisplay = if (isImperial) {
-                            "${UnitConversions.mlToFlOz(entry.amountMl).roundToInt()} fl oz"
-                        } else {
-                            "${entry.amountMl.roundToInt()} mL"
-                        }
-
-                        MbRowTile(
-                            title = entryAmountDisplay,
-                            subtitle = entryTime,
-                            icon = Ph.Drop.light,
-                            trailing = {
-                                MbIconButton(
-                                    icon = Ph.PencilSimple.light,
-                                    contentDescription = "Edit $entryAmountDisplay at $entryTime",
-                                    onClick = { entryToEdit = entry },
-                                    iconSize = 19.dp
-                                )
-                                MbIconButton(
-                                    icon = Ph.Trash.light,
-                                    contentDescription = "Delete $entryAmountDisplay at $entryTime",
-                                    onClick = { viewModel.pendingDelete.ask(entry.id, "$entryAmountDisplay at $entryTime") },
-                                    iconSize = 19.dp,
-                                    tint = AppColors.Error
-                                )
-                            }
+        item(key = "quickAdd", contentType = "quickAdd") {
+            TrackerSection(title = "Quick add", modifier = homeRowMotion(rowMotion)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Nothing before the first answer, which brings the user's units: until then the
+                    // chips show metric amounts, and a tap would add one to an imperial user's day
+                    quickAddList.forEach { (label, ml) ->
+                        QuickAddChip(
+                            text = label,
+                            icon = Ph.Plus.light,
+                            onClickLabel = "Add $label",
+                            onClick = { if (waterQuickAddActs(page)) viewModel.addWater(ml, onSaved = { addHaptics.confirm() }) }
                         )
                     }
+                    QuickAddChip(
+                        text = "Custom",
+                        icon = Ph.PencilSimple.light,
+                        onClickLabel = "Add a custom amount",
+                        onClick = { if (waterQuickAddActs(page)) showCustomAmountDialog = true }
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(AppSpacing.xxl))
+        // 4. The day's logs: one row a log, each a list item of its own, so a log added or
+        // deleted fades in or out and the rows under it slide to their new place
+        item(key = "logsTitle", contentType = "logsTitle") {
+            // The gap to the first row is the rows' own top padding, as between rows
+            TrackerSectionTitle(title = waterLogsTitle(page.entries.size, page.isLoaded), modifier = homeRowMotion(rowMotion), bottomGap = TrackerTitleGap - AppSpacing.rowGap)
+        }
+        val emptyText = waterLogsEmptyText(page.entries.size, page.isLoaded)
+        if (emptyText != null) {
+            item(key = "noLogs", contentType = "noLogs") {
+                Text(
+                    text = emptyText,
+                    style = AppTypography.Body2,
+                    color = AppColors.TextMuted,
+                    modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.rowGap)
+                )
+            }
+        } else {
+            itemsIndexed(page.entries, key = { _, entry -> waterLogKey(entry) }, contentType = { _, _ -> "entry" }) { _, entry ->
+                val entryTime = AppDates.time(entry.loggedAt.atZone(ZoneId.systemDefault()).toLocalTime(), is24Hour)
+                val entryAmountDisplay = if (pageIsImperial) {
+                    "${wholeNumber(UnitConversions.mlToFlOz(entry.amountMl))} fl oz"
+                } else {
+                    "${wholeNumber(entry.amountMl)} mL"
+                }
+
+                MbRowTile(
+                    title = entryAmountDisplay,
+                    subtitle = entryTime,
+                    icon = Ph.Drop.light,
+                    // Every row the same: a row that becomes first while it slides keeps its height
+                    modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.rowGap),
+                    trailing = {
+                        MbIconButton(
+                            icon = Ph.PencilSimple.light,
+                            contentDescription = "Edit $entryAmountDisplay at $entryTime",
+                            onClick = { entryToEdit = entry },
+                            iconSize = 19.dp
+                        )
+                        MbIconButton(
+                            icon = Ph.Trash.light,
+                            contentDescription = "Delete $entryAmountDisplay at $entryTime",
+                            onClick = {
+                                // The row is gone for the user now, so the delete is felt now, as on Home
+                                deleteHaptics.confirm()
+                                viewModel.undoableDelete.request(entry.id)
+                            },
+                            iconSize = 19.dp,
+                            tint = AppColors.Error
+                        )
+                    }
+                )
+            }
+        }
+
+        item(key = "end", contentType = "end") {
+            Spacer(modifier = homeRowMotion(rowMotion).height(AppSpacing.xxl))
+        }
     }
 
     // 5. Custom Amount Dialog
@@ -376,125 +459,115 @@ fun WaterScreen(
         // Set while the log saves: the dialog stays open, and a second tap must not add a second log
         var addingWater by remember { mutableStateOf(false) }
         val unitLabel = if (isImperial) "fl oz" else "mL"
+        // The Add button and the keyboard's Done both add through this; one add at a time
+        val addCustom: () -> Unit = add@{
+            if (addingWater) return@add
+            val ml = parseWaterInput(inputAmount, isImperial)
+            val problem = waterInputError(inputAmount, ml, isImperial)
+            if (ml == null || problem != null) {
+                errorMessage = problem
+                return@add
+            }
+            addingWater = true
+            viewModel.addWater(ml, onSaved = { showCustomAmountDialog = false }, onFailed = { addingWater = false })
+        }
 
-        AlertDialog(
-            onDismissRequest = { showCustomAmountDialog = false },
-            title = { Text(text = "Add Custom Water Amount", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    Text(
-                        text = "Enter water amount in $unitLabel:",
-                        style = AppTypography.Body2,
-                        color = AppColors.TextSecondary
-                    )
-                    MbTextField(
-                        value = inputAmount,
-                        onValueChange = {
-                            inputAmount = it
-                            errorMessage = null
-                        },
-                        label = "Amount ($unitLabel)",
-                        suffix = unitLabel,
-                        errorText = errorMessage,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                MbButton(
-                    text = "Add",
-                    enabled = !addingWater,
-                    onClick = {
-                        val ml = parseWaterInput(inputAmount, isImperial)
-                        val problem = waterInputError(inputAmount, ml, isImperial)
-                        if (ml == null || problem != null) {
-                            errorMessage = problem
-                            return@MbButton
-                        }
-                        addingWater = true
-                        viewModel.addWater(ml, onSaved = { showCustomAmountDialog = false }, onFailed = { addingWater = false })
-                    }
+        MbDialog(
+            onDismiss = { showCustomAmountDialog = false },
+            title = "Add custom water amount",
+            confirmText = "Add",
+            onConfirm = addCustom,
+            // Off while a log saves: the dialog stays open, and a second tap must not add a second log
+            confirmEnabled = !addingWater
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                // The empty field takes focus as the dialog opens, so the keyboard needs no
+                // extra tap. Asked for in here, so it waits for the dialog's own window
+                val addFocus = rememberSearchFocus()
+                Text(
+                    text = "Enter water amount in $unitLabel:",
+                    style = AppTypography.Body2,
+                    color = AppColors.TextSecondary
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomAmountDialog = false }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+                MbTextField(
+                    value = inputAmount,
+                    onValueChange = {
+                        inputAmount = it
+                        errorMessage = null
+                    },
+                    label = "Amount ($unitLabel)",
+                    suffix = unitLabel,
+                    errorText = errorMessage,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { addCustom() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(addFocus)
+                )
+            }
+        }
     }
 
     // 6. Edit Entry Dialog
     entryToEdit?.let { entry ->
         val initialAmount = waterPrefillText(entry.amountMl, isImperial)
-        var editInput by remember { mutableStateOf(initialAmount) }
+        var editInput by rememberSaveable(key = "water-edit-${viewModel.dialogSession}-${entry.id}") { mutableStateOf(initialAmount) }
         var editErrorMessage by remember { mutableStateOf<String?>(null) }
         val unitLabel = if (isImperial) "fl oz" else "mL"
+        // The Save button and the keyboard's Done both save through this
+        val saveEdit: () -> Unit = save@{
+            // Saving the dialog unchanged keeps the exact stored amount (BUG-050)
+            val ml = waterFromInput(editInput, entry.amountMl, isImperial)
+            val problem = waterInputError(editInput, ml, isImperial)
+            if (ml == null || problem != null) {
+                editErrorMessage = problem
+                return@save
+            }
+            viewModel.updateWaterEntry(entry.copy(amountMl = ml), onSaved = { entryToEdit = null })
+        }
 
-        AlertDialog(
-            onDismissRequest = { entryToEdit = null },
-            title = { Text(text = "Edit Water Entry", style = AppTypography.Header1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                    Text(
-                        text = "Update amount in $unitLabel:",
-                        style = AppTypography.Body2,
-                        color = AppColors.TextSecondary
-                    )
-                    MbTextField(
-                        value = editInput,
-                        onValueChange = {
-                            editInput = it
-                            editErrorMessage = null
-                        },
-                        label = "Amount ($unitLabel)",
-                        suffix = unitLabel,
-                        errorText = editErrorMessage,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                MbButton(
-                    text = "Save",
-                    onClick = {
-                        // Saving the dialog unchanged keeps the exact stored amount (BUG-050)
-                        val ml = waterFromInput(editInput, entry.amountMl, isImperial)
-                        val problem = waterInputError(editInput, ml, isImperial)
-                        if (ml == null || problem != null) {
-                            editErrorMessage = problem
-                            return@MbButton
-                        }
-                        viewModel.updateWaterEntry(entry.copy(amountMl = ml), onSaved = { entryToEdit = null })
-                    }
+        MbDialog(
+            onDismiss = { entryToEdit = null },
+            title = "Edit water entry",
+            confirmText = "Save",
+            onConfirm = saveEdit
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
+                Text(
+                    text = "Update amount in $unitLabel:",
+                    style = AppTypography.Body2,
+                    color = AppColors.TextSecondary
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { entryToEdit = null }) {
-                    Text("Cancel", color = AppColors.TextSecondary)
-                }
-            },
-            containerColor = AppColors.SheetFill,
-            shape = AppShapes.Dialog
-        )
+                MbTextField(
+                    value = editInput,
+                    onValueChange = {
+                        editInput = it
+                        editErrorMessage = null
+                    },
+                    label = "Amount ($unitLabel)",
+                    suffix = unitLabel,
+                    errorText = editErrorMessage,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { saveEdit() }),
+                    // No focus of its own: a tap places the caret in the amount it holds
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
 /** Previous day / the day / next day, as the app had it, with round caret buttons. */
 @Composable
-private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () -> Unit) {
+private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -502,7 +575,7 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
     ) {
         MbIconButton(
             icon = Ph.CaretLeft.light,
-            contentDescription = "Previous Day",
+            contentDescription = "Previous day",
             onClick = onPrevious,
             tint = AppColors.TextPrimary
         )
@@ -513,17 +586,17 @@ private fun TrackerDateRibbon(label: String, onPrevious: () -> Unit, onNext: () 
         )
         MbIconButton(
             icon = Ph.CaretRight.light,
-            contentDescription = "Next Day",
+            contentDescription = "Next day",
             onClick = onNext,
             tint = AppColors.TextPrimary
         )
     }
 }
 
-/** A titled block of the tracker ("Quick add", "Water logs (N)"), 22 dp below the one above. */
+/** A titled block of the tracker ("Quick add"), 22 dp below the one above. */
 @Composable
-private fun TrackerSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = AppSpacing.sectionGap)) {
+private fun TrackerSection(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier = modifier.fillMaxWidth().padding(top = AppSpacing.sectionGap)) {
         Text(
             text = title,
             style = AppTypography.Header2,
@@ -536,35 +609,30 @@ private fun TrackerSection(title: String, content: @Composable ColumnScope.() ->
     }
 }
 
-/** The rounded 8 dp bar in the water colour on the faint track. */
+/** The heading of the logs ("Water logs (N)"), 22 dp below the block above; its rows follow as list items. */
 @Composable
-private fun WaterProgressBar(progress: Float) {
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(8.dp)
-            .clip(shape)
-            .background(AppColors.BarTrack)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                .clip(shape)
-                .background(AppColors.WaterCyan)
-        )
-    }
+private fun TrackerSectionTitle(title: String, modifier: Modifier = Modifier, bottomGap: Dp = TrackerTitleGap) {
+    Text(
+        text = title,
+        style = AppTypography.Header2,
+        color = AppColors.TextPrimary,
+        modifier = modifier
+            .padding(top = AppSpacing.sectionGap, bottom = bottomGap)
+            .semantics { heading() }
+    )
 }
 
 /** A chip-style button (C4 look): it acts at once, so it is a button, not a selectable chip. */
 @Composable
 private fun QuickAddChip(text: String, @DrawableRes icon: Int, onClickLabel: String, onClick: () -> Unit) {
     val shape = AppShapes.PillButton
+    val touch = rememberMbTouchArea()
     Row(
         modifier = Modifier
-            .height(40.dp)
+            .then(touch.around)
             .mbClickable(onClickLabel = onClickLabel, onClick = onClick)
+            .then(touch.drawn)
+            .heightIn(min = 40.dp)
             .clip(shape)
             .background(Color.Transparent)
             .border(1.dp, AppColors.ChipBorder, shape)
@@ -576,6 +644,63 @@ private fun QuickAddChip(text: String, @DrawableRes icon: Int, onClickLabel: Str
         Text(text = text, style = AppTypography.Chip, color = AppColors.ChipInk, maxLines = 1)
     }
 }
+
+/**
+ * Whether the quick-add chips act for [state]: only once the first answer has arrived, which comes
+ * with the user's preferences ([WaterUiState.isLoaded] is set only by it). Before that the chips
+ * show metric amounts whatever the units, and a tap would add the metric amount to an imperial
+ * user's day. They look the same meanwhile: the answer takes a frame or two, and dimmed chips
+ * lighting up would be a jump.
+ */
+internal fun waterQuickAddActs(state: WaterUiState): Boolean = state.isLoaded
+
+/** The space under a tracker's section title, to what follows it. */
+private val TrackerTitleGap = 10.dp
+
+/** The hero's three texts: the day's total, its goal with the unit, and the share line. */
+internal data class WaterHeroText(val total: String, val goal: String, val share: String)
+
+/**
+ * What the hero shows for [state]. Until the day's figures have arrived every number is a dash:
+ * the first state holds no intake and the default goal, which would read as "0 of 2500 mL".
+ */
+internal fun waterHeroText(state: WaterUiState): WaterHeroText {
+    if (!state.isLoaded) return WaterHeroText(total = "-", goal = "-", share = "-% of your daily goal")
+    val imperial = state.unitSystem == UnitSystem.IMPERIAL
+    return WaterHeroText(
+        total = waterAmountNumber(state.totalIntakeMl, imperial),
+        goal = waterAmountText(state.dailyGoalMl, imperial),
+        share = "${state.progressPercentage}% of your daily goal"
+    )
+}
+
+/** A water amount's number in the user's unit, whole with a thousands separator: "1,250" mL or "42" fl oz. Stats' water uses it too. */
+internal fun waterAmountNumber(ml: Double, isImperial: Boolean): String =
+    if (isImperial) wholeNumber(UnitConversions.mlToFlOz(ml)) else wholeNumber(ml)
+
+/** The water unit's short name: "fl oz" or "mL". */
+internal fun waterUnit(isImperial: Boolean): String = if (isImperial) "fl oz" else "mL"
+
+/** A water amount with its unit: "2,500 mL" or "85 fl oz". */
+internal fun waterAmountText(ml: Double, isImperial: Boolean): String = "${waterAmountNumber(ml, isImperial)} ${waterUnit(isImperial)}"
+
+/**
+ * Whether [to] is still the list [from] had on screen: the same loaded day. Only then is a change
+ * one log coming or going, which the rows show by fading and sliding. Another day and the first
+ * day to load swap the whole list, rows still.
+ */
+internal fun waterListIsTheSame(from: WaterUiState, to: WaterUiState): Boolean =
+    from.isLoaded && to.isLoaded && from.selectedDate == to.selectedDate
+
+/** A log's key in the list: its row id, which an edit keeps. */
+internal fun waterLogKey(entry: WaterEntry): String = "entry-${entry.id}"
+
+/** The logs heading: with the count once the day has loaded, and without a "(0)" before that. */
+internal fun waterLogsTitle(count: Int, loaded: Boolean): String = if (loaded) "Water logs ($count)" else "Water logs"
+
+/** The line shown in place of the logs: only for a loaded day with none, never while the day is still loading. */
+internal fun waterLogsEmptyText(count: Int, loaded: Boolean): String? =
+    if (loaded && count == 0) "No water logged for this date. Use quick add above to log water." else null
 
 /**
  * A water amount for an editable field. Metric shows the exact stored mL; imperial shows fl oz to
@@ -618,7 +743,21 @@ private fun isWaterPrefill(text: String, prefillMl: Double, isImperial: Boolean)
  */
 internal fun waterInputError(text: String, ml: Double?, isImperial: Boolean): String? = when {
     ml == null && !isImperial && hasThousandsSeparator(text) -> "Leave out the thousands separator"
-    ml == null || ml <= 0.0 -> "Please enter a valid positive number"
-    ml > 10000.0 -> "Amount exceeds 10,000 mL maximum threshold"
+    ml == null || ml <= 0.0 -> "Enter a number above 0"
+    ml > WATER_MAX_ML -> waterMaxText(isImperial)
     else -> null
 }
+
+/** The most water one log takes, in millilitres. */
+private const val WATER_MAX_ML = 10000.0
+
+/**
+ * The limit in the user's unit: "Enter 10,000 mL or less", or "Enter 338.1 fl oz or less" (the
+ * fl oz rounded down, so the amount it names is one the field takes).
+ */
+internal fun waterMaxText(isImperial: Boolean): String =
+    if (isImperial) {
+        "Enter ${String.format(Locale.US, "%.1f", floor(UnitConversions.mlToFlOz(WATER_MAX_ML) * 10.0) / 10.0)} fl oz or less"
+    } else {
+        "Enter ${wholeNumber(WATER_MAX_ML)} mL or less"
+    }

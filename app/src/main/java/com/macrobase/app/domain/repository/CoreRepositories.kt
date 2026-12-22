@@ -1,5 +1,7 @@
 package com.macrobase.app.domain.repository
 
+import com.macrobase.app.domain.model.rank.SeenRank
+import com.macrobase.app.domain.model.StatsChoice
 import com.macrobase.app.domain.model.ConsistencyStatistics
 import com.macrobase.app.domain.model.Goal
 import com.macrobase.app.domain.model.GoalBackupDto
@@ -63,6 +65,9 @@ interface WaterRepository {
     fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate): Flow<List<WaterEntry>>
     suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate): List<WaterEntry>
 
+    /** The first day with any water logged, or null when there is none. */
+    fun observeFirstWaterDate(): Flow<LocalDate?>
+
     fun observeWaterForDate(date: LocalDate): Flow<Double> = observeWaterTotalForDate(date)
     suspend fun getWaterForDate(date: LocalDate): Double = getWaterTotalForDate(date)
 }
@@ -73,6 +78,13 @@ interface WaterRepository {
 interface GoalsRepository {
     suspend fun getGoals(): Goal
     fun observeGoals(): Flow<Goal>
+
+    /**
+     * The goal as stored, or a failure when it cannot be read: never the defaults [observeGoals]
+     * stands in for an unreadable file (BUG-053). For a reader that must not draw a made-up goal,
+     * such as the home-screen widget (audit of 13 Dec, BUG-008). Writes nothing.
+     */
+    suspend fun getGoalsStrict(): Goal = observeGoals().first()
     suspend fun updateGoals(goals: Goal)
     suspend fun getGoalForDate(date: LocalDate): Goal = getGoals()
 
@@ -162,6 +174,23 @@ interface PreferencesRepository {
     suspend fun setSeenRankSeason(seasonStartEpochDay: Long) {}
 
     /**
+     * Keeps [now] as the rank seen last and returns the one before it, in one step, so a rank up is
+     * found once. Null when none was seen yet, and on the day of a restore ([settleMomentsAfterRestore]).
+     * Kept outside the profile, so backups do not carry it.
+     */
+    suspend fun replaceSeenRank(now: SeenRank): SeenRank? = null
+
+    /**
+     * After a restore the rank and today's calories are another diary's, and neither was just
+     * earned. The rank seen is forgotten, and for the rest of the day every rank counts as the
+     * first, since the old one can still show for a moment. Today counts as on target already.
+     */
+    suspend fun settleMomentsAfterRestore() {}
+
+    /** Marks that [day]'s calories reached the target. True the first time that day. */
+    suspend fun markTargetReached(day: LocalDate): Boolean = false
+
+    /**
      * The days the user marked "Done logging", so averages can leave half-logged days out. Kept
      * outside the profile like the rank notices: marking a day is not saving a profile.
      * Repositories without marks report none.
@@ -186,6 +215,33 @@ interface PreferencesRepository {
     /** True when the statistics count finished days only; false, the default, counts every logged day. */
     fun observeStatsFinishedDaysOnly(): Flow<Boolean> = flowOf(false)
     suspend fun setStatsFinishedDaysOnly(finishedOnly: Boolean) {}
+
+    /** The Stats switch for a backup: fails when it cannot be read, never reports the default. */
+    suspend fun getStatsFinishedDaysOnlyForBackup(): Boolean = observeStatsFinishedDaysOnly().first()
+
+    /**
+     * Whether the Stats switch was ever stored on this phone, set either way, so a Merge never
+     * writes a backup's over it (audit of 13 Dec, BUG-004). Fails when it cannot be read.
+     */
+    suspend fun hasStoredStatsFinishedDaysOnly(): Boolean = false
+
+    /**
+     * Stats' view and ranges as last left, each by name; a choice never made is absent. View state:
+     * not part of the profile, not in a backup, and left as it is by an import.
+     */
+    suspend fun getStatsChoices(): Map<StatsChoice, String> = emptyMap()
+    suspend fun setStatsChoice(choice: StatsChoice, value: String) {}
+
+    /**
+     * The day a backup was last exported from this phone, or null. Kept outside the profile and out
+     * of the backups themselves: it says something about this phone, not about the data.
+     */
+    fun observeLastBackupDay(): Flow<LocalDate?> = flowOf(null)
+    suspend fun setLastBackupDay(day: LocalDate) {}
+
+    /** The day Home's backup reminder was last put off, or null. Kept like [observeLastBackupDay]. */
+    fun observeBackupReminderDismissedDay(): Flow<LocalDate?> = flowOf(null)
+    suspend fun setBackupReminderDismissedDay(day: LocalDate) {}
 }
 
 /**
@@ -211,4 +267,14 @@ interface StatisticsRepository {
 
     fun observeWeightStatistics(startDate: LocalDate, endDate: LocalDate): Flow<WeightStatistics>
     suspend fun getWeightStatistics(startDate: LocalDate, endDate: LocalDate): WeightStatistics
+
+    /** The day of the first diary entry with calories, or null with none: the heatmap draws the days before it as such. */
+    fun observeFirstLogDate(): Flow<LocalDate?>
+
+    /**
+     * How many times the data behind the figures has changed (a diary, weight or goals change, a
+     * restored backup): figures a screen kept from an older count show as reloading until new ones
+     * arrive. A store that keeps no figures answers a count that never moves.
+     */
+    fun observeDataGeneration(): Flow<Long> = flowOf(0L)
 }

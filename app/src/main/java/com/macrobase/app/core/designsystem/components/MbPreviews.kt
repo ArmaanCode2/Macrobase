@@ -141,3 +141,140 @@ private fun MealAndDayPickerPreview() = PreviewCanvas {
         header = "Log to Breakfast, Today"
     )
 }
+
+// ----- Polish phase 3: the shared pieces, as they look before any screen uses them
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbMessagePillPreview() = PreviewCanvas {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MbMessagePill(message = MbMessage(id = 1, text = "Logged to Breakfast"), onAction = {})
+        MbMessagePill(message = MbMessage(id = 2, text = "Entry deleted", actionLabel = "Undo"), onAction = {})
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbDialogPreview() = PreviewCanvas {
+    MbDialogSurface(
+        title = "Delete Paneer tikka?",
+        confirmText = "Delete",
+        onConfirm = {},
+        onDismiss = {},
+        confirmKind = MbButtonKind.Danger
+    ) {
+        Text(
+            text = "Entries already in your diary stay as they are.",
+            style = AppTypography.Body1,
+            color = AppColors.TextPrimary
+        )
+    }
+}
+
+// An icon above the title, and one button
+@Preview(widthDp = 390)
+@Composable
+private fun MbDialogWithIconPreview() = PreviewCanvas {
+    MbDialogSurface(
+        title = "Restore complete",
+        confirmText = "Done",
+        onConfirm = {},
+        onDismiss = {},
+        dismissText = null,
+        icon = { MbIcon(icon = Ph.CheckCircle.regular, contentDescription = null, size = 36.dp, tint = AppColors.Success) }
+    ) {
+        Text(text = "Your backup was restored.", style = AppTypography.Body1, color = AppColors.TextPrimary)
+    }
+}
+
+// Buttons of its own: a stack of choices
+@Preview(widthDp = 390)
+@Composable
+private fun MbDialogStackedButtonsPreview() = PreviewCanvas {
+    MbDialogPanel(
+        title = "Backup archive preview",
+        buttons = {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MbButton(text = "Merge with existing data", onClick = {}, modifier = Modifier.fillMaxWidth())
+                MbButton(text = "Overwrite entire database", onClick = {}, kind = MbButtonKind.Danger, modifier = Modifier.fillMaxWidth())
+                MbButton(text = "Cancel", onClick = {}, kind = MbButtonKind.Secondary, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    ) {
+        Text(text = "Select restore mode:", style = AppTypography.Body2, color = AppColors.TextSecondary)
+    }
+}
+
+// Buttons of its own, in the usual row: one that is there only some of the time
+@Preview(widthDp = 390)
+@Composable
+private fun MbDialogButtonRowPreview() = PreviewCanvas {
+    MbDialogPanel(
+        title = "Add ingredient",
+        buttons = {
+            MbDialogButtonRow {
+                MbButton(text = "Cancel", onClick = {}, kind = MbButtonKind.Secondary)
+                MbButton(text = "Add to recipe", onClick = {}, enabled = false)
+            }
+        }
+    ) {
+        Text(text = "Paneer tikka", style = AppTypography.Header3)
+    }
+}
+
+// No button: work that has to finish
+@Preview(widthDp = 390)
+@Composable
+private fun MbDialogWithoutButtonsPreview() = PreviewCanvas {
+    MbDialogPanel(title = "Restoring your data", buttons = null) {
+        Text(text = "Keep MacroBase open until this finishes.", style = AppTypography.Body2, color = AppColors.TextSecondary)
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbEmptyStatePreview() = PreviewCanvas {
+    MbPanel(modifier = Modifier.fillMaxWidth()) {
+        MbEmptyState(
+            icon = Ph.Scales.light,
+            title = "No weigh-ins yet",
+            text = "Two weigh-ins draw your trend line.",
+            actionText = "Log weight",
+            onAction = {}
+        )
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbAnimatedValuePreview() = PreviewCanvas {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MbAnimatedNumber(value = 1999.8, style = AppTypography.Hero)
+        MbAnimatedBar(fraction = 0.62f)
+        MbAnimatedBar(fraction = 1f)
+    }
+}
+
+@Preview(widthDp = 390)
+@Composable
+private fun MbSwipeRowPreview() = PreviewCanvas {
+    var revealed by remember { mutableStateOf(true) }
+    MbSwipeRow(
+        revealed = revealed,
+        onRevealChange = { revealed = it },
+        actionsWidth = 140.dp,
+        actions = {
+            MbSwipeAction(text = "Delete", fill = AppColors.DangerFill, onClick = {})
+            MbSwipeAction(text = "Copy", fill = AppColors.CopyFill, onClick = {})
+        }
+    ) { _, _ ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.RowTile)
+                .padding(16.dp)
+        ) {
+            Text(text = "Paneer tikka", style = AppTypography.Header3, color = AppColors.TextPrimary)
+        }
+    }
+}

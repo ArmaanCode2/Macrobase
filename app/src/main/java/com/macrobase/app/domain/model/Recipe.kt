@@ -1,5 +1,6 @@
 package com.macrobase.app.domain.model
 
+import kotlin.math.roundToInt
 import java.time.Instant
 
 /**
@@ -37,7 +38,9 @@ data class Recipe(
      * Per-serving nutrition stored with the recipe. Used only when the ingredient list is
      * unavailable: recipes saved before ingredients were persisted kept just these values.
      */
-    val savedNutritionPerServing: Nutrition? = null
+    val savedNutritionPerServing: Nutrition? = null,
+    /** What the whole recipe weighs once cooked, in grams; null when it was not weighed. */
+    val cookedWeightGrams: Double? = null
 ) {
     private val servingsDivisor: Double
         get() = if (servingsProduced > 0) servingsProduced.toDouble() else 1.0
@@ -62,8 +65,20 @@ data class Recipe(
             return totalNutrition.scale(1.0 / servingsDivisor)
         }
 
+    /** What one serving weighs, or null when the cooked recipe was not weighed. */
+    val gramsPerServing: Double?
+        get() = cookedWeightGrams?.takeIf { it.isFinite() && it > 0.0 }?.let { it / servingsDivisor }
+
     /**
-     * Converts Recipe into standard Food model for diary logging.
+     * What this recipe is logged in: servings, and "1 g" when the cooked recipe was weighed. A
+     * serving of a recipe that was not weighed has no gram weight, as in every entry logged before.
+     */
+    val servingsToLog: List<Serving>
+        get() = toFood().servings.map { if (gramsPerServing == null) it.copy(gramWeight = 0.0) else it }
+
+    /**
+     * Converts Recipe into standard Food model for diary logging. With a cooked weight its serving
+     * weighs its share of the pot and "1 g" is offered too (AGENTS.md section 2.1 does the rest).
      */
     fun toFood(): Food {
         val serving = Serving(
@@ -72,9 +87,10 @@ data class Recipe(
             description = "Serving",
             unit = ServingUnit.SERVING,
             quantity = 1.0,
-            gramWeight = 100.0,
+            gramWeight = gramsPerServing ?: 100.0,
             isDefault = true
         )
+        val gram = Serving(id = 2, description = "1 g", unit = ServingUnit.GRAMS, quantity = 1.0, gramWeight = 1.0)
 
         return Food(
             id = FOOD_ID_OFFSET + id,
@@ -85,7 +101,7 @@ data class Recipe(
             foodType = FoodType.RECIPE_COMPOSITE,
             isUserOwned = true,
             nutrition = nutritionPerServing,
-            servings = listOf(serving)
+            servings = if (gramsPerServing == null) listOf(serving) else listOf(serving, gram)
         )
     }
 
@@ -100,6 +116,21 @@ data class Recipe(
 
         /** Food id for a restored recipe entry whose recipe could not be identified. */
         const val UNLINKED_FOOD_ID = FOOD_ID_OFFSET
+
+        /**
+         * The amount of [serving] that is one serving of a recipe: 1, or the grams one serving
+         * weighs. Never 0, which could not be logged.
+         */
+        fun oneServingIn(serving: Serving, gramsPerServing: Double?): Double =
+            if (serving.unit != ServingUnit.GRAMS || gramsPerServing == null) 1.0 else gramsPerServing.roundToInt().coerceAtLeast(1).toDouble()
+
+        /**
+         * Whether [serving] is not the kind [other] is, grams or servings. Not whether they are equal:
+         * the serving kept with an older or copied entry can differ from the recipe's own in its
+         * weight, or in being the default, and choosing the one in use must change nothing.
+         */
+        fun isOtherMeasure(serving: Serving, other: Serving?): Boolean =
+            (serving.unit == ServingUnit.GRAMS) != (other?.unit == ServingUnit.GRAMS)
 
         /** Recipe row id for a food id in the recipe range, or null for any other food id. */
         fun rowIdOrNull(foodId: Long): Long? =

@@ -33,6 +33,10 @@ data class DiaryEntryEntity(
     val loggedSaturatedFat: Double? = null,
     val loggedTransFat: Double? = null,
     val loggedCholesterol: Double? = null,
+    // Null for an entry logged before version 6, which did not keep them (MIGRATION_5_6)
+    val loggedPotassium: Double? = null,
+    val loggedCalcium: Double? = null,
+    val loggedIron: Double? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -40,7 +44,8 @@ data class DiaryEntryEntity(
     tableName = "custom_foods",
     indices = [
         Index(value = ["uuid"], unique = true),
-        Index(value = ["name"])
+        Index(value = ["name"]),
+        Index(value = ["barcode"])
     ]
 )
 data class CustomFoodEntity(
@@ -63,6 +68,8 @@ data class CustomFoodEntity(
     val potassiumMg: Double? = null,
     val calciumMg: Double? = null,
     val ironMg: Double? = null,
+    /** The digits of the product's barcode, null when none was given (version 6, MIGRATION_5_6). */
+    val barcode: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -80,6 +87,8 @@ data class RecipeEntity(
     val proteinPerServing: Double,
     val carbsPerServing: Double,
     val fatPerServing: Double,
+    /** What the whole recipe weighs once cooked, null when it was not weighed (version 6, MIGRATION_5_6). */
+    val cookedWeightGrams: Double? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 

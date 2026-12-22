@@ -1,5 +1,28 @@
 package com.macrobase.app.feature.detail
 
+import com.macrobase.app.core.navigation.rememberBarIsShown
+import com.macrobase.app.core.navigation.keyboardBarInset
+import androidx.compose.foundation.layout.imePadding
+import com.macrobase.app.domain.model.Recipe
+import com.macrobase.app.domain.usecase.nutritionFilledFrom
+import com.macrobase.app.feature.dashboard.dayInSentence
+import kotlinx.coroutines.CancellationException
+import com.macrobase.app.domain.model.withTypedGrams
+import com.macrobase.app.domain.model.FoodPortion
+import com.macrobase.app.domain.usecase.GetLastPortionUseCase
+import com.macrobase.app.core.navigation.pinnedBarContentSpace
+import com.macrobase.app.core.util.wholeNumber
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import com.macrobase.app.core.designsystem.components.rememberMbHaptics
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
+import com.macrobase.app.core.navigation.ReportPinnedBottomBar
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import com.macrobase.app.feature.basket.basketDateLabel
@@ -162,6 +185,42 @@ fun parsePositiveQuantity(text: String): Double? =
 /** Shown next to a quantity field whose text [parsePositiveQuantity] rejects. */
 const val QUANTITY_INPUT_ERROR = "Enter an amount above 0"
 
+/** What a finished action on Food Detail did, for the confirmation shown once the screen has closed. */
+sealed interface FoodDetailDone {
+    /**
+     * A food went into the diary under [mealType] on [date]. [today] is the day by the ViewModel's
+     * clock when it was logged, so a food logged just after midnight is named right (BUG-040).
+     */
+    data class Logged(val mealType: MealType, val date: LocalDate, val today: LocalDate) : FoodDetailDone
+
+    /** A new food was put in the basket. */
+    data object AddedToBasket : FoodDetailDone
+
+    /** A food that was already in the basket was kept there with its changes. */
+    data object BasketUpdated : FoodDetailDone
+
+    /** A diary entry's changes were saved. */
+    data object ChangesSaved : FoodDetailDone
+}
+
+/** "Logged to Breakfast", or "Logged to Breakfast, yesterday" for a day that is not today, as Home's messages word a day. */
+internal fun loggedToMessage(mealType: MealType, date: LocalDate, today: LocalDate): String {
+    val meal = mealLabel(mealType)
+    return if (date == today) "Logged to $meal" else "Logged to $meal, ${dayInSentence(date, today)}"
+}
+
+/** The one-line confirmation for a finished action on Food Detail. */
+internal fun foodDetailDoneMessage(done: FoodDetailDone): String = when (done) {
+    is FoodDetailDone.Logged -> loggedToMessage(done.mealType, done.date, done.today)
+    FoodDetailDone.AddedToBasket -> "Added to basket"
+    FoodDetailDone.BasketUpdated -> "Basket updated"
+    FoodDetailDone.ChangesSaved -> "Changes saved"
+}
+
+/** The label of the action on "Added to basket", which opens the basket; the other confirmations have none. */
+internal fun foodDetailDoneActionLabel(done: FoodDetailDone): String? =
+    if (done == FoodDetailDone.AddedToBasket) "View" else null
+
 class FoodDetailViewModel(
     private val getFoodDetailsUseCase: GetFoodDetailsUseCase,
     private val calculateNutritionForServingUseCase: CalculateNutritionForServingUseCase,
@@ -174,7 +233,8 @@ class FoodDetailViewModel(
     private val deleteDiaryEntryUseCase: DeleteDiaryEntryUseCase,
     private val getDiaryEntryUseCase: com.macrobase.app.domain.usecase.GetDiaryEntryUseCase,
     private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
-    private val getGoalsUseCase: com.macrobase.app.domain.usecase.GetGoalsUseCase? = null
+    private val getGoalsUseCase: com.macrobase.app.domain.usecase.GetGoalsUseCase? = null,
+    private val getLastPortionUseCase: GetLastPortionUseCase? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FoodDetailUiState())
@@ -230,9 +290,18 @@ class FoodDetailViewModel(
         return true
     }
 
+    private val _actionFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * One event for each Log, Save, Keep or Delete that failed, for the screen's "refused" tick.
+     * The message itself stays in the state; an event with no screen to hear it is dropped.
+     */
+    val actionFailures: SharedFlow<Unit> = _actionFailures.asSharedFlow()
+
     private fun actionFailed(message: String) {
         actionInFlight = false
         _uiState.update { it.copy(isSaving = false, actionError = message) }
+        _actionFailures.tryEmit(Unit)
     }
 
     /** The arguments the screen was opened with (BUG-038). */
@@ -287,6 +356,18 @@ class FoodDetailViewModel(
         if (_uiState.value.targetDate != today) _uiState.update { it.copy(targetDate = today) }
     }
 
+    /** The food as this screen offers it: one that only comes per 100 g can also be typed in grams. */
+    private suspend fun lookUpFood(foodId: Long): Food? = getFoodDetailsUseCase(foodId)?.withTypedGrams()
+
+    /** What [food] was last logged with; a diary that cannot be read opens the default portion. */
+    private suspend fun lastPortionOf(food: Food): FoodPortion? = try {
+        getLastPortionUseCase?.invoke(food)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     fun loadFood(foodId: Long, mealType: MealType? = null, date: LocalDate? = null, entryId: Long? = null, basketItemId: String? = null) {
         editingEntryId = if (entryId != null && entryId > 0L) entryId else null
         editingBasketItemId = basketItemId
@@ -303,7 +384,7 @@ class FoodDetailViewModel(
                     loadedEntry = diaryEntry
                     // Trust a looked-up food only if it is the one this entry logged; otherwise
                     // keep the entry's own snapshot so Save never rewrites it with another food.
-                    val catalogFood = getFoodDetailsUseCase(diaryEntry.food.id)
+                    val catalogFood = lookUpFood(diaryEntry.food.id)
                         ?.takeIf { it.isSameFoodAs(diaryEntry.food) && it.canScale(it.resolveLoggedServing(diaryEntry.serving)) }
                     val food = catalogFood ?: diaryEntry.food
                     val catalogServings = catalogFood?.servings ?: emptyList()
@@ -321,43 +402,8 @@ class FoodDetailViewModel(
                     val initialQty = diaryEntry.quantity
                     val initialQtyText = formatQuantityForInput(initialQty)
                     val rawCalculated = diaryEntry.calculatedNutrition
-                    val catalogNutrition = catalogFood?.nutrition
-                    // Only null means "not recorded"; a logged 0.0 is a real zero and stays (BUG-037)
-                    fun missing(logged: Double?, catalog: Double?) = logged == null && (catalog ?: 0.0) > 0.0
-                    val hasMissingSecondaryNutrients = catalogNutrition != null && (
-                        missing(rawCalculated.fiberGrams, catalogNutrition.fiberGrams) ||
-                        missing(rawCalculated.sugarGrams, catalogNutrition.sugarGrams) ||
-                        missing(rawCalculated.sodiumMg, catalogNutrition.sodiumMg) ||
-                        missing(rawCalculated.saturatedFatGrams, catalogNutrition.saturatedFatGrams) ||
-                        missing(rawCalculated.transFatGrams, catalogNutrition.transFatGrams) ||
-                        missing(rawCalculated.cholesterolMg, catalogNutrition.cholesterolMg)
-                    )
-                    // Fill in only the secondary nutrients older versions did not record; calories
-                    // and macros stay the logged snapshot even if the food changed since (AGENTS.md 1.4).
-                    // Each nutrient follows the same rule as the check above, never a catalog 0.0.
-                    val calculated = if (hasMissingSecondaryNutrients) {
-                        // A portion of the same name that weighs something else now was re-weighed since
-                        // (cooked water, catalog 2.5.0): its grams are not the food's grams any more, so the
-                        // fill is scaled by the entry's own calories, as the rank fills old entries. Per gram
-                        // it would give an old, drier dosa half of each nutrient
-                        val reweighed = selectedServing !in catalogServings && selectedServing.hasKnownWeight &&
-                            catalogServings.any { it.hasKnownWeight && it.description.trim().equals(selectedServing.description.trim(), ignoreCase = true) }
-                        val byCalories = catalogNutrition?.takeIf { reweighed && it.calories > 0.0 && rawCalculated.calories > 0.0 }
-                            ?.let { it.scale(rawCalculated.calories / it.calories) }
-                        val current = byCalories ?: calculateNutritionForServingUseCase(food, selectedServing, initialQty)
-                        fun fill(logged: Double?, catalog: Double?, recalculated: Double?) =
-                            if (missing(logged, catalog)) recalculated else logged
-                        rawCalculated.copy(
-                            fiberGrams = fill(rawCalculated.fiberGrams, catalogNutrition?.fiberGrams, current.fiberGrams),
-                            sugarGrams = fill(rawCalculated.sugarGrams, catalogNutrition?.sugarGrams, current.sugarGrams),
-                            sodiumMg = fill(rawCalculated.sodiumMg, catalogNutrition?.sodiumMg, current.sodiumMg),
-                            saturatedFatGrams = fill(rawCalculated.saturatedFatGrams, catalogNutrition?.saturatedFatGrams, current.saturatedFatGrams),
-                            transFatGrams = fill(rawCalculated.transFatGrams, catalogNutrition?.transFatGrams, current.transFatGrams),
-                            cholesterolMg = fill(rawCalculated.cholesterolMg, catalogNutrition?.cholesterolMg, current.cholesterolMg)
-                        )
-                    } else {
-                        rawCalculated
-                    }
+                    // Only what older versions did not record is filled in, and only from the food that was logged
+                    val calculated = catalogFood?.let { nutritionFilledFrom(it, rawCalculated, selectedServing, initialQty) } ?: rawCalculated
                     val split = MacroCalorieSplit.fromNutrition(calculated)
                     val targetDate = diaryEntry.date
                     val targetMealType = diaryEntry.mealType
@@ -395,7 +441,7 @@ class FoodDetailViewModel(
 
             // A basket item keeps the food it was added with (possibly a diary snapshot, e.g. a
             // copied recipe entry). Use a looked-up food only if it is that same food.
-            val lookedUp = getFoodDetailsUseCase(foodId)
+            val lookedUp = lookUpFood(foodId)
             val item = if (basketItem != null) {
                 lookedUp?.takeIf { it.isSameFoodAs(basketItem.food) && it.canScale(basketItem.serving) } ?: basketItem.food
             } else {
@@ -414,10 +460,16 @@ class FoodDetailViewModel(
                 listOf(Serving(description = "100 g", gramWeight = 100.0, isDefault = true))
             }
 
-            val defaultServing = basketItem?.serving ?: (servings.firstOrNull { it.isDefault } ?: servings.first())
-            val initialQty = basketItem?.quantity ?: 1.0
+            // A new log opens at the portion the food was last logged with. A basket item keeps its own
+            val lastPortion = if (editingBasketItemId == null) lastPortionOf(item) else null
+            // The food's own serving where the item has the same one, so its chip shows as chosen: a
+            // copied entry's differs only in not being the default
+            val itemServing = basketItem?.serving?.let { kept -> servings.firstOrNull { it.copy(isDefault = kept.isDefault) == kept } ?: kept }
+            val defaultServing = itemServing ?: lastPortion?.serving ?: (servings.firstOrNull { it.isDefault } ?: servings.first())
+            val initialQty = basketItem?.quantity ?: lastPortion?.quantity ?: 1.0
+            amountIsRemembered = basketItem == null && lastPortion != null
             
-            loggedBasis = basketItem?.let { LoggedBasis(it.serving, it.quantity, it.calculatedNutrition) }
+            loggedBasis = basketItem?.let { LoggedBasis(defaultServing, it.quantity, it.calculatedNutrition) }
             val calculated = nutritionFor(item, defaultServing, initialQty)
             val split = MacroCalorieSplit.fromNutrition(calculated)
             
@@ -470,7 +522,11 @@ class FoodDetailViewModel(
         }
     }
 
+    /** True while the amount is the one last logged and nothing was typed: it belongs to that serving only. */
+    private var amountIsRemembered = false
+
     fun onQuantityChange(newQuantityText: String) {
+        amountIsRemembered = false
         val food = _uiState.value.food ?: return
         val serving = _uiState.value.selectedServing ?: return
         val qty = parsePositiveQuantity(newQuantityText)
@@ -497,13 +553,27 @@ class FoodDetailViewModel(
 
     fun onServingSelected(serving: Serving) {
         val food = _uiState.value.food ?: return
-        val qty = _uiState.value.enteredQuantity
+        // 45 remembered for "1 g" is not 45 scoops: another serving starts at 1, as on a food never logged.
+        // Nor are 225 g of a recipe 225 servings: it starts at one serving, as in its log sheet
+        val isRecipe = food.source == FoodSource.RECIPE
+        val selected = _uiState.value.selectedServing
+        val startsAgain = if (isRecipe) Recipe.isOtherMeasure(serving, selected) else amountIsRemembered && serving != selected
+        if (startsAgain) amountIsRemembered = false
+        val qty = when {
+            !startsAgain -> _uiState.value.enteredQuantity
+            isRecipe -> Recipe.oneServingIn(serving, food.defaultServing?.gramWeight)
+            else -> 1.0
+        }
 
         val calculated = nutritionFor(food, serving, qty)
         val split = MacroCalorieSplit.fromNutrition(calculated)
 
         _uiState.update {
             it.copy(
+                enteredQuantity = qty,
+                quantityInputText = if (startsAgain) formatQuantityForInput(qty) else it.quantityInputText,
+                // What was wrong with the text it replaces is gone with it
+                quantityError = if (startsAgain) null else it.quantityError,
                 selectedServing = serving,
                 calculatedNutrition = calculated,
                 macroCalorieSplit = split
@@ -523,7 +593,8 @@ class FoodDetailViewModel(
         saveCurrentStateToBasket()
     }
 
-    fun logFood(onSuccess: () -> Unit) {
+    /** [onSuccess] gets what was done, once, and only when it was saved. */
+    fun logFood(onSuccess: (FoodDetailDone) -> Unit) {
         refreshImplicitDate()
         val state = _uiState.value
         val food = state.food ?: return
@@ -570,7 +641,14 @@ class FoodDetailViewModel(
 
             result.onSuccess {
                 _uiState.update { it.copy(isSavedSuccess = true) }
-                onSuccess()
+                onSuccess(
+                    if (currentEditingEntryId != null && currentEditingEntryId > 0L) {
+                        FoodDetailDone.ChangesSaved
+                    } else {
+                        // The meal and day this log used, whatever the screen shows by now
+                        FoodDetailDone.Logged(state.targetMealType, state.targetDate, LocalDate.now(clock))
+                    }
+                )
             }.onFailure { error ->
                 actionFailed(
                     when {
@@ -584,7 +662,8 @@ class FoodDetailViewModel(
         }
     }
     
-    fun keepInBasket(onSuccess: () -> Unit) {
+    /** [onSuccess] gets what was done, once: a new food added to the basket, or its item updated. */
+    fun keepInBasket(onSuccess: (FoodDetailDone) -> Unit) {
         refreshImplicitDate()
         val state = _uiState.value
         val food = state.food ?: return
@@ -608,7 +687,7 @@ class FoodDetailViewModel(
             saveCurrentStateToBasket()
         }
         _uiState.update { it.copy(isSavedSuccess = true) }
-        onSuccess()
+        onSuccess(if (currentBasketItemId == null) FoodDetailDone.AddedToBasket else FoodDetailDone.BasketUpdated)
     }
 
     fun removeCurrentBasketItem(onSuccess: () -> Unit) {
@@ -682,6 +761,13 @@ internal fun gramsTotalLabel(grams: Double): String {
 internal fun percentOfDailyTarget(calories: Double, dailyGoal: Double): Int? =
     if (dailyGoal > 0.0) ((calories / dailyGoal) * 100.0).roundToInt() else null
 
+/**
+ * True until the food is on screen or was looked for and not found: while it loads, and before
+ * the screen has asked for it at all. A food that was not found always comes with a message.
+ */
+internal fun foodDetailIsWaiting(state: FoodDetailUiState): Boolean =
+    state.isLoading || (state.food == null && state.errorMessage == null)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoodDetailScreen(
@@ -691,13 +777,38 @@ fun FoodDetailScreen(
     entryId: Long?,
     basketItemId: String?,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Opens the basket, from the "View" on "Added to basket". It runs after this screen has closed. */
+    onOpenBasket: () -> Unit = {},
+    /** Whether this page is a diary entry being edited: not any more once it was copied to the basket. */
+    onEditingEntry: (Boolean) -> Unit = {}
 ) {
     val viewModel: FoodDetailViewModel = org.koin.androidx.compose.koinViewModel()
     val uiState by viewModel.uiState.collectAsState()
     val dailyCalorieGoal by viewModel.dailyCalorieGoal.collectAsState()
+    val messages = LocalMbMessages.current
+    val haptics = rememberMbHaptics()
 
-    BackHandler(onBack = onNavigateBack)
+    // Only while something is being saved, when the save may close this screen too: this Back closes
+    // it once. At any other time Back is the NavHost's own, which can preview the screen under it
+    BackHandler(enabled = uiState.isSaving, onBack = onNavigateBack)
+
+    // Logged, added or saved: the message and the tick, then the screen closes. The message is the
+    // scaffold's, so it stays up on the screen underneath. The ViewModel calls this once, on success only
+    val announce: (FoodDetailDone) -> Unit = { done ->
+        val actionLabel = foodDetailDoneActionLabel(done)
+        messages.show(foodDetailDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)
+        haptics.confirm()
+    }
+    val onDone: (FoodDetailDone) -> Unit = { done ->
+        announce(done)
+        onNavigateBack()
+    }
+
+    // A Log, Save, Keep or Delete that failed shows its text above the buttons, and is felt
+    LaunchedEffect(viewModel) {
+        viewModel.actionFailures.collect { haptics.reject() }
+    }
 
     LaunchedEffect(foodId, entryId, basketItemId) {
         viewModel.openFood(foodId, mealType, date, entryId, basketItemId)
@@ -709,10 +820,10 @@ fun FoodDetailScreen(
         onPauseOrDispose { }
     }
 
-    if (uiState.isLoading) {
-        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = AppColors.Primary)
-        }
+    // Waiting for the food: a spinner, and only once it has taken a moment. The first frame is
+    // drawn before the food was asked for, and showed "Food item not found" for that frame
+    if (foodDetailIsWaiting(uiState)) {
+        MbDelayedProgress(modifier = modifier.fillMaxSize())
         return
     }
 
@@ -743,7 +854,7 @@ fun FoodDetailScreen(
                     )
                     Spacer(modifier = Modifier.height(AppSpacing.lg))
                     PrimaryButton(
-                        text = "Back to Search",
+                        text = "Back to search",
                         onClick = onNavigateBack
                     )
                 }
@@ -753,6 +864,7 @@ fun FoodDetailScreen(
     }
 
     val isDiaryEdit = viewModel.isEditingDiary()
+    LaunchedEffect(isDiaryEdit) { onEditingEntry(isDiaryEdit) }
     val isBasketEdit = viewModel.isEditingBasket()
     val canSave = !uiState.isSaving && uiState.quantityError == null
     val nutrition = uiState.calculatedNutrition
@@ -770,10 +882,16 @@ fun FoodDetailScreen(
             applyStatusBarInset = false
         )
 
-        Box(modifier = Modifier.weight(1f)) {
+        var areaHeightPx by remember { mutableStateOf(0) }
+        // All of it moves up with the keyboard, the action bar too
+        Box(modifier = Modifier.weight(1f).imePadding().onSizeChanged { areaHeightPx = it.height }) {
+            // The pinned action bar's measured height: the content leaves that much room at its end
+            var actionBarHeightPx by remember { mutableStateOf(0) }
+            val barIsShown = rememberBarIsShown(areaHeightPx, actionBarHeightPx)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = if (barIsShown) keyboardBarInset(with(LocalDensity.current) { actionBarHeightPx.toDp() }) else 0.dp)
                     .verticalScroll(scrollState)
                     .padding(horizontal = AppSpacing.screenMargin)
             ) {
@@ -791,7 +909,7 @@ fun FoodDetailScreen(
                 }
                 Row(modifier = Modifier.padding(top = 18.dp)) {
                     Text(
-                        text = "${nutrition.calories.roundToInt()}",
+                        text = wholeNumber(nutrition.calories),
                         style = AppTypography.Hero,
                         color = AppColors.TextPrimary,
                         modifier = Modifier.alignByBaseline()
@@ -829,7 +947,10 @@ fun FoodDetailScreen(
                             onTextChange = { viewModel.onQuantityChange(it) },
                             onStep = { delta ->
                                 val current = parseQuantityInput(uiState.quantityInputText) ?: 0.0
-                                viewModel.onQuantityChange(formatQuantityForInput(steppedQuantity(current, delta)))
+                                val stepped = steppedQuantity(current, delta)
+                                // A step is felt when the amount moves; minus at 0 moves nothing
+                                if (stepped != current) haptics.tick()
+                                viewModel.onQuantityChange(formatQuantityForInput(stepped))
                             }
                         )
                         if (uiState.quantityError == null) {
@@ -872,15 +993,18 @@ fun FoodDetailScreen(
                     )
                 }
 
-                // Room for the pinned action bar
-                Spacer(modifier = Modifier.height(112.dp))
+                // Room for the pinned action bar, as tall as it is: an error line or a large font makes it taller
+                Spacer(modifier = Modifier.height(pinnedBarContentSpace(with(LocalDensity.current) { actionBarHeightPx.toDp() })))
             }
 
-            // The action bar, pinned at the bottom over a short fade
-            Column(
+            // The action bar, pinned at the bottom over a short fade. The scaffold is told its
+            // height, so a message sits above it and never on its buttons
+            if (barIsShown) ReportPinnedBottomBar(with(LocalDensity.current) { actionBarHeightPx.toDp() }, ridesKeyboard = true)
+            if (barIsShown) Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .onSizeChanged { actionBarHeightPx = it.height }
                     .background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to AppColors.Background, 1f to AppColors.Background))
                     .padding(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, top = 16.dp, bottom = 12.dp)
             ) {
@@ -892,6 +1016,8 @@ fun FoodDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
+                            // Read out when it appears or changes, as the line above Profile's Save is
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
                 Row(
@@ -909,58 +1035,94 @@ fun FoodDetailScreen(
                                     confirmText = "Delete",
                                     onConfirm = {
                                         confirmingDelete = false
-                                        viewModel.deleteEntry { onNavigateBack() }
+                                        // Deleted: the tick, then the screen closes
+                                        viewModel.deleteEntry {
+                                            haptics.confirm()
+                                            onNavigateBack()
+                                        }
                                     },
                                     onDismiss = { confirmingDelete = false }
                                 )
                             }
-                            MbDangerGhostButton(
-                                onClick = { confirmingDelete = true },
-                                contentDescription = "Delete entry",
-                                enabled = !uiState.isSaving
-                            )
-                            MbButton(
-                                text = "Copy",
-                                kind = MbButtonKind.Secondary,
-                                icon = Ph.Copy.light,
-                                enabled = canSave,
-                                onClick = {
-                                    viewModel.copyEntry { copiedFoodId, copiedMealType, copiedDateEpochDay, newBasketItemId ->
-                                        viewModel.loadFood(
-                                            foodId = copiedFoodId,
-                                            mealType = copiedMealType,
-                                            date = LocalDate.ofEpochDay(copiedDateEpochDay),
-                                            entryId = 0L,
-                                            basketItemId = newBasketItemId
-                                        )
-                                    }
-                                }
-                            )
-                            MbButton(
-                                text = "Save changes",
-                                onClick = { viewModel.logFood { onNavigateBack() } },
-                                enabled = canSave,
+                            // Side by side while every label fits at full length, stacked when not (a
+                            // large font on a narrow phone), as the basket's buttons are, so no label is cut
+                            FoodDetailBasketButtons(
+                                leading = {
+                                    MbDangerGhostButton(
+                                        onClick = { confirmingDelete = true },
+                                        contentDescription = "Delete entry",
+                                        enabled = !uiState.isSaving
+                                    )
+                                },
+                                second = {
+                                    MbButton(
+                                        text = "Copy",
+                                        kind = MbButtonKind.Secondary,
+                                        icon = Ph.Copy.light,
+                                        enabled = canSave,
+                                        onClick = {
+                                            viewModel.copyEntry { copiedFoodId, copiedMealType, copiedDateEpochDay, newBasketItemId ->
+                                                viewModel.loadFood(
+                                                    foodId = copiedFoodId,
+                                                    mealType = copiedMealType,
+                                                    date = LocalDate.ofEpochDay(copiedDateEpochDay),
+                                                    entryId = 0L,
+                                                    basketItemId = newBasketItemId
+                                                )
+                                                // The copy is in the basket: said and felt as "Add to basket" is, with
+                                                // "View". This screen stays open on the copy
+                                                announce(FoodDetailDone.AddedToBasket)
+                                            }
+                                        }
+                                    )
+                                },
+                                primary = {
+                                    MbButton(
+                                        text = "Save changes",
+                                        onClick = { viewModel.logFood(onDone) },
+                                        enabled = canSave
+                                    )
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         else -> {
-                            if (isBasketEdit) {
-                                MbDangerGhostButton(
-                                    onClick = { viewModel.removeCurrentBasketItem { onNavigateBack() } },
-                                    contentDescription = "Remove from basket",
-                                    enabled = !uiState.isSaving
-                                )
-                            }
-                            MbButton(
-                                text = "Keep in basket",
-                                kind = MbButtonKind.Secondary,
-                                enabled = canSave,
-                                onClick = { viewModel.keepInBasket { onNavigateBack() } }
-                            )
-                            MbButton(
-                                text = "Log 1 food",
-                                onClick = { viewModel.logFood { onNavigateBack() } },
-                                enabled = canSave,
+                            // Side by side while every label fits at full length, stacked when not (a
+                            // large font on a narrow phone), so neither button's label is cut
+                            FoodDetailBasketButtons(
+                                leading = if (isBasketEdit) {
+                                    {
+                                        MbDangerGhostButton(
+                                            onClick = {
+                                                // Removed: the tick, then the screen closes
+                                                viewModel.removeCurrentBasketItem {
+                                                    haptics.confirm()
+                                                    onNavigateBack()
+                                                }
+                                            },
+                                            contentDescription = "Remove from basket",
+                                            enabled = !uiState.isSaving
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                second = {
+                                    MbButton(
+                                        // A food already in the basket is kept there; a new one is added to it
+                                        text = if (isBasketEdit) "Keep in basket" else "Add to basket",
+                                        kind = MbButtonKind.Secondary,
+                                        enabled = canSave,
+                                        onClick = { viewModel.keepInBasket(onDone) }
+                                    )
+                                },
+                                primary = {
+                                    MbButton(
+                                        text = "Log 1 food",
+                                        onClick = { viewModel.logFood(onDone) },
+                                        enabled = canSave
+                                    )
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -1139,19 +1301,25 @@ private fun NutritionFactsPanel(nutrition: Nutrition) {
     ) {
         NutritionRow("Calories", nutrition.calories, "kcal", true)
         FactsDivider()
-        NutritionRow("Total Fat", nutrition.fatGrams, "g", true)
-        NutritionRow("Saturated Fat", nutrition.saturatedFatGrams, "g", false)
-        NutritionRow("Trans Fat", nutrition.transFatGrams, "g", false)
+        NutritionRow("Total fat", nutrition.fatGrams, "g", true)
+        NutritionRow("Saturated fat", nutrition.saturatedFatGrams, "g", false)
+        NutritionRow("Trans fat", nutrition.transFatGrams, "g", false)
         FactsDivider()
         NutritionRow("Cholesterol", nutrition.cholesterolMg, "mg", true)
         FactsDivider()
         NutritionRow("Sodium", nutrition.sodiumMg, "mg", true)
         FactsDivider()
-        NutritionRow("Total Carbohydrate", nutrition.carbsGrams, "g", true)
-        NutritionRow("Dietary Fiber", nutrition.fiberGrams, "g", false)
-        NutritionRow("Total Sugars", nutrition.sugarGrams, "g", false)
+        NutritionRow("Total carbohydrate", nutrition.carbsGrams, "g", true)
+        NutritionRow("Dietary fiber", nutrition.fiberGrams, "g", false)
+        NutritionRow("Total sugars", nutrition.sugarGrams, "g", false)
         FactsDivider()
         NutritionRow("Protein", nutrition.proteinGrams, "g", true)
+        FactsDivider()
+        NutritionRow("Potassium", nutrition.potassiumMg, "mg", true)
+        FactsDivider()
+        NutritionRow("Calcium", nutrition.calciumMg, "mg", true)
+        FactsDivider()
+        NutritionRow("Iron", nutrition.ironMg, "mg", true)
     }
 }
 

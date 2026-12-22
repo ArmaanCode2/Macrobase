@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.basket
 
+import com.macrobase.app.domain.model.Recipe
+import com.macrobase.app.domain.model.FoodSource
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.core.util.PendingDelete
@@ -136,11 +138,21 @@ class BasketViewModel(
         val currentItems = items.value
         val item = currentItems.firstOrNull { it.id == itemId } ?: return
 
-        val newNutrition = calculateNutritionForServingUseCase(item.food, newServing, item.quantity)
+        // 225 g of a recipe are not 225 servings: changing between the two starts at one serving again
+        val startsAgain = item.food.source == FoodSource.RECIPE && Recipe.isOtherMeasure(newServing, item.serving)
+        val quantity = if (startsAgain) {
+            Recipe.oneServingIn(newServing, item.food.defaultServing?.gramWeight)
+        } else {
+            item.quantity
+        }
+        val newNutrition = calculateNutritionForServingUseCase(item.food, newServing, quantity)
         val updatedItem = item.copy(
             serving = newServing,
+            quantity = quantity,
             calculatedNutrition = newNutrition
         )
+        // The amount that could not be read is replaced, and its error with it
+        if (startsAgain) _typedInvalidIds.update { it - itemId }
         updateBasketItemUseCase(updatedItem)
     }
 
@@ -169,8 +181,11 @@ class BasketViewModel(
     /** Set while "Clear" waits for the user to confirm. */
     val pendingClear = PendingDelete<Unit>()
 
-    fun confirmClear() {
-        if (pendingClear.confirm() != null) clearBasket()
+    /** Clears the basket if "Clear" was waiting to be confirmed. True when it cleared. */
+    fun confirmClear(): Boolean {
+        val asked = pendingClear.confirm() != null
+        if (asked) clearBasket()
+        return asked
     }
 
     fun clearBasket() {
@@ -179,8 +194,11 @@ class BasketViewModel(
         _revealedItemId.value = null
     }
 
-    /** Errors also show through [submitError]; [onError] is for callers that want them directly. */
-    fun submitBasket(onSuccess: () -> Unit, onError: (String) -> Unit = {}) {
+    /**
+     * [onSuccess] gets how many foods were logged. Errors also show through [submitError];
+     * [onError] is for callers that want them directly.
+     */
+    fun submitBasket(onSuccess: (Int) -> Unit, onError: (String) -> Unit = {}) {
         // Taps arrive on the main thread, so a second tap always sees the first one's flag
         if (_isSubmitting.value) return
         if (invalidIds(getBasketItemsUseCase().value, _typedInvalidIds.value).isNotEmpty()) {
@@ -196,7 +214,7 @@ class BasketViewModel(
             _isSubmitting.value = false
             result.onSuccess { logged ->
                 // Nothing logged (basket already empty): no navigation, so no double back-press
-                if (logged > 0) onSuccess()
+                if (logged > 0) onSuccess(logged)
             }.onFailure {
                 // The diary insert is all-or-nothing, so on failure every item is still in the basket
                 val message = "Couldn't log your basket. Your items are still here; please try again."

@@ -3,7 +3,13 @@ MacroBase built-in food catalog: data sources
 Indian Nutrient Databank (INDB)
   Vijayakumar et al., Current Developments in Nutrition 8(7):103790, 2024.
   https://github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-
-  Published without a licence; MacroBase uses it with this credit.
+  The paper is open access (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/) and offers the
+  databank to researchers, governments and the private and third sectors. The data files themselves
+  carry no licence. MacroBase uses them with this credit.
+  INDB worked its dishes out mainly from the Indian Food Composition Tables, and from UK and US
+  tables: Longvah T, Ananthan R, Bhaskarachary K, Venkaiah K. Indian Food Composition Tables 2017.
+  National Institute of Nutrition, Indian Council of Medical Research, Hyderabad. Those tables are
+  copyright of the National Institute of Nutrition and are not part of MacroBase.
   Recipes and their nutrition per 100 g. Fried foods, soups and some portions are corrected in the
   catalog, some with USDA or CoFID measured values; tools/catalog in the source repository lists
   every change and its reference.

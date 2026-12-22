@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import kotlinx.coroutines.flow.Flow
 import com.macrobase.app.data.repository.basket.InMemoryBasketRepository
 import com.macrobase.app.domain.model.CustomFood
 import com.macrobase.app.domain.model.DiaryEntry
@@ -64,6 +65,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 private class EmptyDiary : DiaryRepository {
+    override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
     override suspend fun addEntries(entries: List<DiaryEntry>) {}
     override suspend fun addEntry(entry: DiaryEntry) = 0L
     override suspend fun getDiaryForDate(date: LocalDate) = com.macrobase.app.domain.model.DailyNutritionSummary(date = date)
@@ -83,7 +85,6 @@ private class OneFood(private val food: Food) : FoodRepository {
     override suspend fun getFoodByBarcode(barcode: String): Food? = null
     override suspend fun getFoodServings(foodId: Long) = food.servings
     override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-    override suspend fun getFavoriteFoods() = emptyList<Food>()
     override fun observeCustomFoods() = flowOf(emptyList<Food>())
     override suspend fun getCustomFoods() = emptyList<Food>()
     override suspend fun saveCustomFood(food: CustomFood) = 0L
@@ -259,6 +260,7 @@ class TrackerDayRolloverTests {
         override suspend fun getWaterEntriesForDate(date: LocalDate) = emptyList<WaterEntry>()
         override fun observeWaterHistory(startDate: LocalDate, endDate: LocalDate) = flowOf(emptyList<WaterEntry>())
         override suspend fun getWaterHistory(startDate: LocalDate, endDate: LocalDate) = emptyList<WaterEntry>()
+        override fun observeFirstWaterDate(): Flow<LocalDate?> = flowOf(null)
     }
 
     private class Weight : WeightRepository {
@@ -426,12 +428,12 @@ class WeightButtonLabelTests {
     @Test
     fun aPastDayIsNamed() {
         assertEquals("Edit Yesterday", weightButtonLabel(hasEntry = true, date = today.minusDays(1), today = today))
-        assertEquals("Edit Wednesday, 10/28", weightButtonLabel(hasEntry = true, date = today.minusDays(3), today = today))
+        assertEquals("Edit Wed, 28 Oct", weightButtonLabel(hasEntry = true, date = today.minusDays(3), today = today))
     }
 
     @Test
     fun aDayWithNoEntryIsLogged() {
-        assertEquals("Log Weight", weightButtonLabel(hasEntry = false, date = today, today = today))
-        assertEquals("Log Weight", weightButtonLabel(hasEntry = false, date = today.minusDays(3), today = today))
+        assertEquals("Log weight", weightButtonLabel(hasEntry = false, date = today, today = today))
+        assertEquals("Log weight", weightButtonLabel(hasEntry = false, date = today.minusDays(3), today = today))
     }
 }

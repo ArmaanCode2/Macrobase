@@ -63,6 +63,12 @@ fun withRangeWarnings(draft: NutritionLabelDraft, validator: NutritionValidator 
         carbs = check("carbohydrates", draft.carbs),
         fat = check("fat", draft.fat),
         saturatedFat = check("saturated fat", draft.saturatedFat),
+        // Fibre, trans fat and cholesterol too: a lost decimal point read "15 g" of fibre as 150 g
+        // and nothing said so (audit of 13 Dec, BUG-013). More fibre than carbohydrate is no error:
+        // labels that state available carbohydrate leave the fibre out of it
+        transFat = check("trans fat", draft.transFat),
+        cholesterol = check("cholesterol", draft.cholesterol),
+        fiber = check("fiber", draft.fiber),
         sugar = check("sugar", draft.sugar),
         sodium = check("sodium", draft.sodium)
     )

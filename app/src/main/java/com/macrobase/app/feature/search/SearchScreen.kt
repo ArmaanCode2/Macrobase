@@ -1,5 +1,18 @@
 package com.macrobase.app.feature.search
 
+import com.macrobase.app.core.designsystem.components.MbButtonKind
+import com.macrobase.app.core.designsystem.components.MbButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.macrobase.app.domain.model.Recipe
+import com.macrobase.app.domain.usecase.GetUsualFoodsUseCase
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.macrobase.app.core.designsystem.components.MbEmptyState
+import com.macrobase.app.core.designsystem.components.MbBasketButton
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import com.macrobase.app.core.designsystem.components.MbDelayedProgress
 import androidx.compose.ui.draw.drawBehind
 import com.macrobase.app.core.designsystem.components.rememberIsScrolled
 import com.macrobase.app.core.designsystem.components.mbSearchPillFrame
@@ -42,9 +55,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,7 +78,6 @@ import com.macrobase.app.core.designsystem.AppColors
 import com.macrobase.app.core.designsystem.AppSpacing
 import com.macrobase.app.core.designsystem.AppTypography
 import com.macrobase.app.core.designsystem.Dimensions
-import com.macrobase.app.core.designsystem.components.EmptyStateCard
 import com.macrobase.app.core.designsystem.components.FoodResultItem
 import com.macrobase.app.domain.model.MealType
 import com.macrobase.app.domain.model.state.FoodSearchUiState
@@ -88,7 +97,8 @@ import java.time.LocalDate
 class SearchViewModel(
     private val searchFoodsUseCase: SearchFoodsUseCase,
     private val foodRepository: FoodRepository,
-    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock
+    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
+    private val getUsualFoodsUseCase: GetUsualFoodsUseCase? = null
 ) : ViewModel() {
 
     // A search opened without a meal starts on the meal for the time (BUG-003)
@@ -97,6 +107,8 @@ class SearchViewModel(
 
     private var targetDate: LocalDate = LocalDate.now()
     private var searchJob: Job? = null
+    private var customFoodsRead = false
+    private var usualsRead = getUsualFoodsUseCase == null
 
     init {
         observeCustomAndRecentFoods()
@@ -153,23 +165,58 @@ class SearchViewModel(
         viewModelScope.launch {
             try {
                 foodRepository.observeCustomFoods().collect { customList ->
-                    _uiState.update {
-                        it.copy(
-                            customFoods = customList,
-                            isInitialLoading = false
-                        )
-                    }
-                    // A custom food made from "No Foods Found" shows in the results it was made for (BUG-025)
+                    _uiState.update { it.copy(customFoods = customList) }
+                    customFoodsRead = true
+                    showOnceRead()
+                    // A custom food made from "No foods found" shows in the results it was made for (BUG-025)
                     val query = _uiState.value.searchQuery
                     if (query.isNotBlank()) onQueryChange(query)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(isInitialLoading = false) }
+                customFoodsRead = true
+                showOnceRead()
             }
         }
 
+        refreshUsuals()
+        refreshRecents()
+    }
+
+    /** The page opens once its custom foods and usuals are both read, so the usuals never push the rest down. */
+    private fun showOnceRead() {
+        if (customFoodsRead && usualsRead) _uiState.update { it.copy(isInitialLoading = false) }
+    }
+
+    private var shownBefore = false
+
+    /** Search is on screen: shown again, it reads the usual and recent foods again, as one was just logged from it. */
+    fun onShown() {
+        if (shownBefore) {
+            refreshUsuals()
+            refreshRecents()
+        }
+        shownBefore = true
+    }
+
+    /** Reads the foods logged most often lately. A diary that cannot be read leaves the page without them. */
+    private fun refreshUsuals() {
+        val getUsuals = getUsualFoodsUseCase ?: return
+        viewModelScope.launch {
+            try {
+                val usuals = getUsuals()
+                _uiState.update { it.copy(usualFoods = usuals) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (ignored: Exception) {}
+            usualsRead = true
+            showOnceRead()
+        }
+    }
+
+    /** Reads the foods logged most recently. */
+    private fun refreshRecents() {
         viewModelScope.launch {
             try {
                 val recents = foodRepository.getRecentFoods(limit = 10)
@@ -181,6 +228,9 @@ class SearchViewModel(
     }
 }
 
+/** How long a search must still be running after the last key before its spinner shows. */
+private const val SEARCH_SPINNER_DELAY_MS = 300L
+
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
@@ -190,7 +240,16 @@ fun SearchScreen(
     onFoodClick: (Long, MealType, Long?) -> Unit,
     onCreateCustomFood: () -> Unit,
     modifier: Modifier = Modifier,
-    onNavigateBack: () -> Unit = {}
+    onNavigateBack: () -> Unit = {},
+    /** How many foods wait in the basket, for the header's basket button. */
+    basketCount: Int = 0,
+    onOpenBasket: () -> Unit = {},
+    /** A usual that is a recipe: Food Detail cannot show one, so it opens the recipe's own log sheet. */
+    onRecipeClick: (recipeId: Long, MealType, Long?) -> Unit = { _, _, _ -> },
+    /** No food was found: logs calories under the name searched for, without a food. */
+    onQuickCalories: (name: String, MealType, Long?) -> Unit = { _, _, _ -> },
+    /** Finds a packaged food by its barcode instead, for the meal and day this search is for. */
+    onScanBarcode: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val date = if (dateEpochDay != null) LocalDate.ofEpochDay(dateEpochDay) else LocalDate.now()
@@ -203,13 +262,19 @@ fun SearchScreen(
         }
     }
 
+    // Back from logging a food: it is among the recent ones now
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onShown()
+        onPauseOrDispose { }
+    }
+
     // The keyboard is up from the start, so the lists end above it and their last rows can scroll into view
     Column(
         modifier = modifier
             .fillMaxSize()
             .imePadding()
     ) {
-        // 1. The header: back, then the search field with its clear button
+        // 1. The header: back, the search field with its clear button, then the basket
         SearchHeader(
             query = uiState.searchQuery,
             placeholder = "Search foods for ${mealLabel(uiState.targetMealType)}\u2026",
@@ -217,46 +282,43 @@ fun SearchScreen(
             scrolled = scrolled,
             onQueryChange = { viewModel.onQueryChange(it) },
             onClear = { viewModel.onClearQuery() },
-            onBack = onNavigateBack
+            onBack = onNavigateBack,
+            basketCount = basketCount,
+            onOpenBasket = onOpenBasket,
+            onScanBarcode = onScanBarcode
         )
 
         // 2. Results / Empty / No-Results States driven by explicit SearchContentState
         when (uiState.contentState) {
             com.macrobase.app.domain.model.state.SearchContentState.INITIAL_LOADING -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = AppColors.Primary, strokeWidth = 2.dp)
-                }
+                // Only once it has taken a moment, so a quick open never flashes a spinner
+                MbDelayedProgress(modifier = Modifier.fillMaxSize())
             }
             com.macrobase.app.domain.model.state.SearchContentState.EMPTY_QUERY_WITH_CONTENT -> {
-                if (uiState.customFoods.isNotEmpty() || uiState.recentFoods.isNotEmpty()) {
+                val sections = remember(uiState.usualFoods, uiState.customFoods, uiState.recentFoods) {
+                    searchStartSections(uiState.usualFoods, uiState.customFoods, uiState.recentFoods)
+                }
+                if (sections.isNotEmpty()) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, bottom = AppSpacing.xxl),
                         verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)
                     ) {
-                        if (uiState.customFoods.isNotEmpty()) {
-                            item(key = "header_custom_foods") { SearchSectionHeading("Custom foods") }
-                            items(uiState.customFoods, key = { "custom_${it.id}" }) { item ->
+                        sections.forEachIndexed { index, section ->
+                            item(key = searchHeadingKey(index, section)) { SearchSectionHeading(section.title) }
+                            // A food is on the page once, so its id alone is its key
+                            items(section.foods, key = { "food_${it.id}" }) { item ->
                                 FoodResultItem(
                                     food = item,
-                                    onClick = { onFoodClick(item.id, uiState.targetMealType, dateEpochDay) }
-                                )
-                            }
-                        }
-
-                        val recentOnly = uiState.recentFoods.filter { recent ->
-                            uiState.customFoods.none { it.id == recent.id }
-                        }
-                        if (recentOnly.isNotEmpty()) {
-                            item(key = "header_recent_foods") { SearchSectionHeading("Recently logged") }
-                            items(recentOnly, key = { "recent_${it.id}" }) { item ->
-                                FoodResultItem(
-                                    food = item,
-                                    onClick = { onFoodClick(item.id, uiState.targetMealType, dateEpochDay) }
+                                    onClick = {
+                                        val recipeId = Recipe.rowIdOrNull(item.id)
+                                        if (recipeId != null) {
+                                            onRecipeClick(recipeId, uiState.targetMealType, dateEpochDay)
+                                        } else {
+                                            onFoodClick(item.id, uiState.targetMealType, dateEpochDay)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -265,12 +327,13 @@ fun SearchScreen(
                     // Intentional empty state when user has no custom foods yet
                     Column(modifier = Modifier.padding(horizontal = AppSpacing.screenMargin)) {
                         SearchSectionHeading("Custom foods")
-                        EmptyStateCard(
-                            icon = Icons.Default.Search,
-                            title = "No Custom Foods",
-                            subtitle = "You haven't created any custom foods yet. Type above to search the offline database or create a new custom food.",
-                            actionButtonText = "+ Create Custom Food",
-                            onActionClick = onCreateCustomFood,
+                        MbEmptyState(
+                            icon = Ph.ForkKnife.light,
+                            title = "No custom foods",
+                            text = "You haven't created any custom foods yet. Type above to search the offline database or create a new custom food.",
+                            actionText = "Create custom food",
+                            actionIcon = Ph.Plus.regular,
+                            onAction = onCreateCustomFood,
                             modifier = Modifier.padding(top = AppSpacing.md)
                         )
                     }
@@ -294,22 +357,39 @@ fun SearchScreen(
                 }
             }
             com.macrobase.app.domain.model.state.SearchContentState.NO_SEARCH_RESULTS -> {
-                EmptyStateCard(
-                    icon = Icons.Default.Search,
-                    title = "No Foods Found",
-                    subtitle = "We couldn't find matching items in the offline database.",
-                    actionButtonText = "+ Create Custom Food",
-                    onActionClick = onCreateCustomFood,
-                    modifier = Modifier.padding(top = AppSpacing.xl)
-                )
+                // It scrolls: the keyboard is up, and both buttons must stay reachable above it
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    MbEmptyState(
+                        icon = Ph.MagnifyingGlass.light,
+                        title = "No foods found",
+                        text = "We couldn't find matching items in the offline database.",
+                        actionText = "Create custom food",
+                        actionIcon = Ph.Plus.regular,
+                        onAction = onCreateCustomFood,
+                        modifier = Modifier.padding(top = AppSpacing.xl)
+                    )
+                    MbButton(
+                        text = "Log quick calories",
+                        kind = MbButtonKind.Secondary,
+                        icon = Ph.Lightning.light,
+                        onClick = { onQuickCalories(uiState.searchQuery.trim(), uiState.targetMealType, dateEpochDay) },
+                        modifier = Modifier.padding(bottom = AppSpacing.xl)
+                    )
+                }
             }
             com.macrobase.app.domain.model.state.SearchContentState.ERROR -> {
-                EmptyStateCard(
-                    icon = Icons.Default.Search,
-                    title = "Search Error",
-                    subtitle = uiState.errorMessage ?: "Failed to perform search.",
-                    actionButtonText = "+ Create Custom Food",
-                    onActionClick = onCreateCustomFood,
+                MbEmptyState(
+                    icon = Ph.WarningCircle.light,
+                    title = "Search error",
+                    text = uiState.errorMessage ?: "Failed to perform search.",
+                    actionText = "Create custom food",
+                    actionIcon = Ph.Plus.regular,
+                    onAction = onCreateCustomFood,
                     modifier = Modifier.padding(top = AppSpacing.xl)
                 )
             }
@@ -332,8 +412,10 @@ private fun SearchSectionHeading(text: String) {
 }
 
 /**
- * Search's pinned header: the back circle, then the search field as a pill with a loading spinner
- * or a clear button. It gets the header band once the list scrolls under it.
+ * Search's pinned header: the back circle, then the search field as a pill with its clear button
+ * and, for a search that is still running, a spinner beside it, then the basket with its count, so
+ * foods added from here can be reviewed and logged without going back. It gets the header band
+ * once the list scrolls under it.
  */
 @Composable
 private fun SearchHeader(
@@ -343,7 +425,10 @@ private fun SearchHeader(
     scrolled: Boolean,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    basketCount: Int,
+    onOpenBasket: () -> Unit,
+    onScanBarcode: () -> Unit
 ) {
     // Opened to search: the field takes focus and the keyboard opens without a second tap
     val searchFocus = rememberSearchFocus()
@@ -408,15 +493,26 @@ private fun SearchHeader(
                     }
                 }
             )
-            if (isLoading) {
+            // The spinner shows only when a search is still running a moment after the last key,
+            // and beside Clear, not in its place: typing never makes Clear blink away
+            var slowSearch by remember { mutableStateOf(false) }
+            LaunchedEffect(isLoading, query) {
+                slowSearch = false
+                if (isLoading) {
+                    delay(SEARCH_SPINNER_DELAY_MS)
+                    slowSearch = true
+                }
+            }
+            if (slowSearch) {
                 CircularProgressIndicator(
                     color = AppColors.Primary,
                     strokeWidth = 2.dp,
                     modifier = Modifier
-                        .padding(end = 10.dp)
+                        .padding(end = 6.dp)
                         .size(20.dp)
                 )
-            } else if (query.isNotEmpty()) {
+            }
+            if (query.isNotEmpty()) {
                 MbIconButton(
                     icon = Ph.X.light,
                     contentDescription = "Clear",
@@ -424,7 +520,16 @@ private fun SearchHeader(
                     size = 38.dp,
                     iconSize = 16.dp
                 )
+            } else {
+                MbIconButton(
+                    icon = Ph.Barcode.light,
+                    contentDescription = "Scan barcode",
+                    onClick = onScanBarcode,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
             }
         }
+        MbBasketButton(count = basketCount, onClick = onOpenBasket)
     }
 }

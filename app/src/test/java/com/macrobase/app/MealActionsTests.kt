@@ -196,7 +196,11 @@ class MealActionsTests {
     fun deletingAMealLeavesEveryOtherMeal() {
         logDiary()
 
-        viewModel().deleteMeal(meal(day, MealType.LUNCH))
+        viewModel().also { vm ->
+            vm.onSelectDate(day)
+            vm.deleteMealWithUndo(meal(day, MealType.LUNCH), day)
+            vm.commitPendingDelete()
+        }
         testDispatcher.scheduler.advanceUntilIdle()
 
         assertTrue(meal(day, MealType.LUNCH).entries.isEmpty())
@@ -213,7 +217,8 @@ class MealActionsTests {
 
         vm.copyMeal(empty)
         vm.moveMeal(empty, today, MealType.LUNCH)
-        vm.deleteMeal(empty)
+        vm.deleteMealWithUndo(empty, day)
+        vm.commitPendingDelete()
         testDispatcher.scheduler.advanceUntilIdle()
 
         assertTrue(basket.items.value.isEmpty())
@@ -226,6 +231,7 @@ class MealActionsTests {
     fun aRepositoryWithoutMealCallsUsesItsOneEntryCalls() = runBlocking {
         val stored = lunchFoods.mapIndexed { i, e -> e.copy(id = i + 1L) }.associateBy { it.id }.toMutableMap()
         val oneAtATime = object : DiaryRepository {
+            override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
             override suspend fun getDiaryForDate(date: LocalDate) = DailyNutritionSummary(date = date)
             override fun observeDiaryForDate(date: LocalDate): Flow<DailyNutritionSummary> = flowOf(DailyNutritionSummary(date = date))
             override suspend fun getEntryById(entryId: Long) = stored[entryId]

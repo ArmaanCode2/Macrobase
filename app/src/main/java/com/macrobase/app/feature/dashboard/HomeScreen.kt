@@ -1,5 +1,45 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.domain.usecase.nutritionFilledFrom
+import java.io.IOException
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
+import com.macrobase.app.core.designsystem.components.mbGlow
+import com.macrobase.app.core.designsystem.components.MbGlow
+import com.macrobase.app.core.designsystem.components.rememberMbTouchArea
+import com.macrobase.app.domain.model.withTypedGrams
+import com.macrobase.app.core.util.RunningDeletes
+import com.macrobase.app.domain.usecase.BackupReminderUseCase
+import com.macrobase.app.domain.model.BackupReminder
+import com.macrobase.app.core.util.wholeNumber
+import com.macrobase.app.core.designsystem.components.mbRowMotionShown
+import com.macrobase.app.core.designsystem.components.LocalMbMessages
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.semantics.isTraversalGroup
+import com.macrobase.app.core.designsystem.components.MbSwipeRowAction
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
+import com.macrobase.app.core.designsystem.components.MbSwipeAction
+import com.macrobase.app.core.designsystem.components.MbSwipeRow
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.AnimatedContent
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import com.macrobase.app.core.designsystem.components.MbAnimatedNumber
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import com.macrobase.app.core.util.SafeWrites
 import kotlin.math.abs
 import com.macrobase.app.core.designsystem.components.rememberReducedMotion
@@ -70,7 +110,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Scale
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -151,9 +190,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import com.macrobase.app.core.config.CalendarPerformanceConfig
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import com.macrobase.app.core.navigation.LogContext
 import com.macrobase.app.domain.model.MealConfiguration
@@ -217,7 +254,9 @@ class HomeViewModel(
     private val moveDiaryEntriesUseCase: MoveDiaryEntriesUseCase? = null,
     private val preferencesRepository: PreferencesRepository? = null,
     private val getGoalsUseCase: GetGoalsUseCase? = null,
-    private val addWaterEntryUseCase: AddWaterEntryUseCase? = null
+    private val addWaterEntryUseCase: AddWaterEntryUseCase? = null,
+    private val backupReminderUseCase: BackupReminderUseCase? = null,
+    private val runningDeletes: RunningDeletes = RunningDeletes()
 ) : ViewModel() {
 
     private val _selectedDate = MutableStateFlow(LocalDate.now(clock))
@@ -226,13 +265,56 @@ class HomeViewModel(
     private val _revealedEntryId = MutableStateFlow<Long?>(null)
     val revealedEntryId: StateFlow<Long?> = _revealedEntryId.asStateFlow()
 
-    val dailySummary: StateFlow<DailyNutritionSummary> = _selectedDate.flatMapLatest { date ->
-        getDailyDiaryUseCase(date)
+    /**
+     * The day as the diary holds it. It starts as an empty, not yet loaded today; every day the
+     * diary answers with is loaded, so Home can tell the first real day from a change to it.
+     */
+    private val diaryDay: StateFlow<HomeDay> = _selectedDate.flatMapLatest { date ->
+        getDailyDiaryUseCase(date).map { HomeDay(summary = it, loaded = true) }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DailyNutritionSummary(date = LocalDate.now(clock))
+        initialValue = HomeDay(summary = DailyNutritionSummary(date = LocalDate.now(clock)), loaded = false)
     )
+
+    /**
+     * The entries Home leaves out of the day: the one whose delete can still be undone, and one
+     * whose real delete is running or has not reached the diary's flow yet.
+     */
+    private val hiddenEntryIds = MutableStateFlow<Set<Long>>(emptySet())
+
+    private val _pendingDeleteId = MutableStateFlow<Long?>(null)
+
+    /**
+     * The entry whose delete is waiting for its Undo, or null. At most one delete waits at a time;
+     * a whole meal's goes by its first entry ([pendingMealDelete]).
+     */
+    val pendingDeleteId: StateFlow<Long?> = _pendingDeleteId.asStateFlow()
+
+    /** The meal whose delete is waiting, with its entries; null when nothing waits or a single food does. */
+    internal var pendingMealDelete: PendingMealDelete? = null
+        private set
+
+    /**
+     * The day on screen: the diary's day without the entries in [hiddenEntryIds], so a food whose
+     * delete is waiting is gone from its meal and from every total Home shows. The home-screen
+     * widget, Stats, Rank and the calendar read the diary itself, so they change only once the
+     * delete is real.
+     */
+    val day: StateFlow<HomeDay> = combine(diaryDay, hiddenEntryIds) { day, hidden ->
+        if (hidden.isEmpty()) day else day.copy(summary = summaryWithoutEntries(day.summary, hidden))
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = HomeDay(summary = DailyNutritionSummary(date = LocalDate.now(clock)), loaded = false)
+    )
+
+    /**
+     * The day Home drew last, kept while Home is away (this ViewModel outlives the screen). Coming
+     * back to the same day, Home starts from this picture, so its rings stay filled and a food
+     * logged in between moves the numbers from the old values to the new ones.
+     */
+    var lastDrawnDay: HomeDay? = null
 
     val selectedDateWeight: StateFlow<WeightEntry?> = _selectedDate.flatMapLatest { date ->
         getWeightForDateUseCase?.invoke(date) ?: kotlinx.coroutines.flow.flowOf(null)
@@ -260,8 +342,57 @@ class HomeViewModel(
         initialValue = HomeProfile()
     )
 
+    /**
+     * True while Home shows its first-run card ([showsSetTargetCard]), and null until that has been
+     * read, so someone who has set a target never sees the card flash. It is worked out from what
+     * is already stored, the saved goals and the saved profile, and read again whenever either
+     * changes, so the card leaves by itself once one is saved; no flag of its own is kept.
+     *
+     * It keeps following the stores while Home is away (Lazily, not WhileSubscribed): a value that
+     * stopped at "show" would put the card back for a moment after a target was saved on Profile.
+     */
+    val showSetTargetCard: StateFlow<Boolean?> = run {
+        val preferences = preferencesRepository
+        val goals = getGoalsUseCase
+        if (preferences == null || goals == null) {
+            flowOf(false)
+        } else {
+            combine(preferences.observePreferences(), goals()) { _, _ ->
+                showsSetTargetCard(profileSaved = preferences.hasSavedPreferences(), goalsSaved = goals.hasSaved())
+            }.catch { emit(false) }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Lazily,
+        initialValue = null
+    )
+
+    /** The day the backup reminder is for: today, as of the last time the app came to the front. */
+    private val reminderDay = MutableStateFlow(today())
+
+    /**
+     * Home's backup reminder, and null until it has been read. It waits while the first-run card is
+     * there: a new user is asked one thing at a time. Followed while Home is away, as that card is.
+     */
+    val backupReminder: StateFlow<BackupReminder?> = combine(
+        showSetTargetCard,
+        backupReminderUseCase?.invoke(reminderDay)?.catch { emit(BackupReminder.Hidden) } ?: flowOf(BackupReminder.Hidden)
+    ) { setTarget, reminder ->
+        when (setTarget) {
+            null -> null
+            true -> BackupReminder.Hidden
+            false -> reminder
+        }
+    }.stateIn(scope = viewModelScope, started = SharingStarted.Lazily, initialValue = null)
+
     /** Saves, deletes and copies, and the message of the last one that failed (BUG-022). */
     val writes = SafeWrites(viewModelScope)
+
+    /** "Not now" on the backup reminder: it stays away for a month. */
+    fun dismissBackupReminder() {
+        val reminder = backupReminderUseCase ?: return
+        writes.launch { reminder.dismiss() }
+    }
 
     /**
      * Logs the quick-add amount of water to the day on screen, through the same use case as the
@@ -269,6 +400,8 @@ class HomeViewModel(
      */
     fun quickAddWater(onAdded: () -> Unit = {}) {
         val addWater = addWaterEntryUseCase ?: return
+        // Midnight passed with Home on screen: the water is today's, as a food added from here is
+        onAppResumed()
         val date = _selectedDate.value
         val amountMl = quickAddWaterMl(homeProfile.value.unitSystem)
         writes.launch(onSaved = onAdded) { addWater(date, amountMl) }
@@ -285,6 +418,8 @@ class HomeViewModel(
 
     private fun showDate(date: LocalDate) {
         _revealedEntryId.value = null
+        // Another day: the delete waiting on this one is made real
+        if (date != _selectedDate.value) commitPendingDelete()
         _selectedDate.value = date
         followsToday = date == today()
     }
@@ -303,7 +438,9 @@ class HomeViewModel(
 
     fun resetToToday(zoneId: ZoneId = clock.zone) {
         _revealedEntryId.value = null
-        _selectedDate.value = LocalDate.now(clock.withZone(zoneId))
+        val today = LocalDate.now(clock.withZone(zoneId))
+        if (today != _selectedDate.value) commitPendingDelete()
+        _selectedDate.value = today
         followsToday = true
     }
 
@@ -319,23 +456,28 @@ class HomeViewModel(
     /** The app is in the foreground again: a dashboard left on today moves to the new day (BUG-040). */
     fun onAppResumed() {
         val today = today()
+        reminderDay.value = today
         // A day the user picked that has since become today follows the calendar from now on
         if (_selectedDate.value == today) followsToday = true
         if (followsToday && _selectedDate.value != today) {
             _revealedEntryId.value = null
+            commitPendingDelete()
             _selectedDate.value = today
         }
     }
 
-    /** True when the day on screen is marked "Done logging". */
-    val isDayFinished: StateFlow<Boolean> = combine(
-        _selectedDate,
-        preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet())
-    ) { date, finishedDays -> date in finishedDays }
+    /**
+     * Every day marked "Done logging", and null until the marks have been read. Home's page reads
+     * the mark of the day its list shows from here ([dayFinishedMark]), so the control never shows
+     * another day's mark while a day change is on its way, and never shows "not finished" for a
+     * finished day just because the store has not answered yet.
+     */
+    val finishedDays: StateFlow<Set<LocalDate>?> = (preferencesRepository?.observeFinishedDays() ?: flowOf(emptySet()))
+        .map<Set<LocalDate>, Set<LocalDate>?> { it }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = false
+            initialValue = null
         )
 
     /**
@@ -346,9 +488,47 @@ class HomeViewModel(
         val prefs = preferencesRepository ?: return
         val date = _selectedDate.value
         if (!canMarkDayFinished(date, today())) return
-        writes.launch {
+        var marked = false
+        writes.launch(onSaved = { if (marked) _dayMarkedDone.tryEmit(Unit) }) {
             val finished = date in prefs.observeFinishedDays().first()
-            prefs.setDayFinished(date, !finished)
+            val saved = prefs.setDayFinished(date, !finished)
+            marked = saved && !finished
+        }
+    }
+
+    private val _dayMarkedDone = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * One event each time a day was marked "Done logging" and the mark was saved, for Home's
+     * "done" tick. Taking a mark off, a save that failed and a day shown already marked send none.
+     */
+    val dayMarkedDone: SharedFlow<Unit> = _dayMarkedDone.asSharedFlow()
+
+    private val _targetReached = Channel<Unit>(Channel.CONFLATED)
+
+    /** One event when a food takes today's calories into the on-target zone ([reachesTarget]), at most once a day. */
+    val targetReached: Flow<Unit> = _targetReached.receiveAsFlow()
+
+    /** Today's calories as Home last showed them, kept while it is away: food logged meanwhile is a change. */
+    private var caloriesSeen: CaloriesSeen? = null
+
+    /** Home shows [day]. */
+    fun onDayShown(day: HomeDay) {
+        val today = today()
+        if (!day.loaded || day.summary.date != today) return
+        val now = CaloriesSeen(today, day.summary.totalCaloriesIntake, day.summary.calorieGoal)
+        val reached = reachesTarget(caloriesSeen, now, today)
+        val wasOnTarget = caloriesSeen?.let { it.date == today && it.isOnTarget } == true
+        caloriesSeen = now
+        val prefs = preferencesRepository ?: return
+        if (!now.isOnTarget || wasOnTarget) return
+        viewModelScope.launch {
+            // Marked on the first picture of a day already on target too: it was reached before this one was drawn
+            try {
+                if (prefs.markTargetReached(today) && reached) _targetReached.trySend(Unit)
+            } catch (e: IOException) {
+                Log.w("HomeViewModel", "The day on target could not be marked: ${e.message}")
+            }
         }
     }
 
@@ -356,30 +536,167 @@ class HomeViewModel(
         _revealedEntryId.value = entryId
     }
 
-    fun deleteEntry(entryId: Long) {
+    /**
+     * Deletes the entry now, with no Undo. [onDeleted] runs once the entry is gone; a delete that
+     * failed shows its message instead. Home's swipe row uses [deleteEntryWithUndo].
+     */
+    fun deleteEntry(entryId: Long, onDeleted: () -> Unit = {}) {
         _revealedEntryId.value = null
-        writes.launch { deleteDiaryEntryUseCase(entryId) }
+        // This very entry waiting for its Undo is deleted by this call; any other one is made real first
+        if (_pendingDeleteId.value == entryId && pendingMealDelete == null) _pendingDeleteId.value = null else commitPendingDelete()
+        deleteNow(entryId, onDeleted)
     }
 
-    fun copyEntry(entry: DiaryEntry) {
+    /**
+     * Home's swipe Delete: the entry leaves the screen at once and is really deleted only when its
+     * Undo can no longer be used ([commitPendingDelete]).
+     *
+     * It is a delayed delete, never a delete followed by a re-insert: a diary entry is an immutable
+     * snapshot and new entries only come from the basket, so nothing is written while the delete
+     * waits. If the app is killed in that time the entry simply stays in the diary, which is the
+     * safe direction. One delete waits at a time: a second one makes the first real.
+     */
+    fun deleteEntryWithUndo(entryId: Long, date: LocalDate? = null) {
         _revealedEntryId.value = null
-        writes.launch(failedMessage = COPY_FAILED_MESSAGE) { addToBasket(entry) }
+        // Already waiting for its Undo, or already being deleted (a screen reader's action and a tap
+        // can both land before the row has left): the first call stands, a second does nothing
+        if (entryId in hiddenEntryIds.value) return
+        commitPendingDelete()
+        hiddenEntryIds.update { it + entryId }
+        if (date != null && date != _selectedDate.value) {
+            // A row of the day just left, tapped in the moment before the page showed the new day:
+            // a day change makes a delete real, so this one is real at once and no Undo is offered
+            // over another day
+            deleteNow(entryId)
+            return
+        }
+        _pendingDeleteId.value = entryId
+    }
+
+    /**
+     * Deletes every food of [meal] as [deleteEntryWithUndo] deletes one: the meal is empty at once,
+     * and one Undo brings all of it back. [date] is the day the meal was opened on.
+     */
+    fun deleteMealWithUndo(meal: Meal, date: LocalDate) {
+        _revealedEntryId.value = null
+        val entryIds = meal.entries.map { it.id }.filterNot { it in hiddenEntryIds.value }
+        if (entryIds.isEmpty()) return
+        commitPendingDelete()
+        hiddenEntryIds.update { it + entryIds }
+        // The day changed under the open card (midnight): real at once, with no Undo over another day
+        if (date != _selectedDate.value) {
+            deleteNow(entryIds)
+            return
+        }
+        pendingMealDelete = PendingMealDelete(meal.type, entryIds)
+        _pendingDeleteId.value = entryIds.first()
+    }
+
+    /** Undo: the entry [entryId] comes back as it was, and with it its meal when the meal was deleted, if still waiting. */
+    fun undoDelete(entryId: Long) {
+        val entryIds = takePendingDelete(entryId) ?: return
+        hiddenEntryIds.update { it - entryIds }
+    }
+
+    /** The entries whose delete waits under [entryId] (null: any), which then no longer waits; null when none does. */
+    private fun takePendingDelete(entryId: Long?): Set<Long>? {
+        val pending = _pendingDeleteId.value ?: return null
+        if (entryId != null && entryId != pending) return null
+        val entryIds = pendingMealDelete?.entryIds?.toSet() ?: setOf(pending)
+        pendingMealDelete = null
+        _pendingDeleteId.value = null
+        return entryIds
+    }
+
+    /**
+     * Really deletes the entry whose delete is waiting: its message left without Undo, a second
+     * entry was deleted, the day changed, Home was left or the app went to the background. With
+     * [entryId] it does so only when that entry is the one waiting. A delete that fails brings the
+     * row back and shows the write-failed message.
+     */
+    fun commitPendingDelete(entryId: Long? = null) {
+        takePendingDelete(entryId)?.let { deleteNow(it.toList()) }
+    }
+
+    private fun deleteNow(entryId: Long, onDeleted: () -> Unit = {}) = deleteNow(listOf(entryId), onDeleted)
+
+    private fun deleteNow(entryIds: List<Long>, onDeleted: () -> Unit = {}) {
+        runningDeletes.track(
+            writes.launch(
+                onSaved = {
+                    onDeleted()
+                    showOnceTheDiaryDroppedThem(entryIds.toSet())
+                },
+                onFailed = { hiddenEntryIds.update { it - entryIds.toSet() } }
+            ) {
+                // Started, it finishes even if this ViewModel is cleared meanwhile: the row is already gone for the user
+                withContext(NonCancellable) { deleteEntries(entryIds) }
+            }
+        )
+    }
+
+    /** One statement for a meal, so it goes whole or not at all. */
+    private suspend fun deleteEntries(entryIds: List<Long>) {
+        val only = entryIds.singleOrNull()
+        if (only != null) deleteDiaryEntryUseCase(only) else deleteDiaryEntryUseCase(entryIds)
+    }
+
+    /**
+     * The diary's flow answers a moment after a delete returns. A hidden row shown again before
+     * that would flash back, so it stays hidden until the diary's day no longer has it.
+     */
+    private fun showOnceTheDiaryDroppedThem(entryIds: Set<Long>) {
+        if (hiddenEntryIds.value.none { it in entryIds }) return
+        viewModelScope.launch {
+            withTimeoutOrNull(HIDDEN_AFTER_DELETE_MS) { diaryDay.first { day -> entryIds.none { day.summary.hasEntry(it) } } }
+            hiddenEntryIds.update { it - entryIds }
+        }
+    }
+
+    /**
+     * Home is gone for good with a delete still waiting: it is made real. Leaving Home and the
+     * app going to the background already did this, so it is the last line of defence.
+     * viewModelScope is cancelled by now, so the delete runs in a scope of its own; if the process
+     * ends first the entry stays in the diary.
+     */
+    override fun onCleared() {
+        val entryIds = takePendingDelete(null) ?: return
+        runningDeletes.track(
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+                try {
+                    deleteEntries(entryIds.toList())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("HomeViewModel", "The delete left waiting could not be made: ${e.message}", e)
+                }
+            }
+        )
+    }
+
+    /** Puts the food of [entry] in the basket, under its own day and meal. [onCopied] runs once it is in. */
+    fun copyEntry(entry: DiaryEntry, onCopied: () -> Unit = {}) {
+        _revealedEntryId.value = null
+        writes.launch(onSaved = onCopied, failedMessage = COPY_FAILED_MESSAGE) { addToBasket(entry) }
     }
 
     /**
      * Puts every food of [meal] in the basket, in the meal's order, under the day and meal it was
-     * logged in; the user picks where it goes and logs it from there.
+     * logged in; the user picks where it goes and logs it from there. [onCopied] runs once every
+     * food is in; an empty meal has nothing to copy.
      */
-    fun copyMeal(meal: Meal) {
+    fun copyMeal(meal: Meal, onCopied: () -> Unit = {}) {
+        if (meal.entries.isEmpty()) return
         _revealedEntryId.value = null
-        writes.launch(failedMessage = COPY_FAILED_MESSAGE) { meal.entries.forEach { addToBasket(it) } }
+        writes.launch(onSaved = onCopied, failedMessage = COPY_FAILED_MESSAGE) { meal.entries.forEach { addToBasket(it) } }
     }
 
     /** The meal to log to now, by this ViewModel's clock. */
     fun currentMeal(): MealType = mealForTime(LocalTime.now(clock))
 
-    /** The diary of any [date], for the "+" sheet's copy from yesterday. */
-    fun summaryFor(date: LocalDate): Flow<DailyNutritionSummary> = getDailyDiaryUseCase(date)
+    /** The diary of any [date], for the "+" sheet's copy from yesterday, without an entry whose delete is waiting. */
+    fun summaryFor(date: LocalDate): Flow<DailyNutritionSummary> =
+        getDailyDiaryUseCase(date).combine(hiddenEntryIds) { summary, hidden -> summaryWithoutEntries(summary, hidden) }
 
     /**
      * Puts the foods of [meal] on [date] in the basket, in the meal's order, already set to today
@@ -390,30 +707,29 @@ class HomeViewModel(
         _revealedEntryId.value = null
         writes.launch(onSaved = onDone, failedMessage = COPY_FAILED_MESSAGE) {
             val entries = getDailyDiaryUseCase(date).first().meals.firstOrNull { it.type == meal }?.entries.orEmpty()
+                // A food deleted on Home a moment ago is not copied, though its delete may still be waiting
+                .filterNot { it.id in hiddenEntryIds.value }
             val today = today()
             entries.forEach { addToBasket(it, date = today, mealType = toMeal) }
         }
     }
 
-    /** Moves every food of [meal] to [mealType] on [date]; what each food logged stays as it was. */
-    fun moveMeal(meal: Meal, date: LocalDate, mealType: MealType) {
+    /**
+     * Moves every food of [meal] to [mealType] on [date]; what each food logged stays as it was.
+     * [onMoved] runs once the move is saved.
+     */
+    fun moveMeal(meal: Meal, date: LocalDate, mealType: MealType, onMoved: () -> Unit = {}) {
         val move = moveDiaryEntriesUseCase ?: return
         val entryIds = meal.entries.map { it.id }
         if (entryIds.isEmpty()) return
         _revealedEntryId.value = null
-        writes.launch { move(entryIds, date, mealType) }
-    }
-
-    /** Deletes every food of [meal]. */
-    fun deleteMeal(meal: Meal) {
-        val entryIds = meal.entries.map { it.id }
-        if (entryIds.isEmpty()) return
-        _revealedEntryId.value = null
-        writes.launch { deleteDiaryEntryUseCase(entryIds) }
+        writes.launch(onSaved = onMoved) { move(entryIds, date, mealType) }
     }
 
     private suspend fun addToBasket(entry: DiaryEntry, date: LocalDate = entry.date, mealType: MealType = entry.mealType) {
         val fullFood = getFoodDetailsUseCase?.invoke(entry.food.id)
+            // With the typed grams Food Detail offers, so an entry logged by the gram stays one in the basket
+            ?.withTypedGrams()
             ?.takeIf { it.isSameFoodAs(entry.food) && it.canScale(it.resolveLoggedServing(entry.serving)) }
             ?: entry.food
         val matchedServing = fullFood.resolveLoggedServing(entry.serving)
@@ -422,12 +738,16 @@ class HomeViewModel(
             food = fullFood,
             serving = matchedServing,
             quantity = entry.quantity,
-            calculatedNutrition = entry.calculatedNutrition,
+            // A copy is a new entry: what an older version did not record is filled in, as Food Detail's Copy does
+            calculatedNutrition = nutritionFilledFrom(fullFood, entry.calculatedNutrition, matchedServing, entry.quantity),
             date = date,
             mealType = mealType
         )
     }
 }
+
+/** How long a deleted row stays hidden while the diary's flow has not answered: far longer than the flow takes. */
+private const val HIDDEN_AFTER_DELETE_MS = 2_000L
 
 /** "Today", "Yesterday" or the date, for Home's day row. */
 internal fun homeDayLabel(date: LocalDate, today: LocalDate): String = when (date) {
@@ -440,7 +760,7 @@ internal fun homeDayLabel(date: LocalDate, today: LocalDate): String = when (dat
 internal fun canMarkDayFinished(date: LocalDate, today: LocalDate): Boolean = !date.isAfter(today)
 
 /** Whole calories with a thousands separator, as "2,000". */
-internal fun formatKcal(value: Double): String = String.format(Locale.US, "%,d", value.roundToInt())
+internal fun formatKcal(value: Double): String = wholeNumber(value)
 
 @Composable
 fun HomeScreen(
@@ -456,27 +776,102 @@ fun HomeScreen(
     onScanLabel: () -> Unit = {},
     onOpenBasket: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
-    onLogWeight: (Long) -> Unit = {}
+    onLogWeight: (Long) -> Unit = {},
+    onOpenBackup: () -> Unit = {}
 ) {
-    val selectedDate by viewModel.selectedDate.collectAsState()
-    val summary by viewModel.dailySummary.collectAsState()
+    // Read before the first frame records what it draws
+    val returnsToItsDay = remember { homeReturnsToItsDay(viewModel.lastDrawnDay, viewModel.selectedDate.value) }
+    val shown = rememberHomeShown(viewModel)
+    val day = shown.day
+    val summary = day.summary
+    // Two dates, never more than two frames apart. The day picked is the ViewModel's: the header
+    // names it at once and every action on the page uses it. The list's day, selectedDate below, is
+    // the summary's own: the rows, the totals, the done control and its mark all belong to it, so
+    // they change in one step. A tap that would act on a list a frame behind is left alone or made
+    // safe where it is handled.
+    val pickedDate by viewModel.selectedDate.collectAsState()
+    val selectedDate = summary.date
+    val countKey = homeCountKey(day)
     val profile by viewModel.homeProfile.collectAsState()
     val revealedEntryId by viewModel.revealedEntryId.collectAsState()
-    val dayFinished by viewModel.isDayFinished.collectAsState()
+    val finishedDays by viewModel.finishedDays.collectAsState()
+    // The mark of the day the list shows; null until the marks have been read
+    val dayFinished = dayFinishedMark(selectedDate, finishedDays)
+    val showSetTarget = shown.setTargetCard == true
+    // The list's day and the day picked for the day swipe, which waits for the one to reach the
+    // other before it lets the panel go
+    val listDate by rememberUpdatedState(selectedDate)
+    val pickedNow by rememberUpdatedState(pickedDate)
+    val haptics = rememberMbHaptics()
+    val reducedMotion = rememberReducedMotion()
+    // What the list's rows carry this frame; with animations removed in the system, nothing
+    val rowMotion = mbRowMotionShown(shown.rows, reducedMotion)
+    val scope = rememberCoroutineScope()
+    // How far the calories panel has followed a sideways swipe, in pixels
+    val panelPull = remember { Animatable(0f) }
+    val messages = LocalMbMessages.current
+    // The two small moments of a day, each for its own event: a glow around the calorie bar (none with
+    // reduced motion), one vibration and one line
+    val glow = remember { MbGlow() }
+    // A day is marked done below its last meal, where the bar has often scrolled away: its row glows too
+    val doneGlow = remember { MbGlow() }
+    val stillScreen by rememberUpdatedState(reducedMotion)
+    // A day marked "Done logging" is felt once its mark is saved
+    LaunchedEffect(viewModel) {
+        viewModel.dayMarkedDone.collect {
+            haptics.confirm()
+            messages.show(DAY_DONE_MESSAGE)
+            if (!stillScreen) {
+                launch { glow.pulse() }
+                launch { doneGlow.pulse() }
+            }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.targetReached.collect {
+            // Once the bar has glided to its new place
+            if (!stillScreen) delay(MbMotion.RingMs.toLong())
+            haptics.confirm()
+            messages.show(ON_TARGET_MESSAGE)
+            if (!stillScreen) launch { glow.pulse() }
+        }
+    }
+    LaunchedEffect(viewModel, day) { viewModel.onDayShown(day) }
+
+    // "Entry deleted" with its Undo, and what makes a waiting delete real
+    HomeDeleteUndoMessage(viewModel)
+
+    // A copy, move or delete says what it did once it is saved, with the tick, as Food Detail's
+    // buttons do; a copy into the basket offers "View". The actions call this from their own "saved"
+    val announce: (HomeDone) -> Unit = { done ->
+        val actionLabel = homeDoneActionLabel(done)
+        messages.show(homeDoneMessage(done), actionLabel, if (actionLabel != null) onOpenBasket else null)
+        haptics.confirm()
+    }
 
     var selectedMealForInfo by remember { mutableStateOf<Meal?>(null) }
+    // The day of the meal whose card is open, kept from the tap: an empty meal has no entry to
+    // say which day it is, and it must never be given another day's name
+    var selectedMealDay by remember { mutableStateOf<LocalDate?>(null) }
     var showDailySummary by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val visibleMeals = MealConfiguration.getVisibleMeals(summary.meals)
     val dockInset = LocalDockInset.current
-    // The macro rings fill from empty when Home opens; a list item is rebuilt when it scrolls back
-    // into view, and the rings then start where they are
-    val ringsShown = remember { mutableStateOf(false) }
+    // The macro rings fill from empty when Home opens. They start where they are when a list item is
+    // rebuilt as it scrolls back into view, and when Home comes back to the day it drew last
+    val ringsShown = remember { mutableStateOf(returnsToItsDay) }
     val listState = rememberLazyListState()
+    // A food row left open closes when the page scrolls, as it does when another row opens
+    LaunchedEffect(listState, viewModel) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) viewModel.setRevealedEntry(null)
+        }
+    }
     val pageScrolled = remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // One traversal group, so a screen reader can be sent to the pinned basket button first (StickyBasketButton)
+    Box(modifier = modifier.fillMaxSize().semantics { isTraversalGroup = true }) {
         // A lazy list: only the rows on screen are built, so a full day opens as fast as an empty one
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -491,47 +886,101 @@ fun HomeScreen(
         ) {
             // The basket button is pinned over the page (below), so the header leaves its place free
             item(key = "header", contentType = "header") {
-                HomeHeader(firstName = profile.firstName, onOpenProfile = onOpenProfile)
+                HomeHeader(firstName = profile.firstName, onOpenProfile = onOpenProfile, modifier = homeRowMotion(rowMotion))
+            }
+
+            // Until a target is saved: where "2,000 kcal" comes from, and the way to set one's own
+            if (showSetTarget) {
+                item(key = "setTarget", contentType = "setTarget") {
+                    SetTargetCard(
+                        calorieGoal = summary.calorieGoal,
+                        onSetTarget = onOpenProfile,
+                        modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.sectionGap)
+                    )
+                }
+            }
+
+            // A month without a backup, or none at all: the way to make one
+            shown.backupReminder?.takeIf { it.shows }?.let { reminder ->
+                item(key = "backup", contentType = "backup") {
+                    BackupCard(
+                        lastBackup = reminder.lastBackup,
+                        today = viewModel.today(),
+                        onBackUp = onOpenBackup,
+                        onNotNow = viewModel::dismissBackupReminder,
+                        modifier = homeRowMotion(rowMotion).padding(top = AppSpacing.sectionGap)
+                    )
+                }
             }
 
             item(key = "calories", contentType = "calories") {
                 CaloriesPanel(
-                    summary = summary,
+                    day = day,
                     onDailySummary = { showDailySummary = true },
                     onSearch = onOpenSearch,
                     onScan = onScanLabel,
                     ringsFillIn = !ringsShown.value,
-                    modifier = Modifier
+                    glow = glow,
+                    modifier = homeRowMotion(rowMotion)
                         .padding(top = AppSpacing.sectionGap)
                         // A sideways swipe steps a day, as a swipe on the calendar steps a month
-                        .pointerInput(viewModel) {
+                        .pointerInput(viewModel, reducedMotion) {
                             val threshold = DaySwipeThreshold.toPx()
+                            val pullCap = DaySwipePullCap.toPx()
                             var dragX = 0f
+                            var settling: Job? = null
                             detectHorizontalDragGestures(
-                                onDragStart = { dragX = 0f },
-                                onDragCancel = { dragX = 0f },
+                                onDragStart = {
+                                    dragX = 0f
+                                    settling?.cancel()
+                                },
+                                onDragCancel = {
+                                    dragX = 0f
+                                    settling = scope.launch { panelPull.animateTo(0f, DaySwipeSettle) }
+                                },
                                 onDragEnd = {
-                                    when (daySwipeStep(dragX, threshold)) {
+                                    val step = daySwipeStep(dragX, threshold)
+                                    when (step) {
                                         1 -> viewModel.onNextDay()
                                         -1 -> viewModel.onPreviousDay()
                                     }
+                                    // The day stepped to is felt; a swipe too short to count is not
+                                    if (step != 0) haptics.tick()
                                     dragX = 0f
+                                    settling = scope.launch {
+                                        if (daySwipeHoldsPanel(step)) {
+                                            // Held where the swipe left it until the list shows the day stepped to
+                                            // (two frames at most; the limit is only a net under it)
+                                            withTimeoutOrNull(DAY_SWIPE_HOLD_LIMIT_MS) {
+                                                snapshotFlow { homeListIsCurrent(listDate, pickedNow) }.first { it }
+                                            }
+                                        }
+                                        panelPull.animateTo(0f, DaySwipeSettle)
+                                    }
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     dragX += dragAmount
                                     // Taken from the page once the swipe is clearly sideways
                                     if (abs(dragX) > 10f) change.consume()
+                                    // The panel follows the finger a little; with animations removed it stays put
+                                    if (!reducedMotion) {
+                                        val pull = daySwipePull(dragX, pullCap)
+                                        scope.launch { panelPull.snapTo(pull) }
+                                    }
                                 }
                             )
                         }
+                        // Moved by its layer, after the gesture is read, so the pull redraws the panel and lays out nothing
+                        .graphicsLayer { translationX = panelPull.value }
                 )
-                SideEffect { ringsShown.value = true }
+                // Once the first loaded day is drawn: until then the rings still have their fill from empty to play
+                SideEffect { if (day.loaded) ringsShown.value = true }
             }
 
             // The day on screen, between its arrows: its name opens the date picker, the arrows step a day
             item(key = "day", contentType = "day") {
                 Row(
-                    modifier = Modifier
+                    modifier = homeRowMotion(rowMotion)
                         .fillMaxWidth()
                         .padding(top = 14.dp)
                         .heightIn(min = 40.dp),
@@ -540,27 +989,44 @@ fun HomeScreen(
                     MbIconButton(
                         icon = Ph.CaretLeft.light,
                         contentDescription = "Previous day",
-                        onClick = { viewModel.onPreviousDay() },
+                        onClick = {
+                            viewModel.onPreviousDay()
+                            haptics.tick()
+                        },
                         size = 40.dp,
                         iconSize = 18.dp
                     )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = homeDayLabel(selectedDate, viewModel.today()),
-                            style = AppTypography.Header1,
-                            color = AppColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .mbClickable(pressedScale = 0.97f, onClickLabel = "Choose a day") { showDatePicker = true }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
+                    // The day picked, named at once on a tap or a swipe (so quick taps on the carets are
+                    // each answered); it comes in from the side its day is on. The list follows it
+                    AnimatedContent(
+                        targetState = pickedDate,
+                        modifier = Modifier.weight(1f),
+                        transitionSpec = {
+                            daySlide(daySlideSide(HomeCountKey(initialState, loaded = true), HomeCountKey(targetState, loaded = true), reducedMotion))
+                        },
+                        label = "dayName"
+                    ) { namedDate ->
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = homeDayLabel(namedDate, viewModel.today()),
+                                style = AppTypography.Header1,
+                                color = AppColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .mbClickable(pressedScale = 0.97f, onClickLabel = "Choose a day") { showDatePicker = true }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                     MbIconButton(
                         icon = Ph.CaretRight.light,
                         contentDescription = "Next day",
-                        onClick = { viewModel.onNextDay() },
+                        onClick = {
+                            viewModel.onNextDay()
+                            haptics.tick()
+                        },
                         size = 40.dp,
                         iconSize = 18.dp
                     )
@@ -573,25 +1039,48 @@ fun HomeScreen(
                     MealHeader(
                         meal = meal,
                         onAddFoodClick = { onNavigateToSearch(meal.type, viewModel.dateForNewLog()?.toEpochDay()) },
-                        onInfoClick = { selectedMealForInfo = meal },
-                        modifier = Modifier.padding(top = if (index == 0) 10.dp else 18.dp)
+                        onInfoClick = {
+                            // Nothing while the list is a frame behind the day picked: the card would
+                            // open the day before's meal under the new day's name
+                            if (homeListIsCurrent(selectedDate, pickedDate)) {
+                                selectedMealForInfo = meal
+                                selectedMealDay = selectedDate
+                            }
+                        },
+                        modifier = homeRowMotion(rowMotion).padding(top = if (index == 0) 10.dp else 18.dp),
+                        countKey = countKey
                     )
                 }
                 if (meal.entries.isEmpty()) {
-                    item(key = "empty-${meal.type}", contentType = "emptyMeal") { EmptyMealTile() }
+                    item(key = "empty-${meal.type}", contentType = "emptyMeal") {
+                        EmptyMealTile(
+                            mealName = mealLabel(meal.type),
+                            // The same search the meal's own "+" opens, for this meal and the day on screen
+                            onAddFoodClick = { onNavigateToSearch(meal.type, viewModel.dateForNewLog()?.toEpochDay()) },
+                            // The gap under the meal's name, as every food row has
+                            modifier = homeRowMotion(rowMotion).padding(top = 8.dp)
+                        )
+                    }
                 } else {
-                    itemsIndexed(meal.entries, key = { _, entry -> "entry-${entry.id}" }, contentType = { _, _ -> "entry" }) { position, entry ->
+                    itemsIndexed(meal.entries, key = { _, entry -> "entry-${entry.id}" }, contentType = { _, _ -> "entry" }) { _, entry ->
                         DashboardFoodItemRow(
                             entry = entry,
                             isRevealed = revealedEntryId == entry.id,
                             onRevealChange = { isRevealed -> viewModel.setRevealedEntry(if (isRevealed) entry.id else null) },
                             onClick = {
                                 viewModel.setRevealedEntry(null)
-                                onNavigateToDetail(entry.food.id, meal.type, selectedDate.toEpochDay(), entry.id)
+                                // The entry's own day: the food that was tapped is the one that opens
+                                onNavigateToDetail(entry.food.id, meal.type, entry.date.toEpochDay(), entry.id)
                             },
-                            onDelete = { viewModel.deleteEntry(entry.id) },
-                            onCopy = { viewModel.copyEntry(entry) },
-                            modifier = Modifier.padding(top = if (position == 0) 0.dp else 8.dp)
+                            onDelete = {
+                                // The row is gone for the user now, so the delete is felt now; it is
+                                // made real once its Undo can no longer be used
+                                haptics.confirm()
+                                viewModel.deleteEntryWithUndo(entry.id, entry.date)
+                            },
+                            onCopy = { viewModel.copyEntry(entry) { announce(HomeDone.EntryCopied) } },
+                            // Every row the same: a row that becomes first while it slides keeps its height
+                            modifier = homeRowMotion(rowMotion).padding(top = 8.dp)
                         )
                     }
                 }
@@ -602,8 +1091,11 @@ fun HomeScreen(
                 item(key = "finished", contentType = "finished") {
                     DoneLoggingControl(
                         finished = dayFinished,
-                        onToggle = { viewModel.onToggleDayFinished() },
-                        modifier = Modifier.padding(top = 18.dp)
+                        // The ViewModel marks the day picked. For the two frames a list can be behind
+                        // it, the control still shows the day before, and a tap then marks nothing.
+                        // Nor does a tap before the marks have been read
+                        onToggle = { if (homeListIsCurrent(selectedDate, pickedDate) && dayFinished != null) viewModel.onToggleDayFinished() },
+                        modifier = homeRowMotion(rowMotion).padding(top = 18.dp).mbGlow(doneGlow, color = AppColors.Primary, cornerRadius = 24.dp)
                     )
                 }
             }
@@ -611,23 +1103,29 @@ fun HomeScreen(
             // Water and weight: the tracker's icon, then its quick action
             item(key = "trackers", contentType = "trackers") {
                 Row(
-                    modifier = Modifier
+                    modifier = homeRowMotion(rowMotion)
                         .fillMaxWidth()
                         .padding(top = AppSpacing.sectionGap),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     WaterQuickCard(
                         unitSystem = profile.unitSystem,
-                        onOpenWater = { onNavigateToWater(selectedDate.toEpochDay()) },
-                        onQuickAdd = { onAdded -> viewModel.quickAddWater(onAdded) },
+                        onOpenWater = { onNavigateToWater(pickedDate.toEpochDay()) },
+                        onQuickAdd = { onAdded ->
+                            // Saved: the tick, then the card's "Added"
+                            viewModel.quickAddWater {
+                                haptics.confirm()
+                                onAdded()
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     TrackerCard(
                         icon = Ph.Scales,
                         iconDescription = "Weight tracker",
-                        onIconClick = { onNavigateToWeight(selectedDate.toEpochDay()) },
+                        onIconClick = { onNavigateToWeight(pickedDate.toEpochDay()) },
                         actionLabel = "Log weight",
-                        onAction = { onLogWeight(selectedDate.toEpochDay()) },
+                        onAction = { onLogWeight(pickedDate.toEpochDay()) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -649,20 +1147,20 @@ fun HomeScreen(
     selectedMealForInfo?.let { meal ->
         MealCardDialog(
             meal = meal,
-            day = meal.entries.firstOrNull()?.date ?: selectedDate,
+            day = selectedMealDay ?: selectedDate,
             today = viewModel.today(),
+            // The sheet slides away after an action and then calls this; the actions only start their work
             onDismiss = { selectedMealForInfo = null },
-            onCopy = {
-                selectedMealForInfo = null
-                viewModel.copyMeal(meal)
-            },
+            onCopy = { viewModel.copyMeal(meal) { announce(HomeDone.MealCopied(meal.type)) } },
             onMove = { date, mealType ->
-                selectedMealForInfo = null
-                viewModel.moveMeal(meal, date, mealType)
+                // The day the meal was on, as the card names it; today is read once the move is saved
+                val fromDay = selectedMealDay ?: selectedDate
+                viewModel.moveMeal(meal, date, mealType) { announce(HomeDone.MealMoved(meal.type, fromDay, mealType, date, viewModel.today())) }
             },
+            // Felt now, as a food's row is, and made real once its Undo can no longer be used
             onDelete = {
-                selectedMealForInfo = null
-                viewModel.deleteMeal(meal)
+                haptics.confirm()
+                viewModel.deleteMealWithUndo(meal, selectedMealDay ?: selectedDate)
             }
         )
     }
@@ -673,7 +1171,7 @@ fun HomeScreen(
 
     if (showDatePicker) {
         MbDatePickerDialog(
-            initialDate = selectedDate,
+            initialDate = pickedDate,
             onDateSelected = { viewModel.onSelectDate(it) },
             onDismiss = { showDatePicker = false }
         )
@@ -685,15 +1183,18 @@ fun HomeScreen(
  * check with "Day finished" and an Undo tap once marked.
  */
 @Composable
-private fun DoneLoggingControl(finished: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+private fun DoneLoggingControl(finished: Boolean?, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = Dimensions.MinTouchTarget),
+            // One height for all three states, so nothing below moves when the marks arrive
+            .heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (finished) {
+        if (finished == null) {
+            // The marks have not been read yet: its place is kept, and neither state is claimed
+        } else if (finished) {
             MbIcon(icon = Ph.CheckCircleFill, contentDescription = null, size = 16.dp, tint = AppColors.Accent)
             Text(
                 text = "Day finished",
@@ -710,10 +1211,13 @@ private fun DoneLoggingControl(finished: Boolean, onToggle: () -> Unit, modifier
                     .padding(horizontal = 12.dp, vertical = 14.dp)
             )
         } else {
+            val touch = rememberMbTouchArea()
             Row(
                 modifier = Modifier
-                    .height(40.dp)
+                    .then(touch.around)
                     .mbClickable(onClickLabel = "Mark this day as finished", onClick = onToggle)
+                    .then(touch.drawn)
+                    .heightIn(min = 40.dp)
                     .clip(AppShapes.PillButton)
                     .border(1.dp, AppColors.ChipBorder, AppShapes.PillButton)
                     .padding(horizontal = 15.dp),
@@ -721,7 +1225,7 @@ private fun DoneLoggingControl(finished: Boolean, onToggle: () -> Unit, modifier
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MbIcon(icon = Ph.CheckCircle.light, contentDescription = null, size = 16.dp, tint = AppColors.TextSecondary)
-                Text(text = "Done logging this day", style = AppTypography.Chip, color = AppColors.TextSecondary, maxLines = 1)
+                Text(text = "Done logging this day", style = AppTypography.Chip, color = AppColors.TextSecondary, maxLines = 2)
             }
         }
     }
@@ -729,9 +1233,9 @@ private fun DoneLoggingControl(finished: Boolean, onToggle: () -> Unit, modifier
 
 /** The avatar with the first name's initial, the greeting, and the basket. */
 @Composable
-private fun HomeHeader(firstName: String, onOpenProfile: () -> Unit) {
+private fun HomeHeader(firstName: String, onOpenProfile: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -761,6 +1265,15 @@ private val HeaderRowHeight = 48.dp
 /** How far a swipe on the calories panel must go to step a day: the calendar's month swipe distance. */
 private val DaySwipeThreshold = 48.dp
 
+/** The furthest the calories panel follows the finger during that swipe. */
+private val DaySwipePullCap = 32.dp
+
+/** The panel going back to its place once the finger lifts. */
+private val DaySwipeSettle = tween<Float>(MbMotion.SwipeMs, easing = MbMotion.Ease)
+
+/** The longest the panel is held after a swipe that stepped a day, should the list never show that day. */
+private const val DAY_SWIPE_HOLD_LIMIT_MS = 500L
+
 /**
  * A sideways swipe on the calories panel, as the calendar's month swipe: 1 shows the next day
  * (swiped left), -1 the day before (swiped right), 0 when it is too short to count.
@@ -784,7 +1297,17 @@ private fun StickyBasketButton(count: Int, lifted: () -> Boolean, onClick: () ->
         animationSpec = if (reducedMotion) snap() else tween(200, easing = MbMotion.Ease),
         label = "basketBacking"
     )
-    Box(modifier = modifier.height(HeaderRowHeight), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .height(HeaderRowHeight)
+            // Drawn after the list, so a screen reader would reach it only after the last meal: it is
+            // reached first instead, with the page's header
+            .semantics {
+                isTraversalGroup = true
+                traversalIndex = -1f
+            },
+        contentAlignment = Alignment.Center
+    ) {
         // Faded by its layer, so the fade redraws only this circle
         Box(
             modifier = Modifier
@@ -827,50 +1350,33 @@ private fun AvatarRing(firstName: String, onClick: () -> Unit) {
 
 /**
  * The calories panel: "eaten / target kcal", the calorie bar, the three macro rings, and the search
- * bar with the scan button. The corner button opens the daily summary.
+ * bar with the scan button. The corner button opens the daily summary. When the day changes, the
+ * day's own part (the totals, the bar and the rings) comes in from the side the new day is on; the
+ * search bar and the corner button stay where they are.
  */
 @Composable
 private fun CaloriesPanel(
-    summary: DailyNutritionSummary,
+    day: HomeDay,
     onDailySummary: () -> Unit,
     onSearch: () -> Unit,
     onScan: () -> Unit,
     modifier: Modifier = Modifier,
-    ringsFillIn: Boolean = true
+    ringsFillIn: Boolean = true,
+    glow: MbGlow? = null
 ) {
-    val (proteinTarget, carbTarget, fatTarget) = macroTargetGrams(summary)
+    val reducedMotion = rememberReducedMotion()
     MbPanel(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(end = 48.dp)) {
-                    Text(
-                        text = formatKcal(summary.totalCaloriesIntake),
-                        style = AppTypography.Hero,
-                        color = AppColors.TextPrimary,
-                        modifier = Modifier.alignByBaseline()
-                    )
-                    Text(
-                        text = "/ ${formatKcal(summary.calorieGoal)} kcal",
-                        style = AppTypography.HeroUnit,
-                        modifier = Modifier
-                            .alignByBaseline()
-                            .padding(start = 8.dp)
-                    )
-                }
-                CalorieBar(
-                    eaten = summary.totalCaloriesIntake,
-                    goal = summary.calorieGoal,
-                    modifier = Modifier.padding(top = 14.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MbMacroRing(label = "Protein", eatenGrams = summary.totalProteinGrams, targetGrams = proteinTarget, color = AppColors.MacroProtein, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
-                    MbMacroRing(label = "Carbs", eatenGrams = summary.totalCarbsGrams, targetGrams = carbTarget, color = AppColors.MacroCarbs, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
-                    MbMacroRing(label = "Fat", eatenGrams = summary.totalFatGrams, targetGrams = fatTarget, color = AppColors.MacroFat, modifier = Modifier.weight(1f), fillIn = ringsFillIn)
+                // Keyed on the summary's own date: the day slides only when the totals it shows are that day's
+                AnimatedContent(
+                    targetState = day,
+                    transitionSpec = { daySlide(daySlideSide(homeCountKey(initialState), homeCountKey(targetState), reducedMotion)) },
+                    contentKey = { it.summary.date },
+                    label = "caloriesDay"
+                ) { shownDay ->
+                    // Only this lambda's day is read inside, so a day on its way out keeps its own numbers
+                    CaloriesOfDay(day = shownDay, ringsFillIn = ringsFillIn, glow = glow)
                 }
                 MbSearchPill(
                     placeholder = "Search foods to log\u2026",
@@ -893,6 +1399,60 @@ private fun CaloriesPanel(
                 iconSize = 18.dp,
                 outlined = true
             )
+        }
+    }
+}
+
+/** One day's part of the calories panel: "eaten / target kcal", the calorie bar and the three macro rings. */
+@Composable
+private fun CaloriesOfDay(day: HomeDay, ringsFillIn: Boolean, glow: MbGlow? = null) {
+    val summary = day.summary
+    // The day and its loaded flag, read from the same state as the totals: a new day shows at once
+    val countKey = homeCountKey(day)
+    val (proteinTarget, carbTarget, fatTarget) = macroTargetGrams(summary)
+    // The number, the bar and the rings all take countKey: on another day, or once a day has loaded,
+    // all three start at their value; within a loaded day all three move together
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Read as one phrase, "776 of 2,000 kcal", from the day's totals and not from the number as it counts
+        Row(
+            modifier = Modifier
+                .padding(end = 48.dp)
+                .clearAndSetSemantics { contentDescription = caloriesHeroDescription(summary.totalCaloriesIntake, summary.calorieGoal) }
+        ) {
+            // Counts to a new total over the rings' 700 ms (the default), so it moves together with them
+            MbAnimatedNumber(
+                value = summary.totalCaloriesIntake,
+                style = AppTypography.Hero,
+                color = AppColors.TextPrimary,
+                modifier = Modifier.alignByBaseline(),
+                resetKey = countKey,
+                format = ::formatKcal
+            )
+            Text(
+                text = "/ ${formatKcal(summary.calorieGoal)} kcal",
+                style = AppTypography.HeroUnit,
+                modifier = Modifier
+                    .alignByBaseline()
+                    .padding(start = 8.dp)
+            )
+        }
+        CalorieBar(
+            eaten = summary.totalCaloriesIntake,
+            goal = summary.calorieGoal,
+            modifier = Modifier
+                .padding(top = 14.dp)
+                .then(if (glow != null) Modifier.mbGlow(glow, color = AppColors.Primary, cornerRadius = 6.dp) else Modifier),
+            resetKey = countKey
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MbMacroRing(label = "Protein", eatenGrams = summary.totalProteinGrams, targetGrams = proteinTarget, color = AppColors.MacroProtein, modifier = Modifier.weight(1f), fillIn = ringsFillIn, resetKey = countKey)
+            MbMacroRing(label = "Carbs", eatenGrams = summary.totalCarbsGrams, targetGrams = carbTarget, color = AppColors.MacroCarbs, modifier = Modifier.weight(1f), fillIn = ringsFillIn, resetKey = countKey)
+            MbMacroRing(label = "Fat", eatenGrams = summary.totalFatGrams, targetGrams = fatTarget, color = AppColors.MacroFat, modifier = Modifier.weight(1f), fillIn = ringsFillIn, resetKey = countKey)
         }
     }
 }
@@ -921,13 +1481,21 @@ internal fun calorieBarStops(over: Float): List<Pair<Float, Color>> = when {
     else -> AppBrushes.BrandGradientStops.map { (at, _) -> at to lerp(AppColors.Warning, AppColors.ProgressOver, over * 2 - 1) }
 }
 
-/** The 6 dp calorie bar in the brand gradient, turning amber then red step by step past the target: 10 kcal over is a touch. */
+/**
+ * The 6 dp calorie bar in the brand gradient, turning amber then red step by step past the target: 10 kcal over is a touch.
+ * Its fill glides to a new value as the rings do. When [resetKey] changes (another day, or the first
+ * day to load) and while the day is over its target, the fill shows at once.
+ */
 @Composable
-private fun CalorieBar(eaten: Double, goal: Double, modifier: Modifier = Modifier) {
-    val fraction = calorieBarFill(eaten, goal)
+private fun CalorieBar(eaten: Double, goal: Double, modifier: Modifier = Modifier, resetKey: Any? = null) {
     val stops = calorieBarStops(calorieOverShare(eaten, goal))
     val brush = remember(stops) { Brush.horizontalGradient(*stops.toTypedArray()) }
     val shape = RoundedCornerShape(6.dp)
+    val fill = rememberGlidingFill(
+        target = calorieBarFill(eaten, goal),
+        resetKey = resetKey,
+        atOnce = calorieBarShowsAtOnce(eaten, goal)
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -935,30 +1503,32 @@ private fun CalorieBar(eaten: Double, goal: Double, modifier: Modifier = Modifie
             .clip(shape)
             .background(AppColors.BarTrack)
     ) {
-        if (fraction > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(fraction)
-                    .fillMaxHeight()
-                    .clip(shape)
-                    .background(brush)
-            )
-        }
+        // Always there, as wide as the fill has got to: an emptied day's fill glides away too
+        Box(
+            modifier = Modifier
+                .fractionOfWidth(fill)
+                .fillMaxHeight()
+                .clip(shape)
+                .background(brush)
+        )
     }
 }
 
-/** How far a food row must be swiped for letting go to open it. */
-private const val SWIPE_OPEN_FRACTION = 0.4f
-
 /** A meal's name, its add and info buttons, and its total. */
 @Composable
-private fun MealHeader(meal: Meal, onAddFoodClick: () -> Unit, onInfoClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun MealHeader(
+    meal: Meal,
+    onAddFoodClick: () -> Unit,
+    onInfoClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    countKey: Any? = null
+) {
     val name = mealLabel(meal.type)
     Row(
+        // No gap under it: what follows (a food row or the empty tile) brings its own 8 dp
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .padding(bottom = 8.dp),
+            .heightIn(min = 40.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(text = name, style = AppTypography.Header2, color = AppColors.TextPrimary)
@@ -971,7 +1541,14 @@ private fun MealHeader(meal: Meal, onAddFoodClick: () -> Unit, onInfoClick: () -
             size = 40.dp,
             iconSize = 19.dp
         )
-        Text(text = "${meal.totalCalories.roundToInt()}", style = AppTypography.Body1, color = AppColors.TextPrimary)
+        // Counts to the meal's new total; another day's total shows at once
+        MbAnimatedNumber(
+            value = meal.totalCalories,
+            style = AppTypography.Body1,
+            color = AppColors.TextPrimary,
+            resetKey = countKey,
+            format = ::formatKcal
+        )
         Text(text = " kcal", style = AppTypography.Caption, color = AppColors.TextMuted)
     }
 }
@@ -979,11 +1556,14 @@ private fun MealHeader(meal: Meal, onAddFoodClick: () -> Unit, onInfoClick: () -
 /** The small filled "+" after a meal's name. */
 @Composable
 private fun AddToMealButton(onClick: () -> Unit, contentDescription: String) {
+    val touch = rememberMbTouchArea()
     Box(
         modifier = Modifier
             .size(40.dp)
+            .then(touch.around)
             .mbClickable(pressedScale = 0.92f, onClick = onClick)
-            .semantics { this.contentDescription = contentDescription },
+            .semantics { this.contentDescription = contentDescription }
+            .then(touch.drawn),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -999,23 +1579,27 @@ private fun AddToMealButton(onClick: () -> Unit, contentDescription: String) {
     }
 }
 
-/** A meal with nothing logged: a dashed outline. */
+/** A meal with nothing logged: a dashed outline. A tap on it adds a food to the meal, as the "+" beside the meal's name does. */
 @Composable
-private fun EmptyMealTile() {
+private fun EmptyMealTile(mealName: String, onAddFoodClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            // The visible words are read, then what a tap does: "No foods logged yet. Double-tap to add food to Breakfast"
+            .mbClickable(pressedScale = 0.98f, onClickLabel = "add food to $mealName", onClick = onAddFoodClick)
             .drawBehind {
                 val stroke = 1.dp.toPx()
                 drawRoundRect(
                     color = Color(0x1AFFFFFF),
                     topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
                     size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = CornerRadius(16.dp.toPx()),
+                    cornerRadius = CornerRadius(AppShapes.RowRadius.toPx()),
                     style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
                 )
             }
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.CenterStart
     ) {
         Text(
             text = "No foods logged yet.",
@@ -1025,6 +1609,11 @@ private fun EmptyMealTile() {
     }
 }
 
+/**
+ * A logged food on Home, on the shared swipe row: dragging or flicking it left uncovers Delete and
+ * Copy. A tap on a row that is open closes it; a tap on one that is shut, or within its last few
+ * dp of sliding shut, opens the food. A screen reader finds Copy and Delete in the row's actions.
+ */
 @Composable
 fun DashboardFoodItemRow(
     entry: DiaryEntry,
@@ -1035,136 +1624,58 @@ fun DashboardFoodItemRow(
     onCopy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current
-    val actionWidth = 140.dp
-    val actionWidthPx = with(density) { actionWidth.toPx() }
-    val offsetX = remember(entry.id) { Animatable(if (isRevealed) -actionWidthPx else 0f) }
-    val coroutineScope = rememberCoroutineScope()
-    val snapSpec = tween<Float>(durationMillis = MbMotion.SwipeMs, easing = MbMotion.Ease)
-    val isOpen by remember { derivedStateOf { offsetX.value < 0f } }
     val rowInteraction = remember { MutableInteractionSource() }
     val rowPressed by rowInteraction.collectIsPressedAsState()
-    val haptics = rememberMbHaptics()
-    // Whether letting go now would open the row, so the tick plays once as a swipe reaches that point
-    var swipePastOpen by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isRevealed) {
-        val target = if (isRevealed) -actionWidthPx else 0f
-        if (kotlin.math.abs(offsetX.value - target) > 0.5f) {
-            offsetX.animateTo(target, animationSpec = snapSpec)
-        }
+    // "Rice, 2 bowl, 450 kcal": the row is read as this one phrase
+    val description = remember(entry) { diaryEntryRowDescription(entry) }
+    // What Delete and Copy do, for the buttons behind the row and for a screen reader's actions menu alike
+    val delete = {
+        onRevealChange(false)
+        onDelete()
+    }
+    val copy = {
+        onRevealChange(false)
+        onCopy()
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-    ) {
-        // Delete and Copy under the row, shown only while it is open or being swiped. They take the
-        // row's own size, so the row is measured once (no intrinsic pass)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = if (offsetX.value < 0f) 1f else 0f }
-        ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(actionWidth)
-                .fillMaxHeight(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(AppColors.DangerFill)
-                    .clickable {
-                        coroutineScope.launch {
-                            offsetX.snapTo(0f)
-                            onRevealChange(false)
-                            onDelete()
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = "Delete", style = AppTypography.Body1.copy(fontSize = 13.5.sp), color = AppColors.OnCopy)
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(AppColors.CopyFill)
-                    .clickable {
-                        coroutineScope.launch {
-                            offsetX.animateTo(0f, animationSpec = tween(150))
-                            onRevealChange(false)
-                            onCopy()
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = "Copy", style = AppTypography.Body1.copy(fontSize = 13.5.sp), color = AppColors.OnCopy)
-            }
-        }
-        }
-
-        // The food: an opaque row that slides left over its actions
-        val rowShape = if (isOpen) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(16.dp)
+    MbSwipeRow(
+        revealed = isRevealed,
+        onRevealChange = onRevealChange,
+        actionsWidth = 140.dp,
+        actions = {
+            MbSwipeAction(text = "Delete", fill = AppColors.DangerFill, onClick = delete)
+            MbSwipeAction(text = "Copy", fill = AppColors.CopyFill, onClick = copy)
+        },
+        modifier = modifier,
+        accessibilityActions = listOf(MbSwipeRowAction("Copy", copy), MbSwipeRowAction("Delete", delete))
+    ) { isOpen, close ->
+        // The food: an opaque row that slides left over its actions, its right corners squared against
+        // them for as long as it is off its place at all
+        val rowShape = if (isMoved) AppShapes.RowOverActions else AppShapes.Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                 .defaultMinSize(minHeight = 58.dp)
                 .clip(rowShape)
                 .background(if (rowPressed) Color(0xFF0E140F) else AppColors.RowTile)
                 .border(1.dp, AppColors.Edge, rowShape)
-                .pointerInput(entry.id) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { swipePastOpen = offsetX.value < -actionWidthPx * SWIPE_OPEN_FRACTION },
-                        onDragEnd = {
-                            coroutineScope.launch {
-                                if (offsetX.value < -actionWidthPx * SWIPE_OPEN_FRACTION) {
-                                    offsetX.animateTo(-actionWidthPx, animationSpec = snapSpec)
-                                    onRevealChange(true)
-                                } else {
-                                    offsetX.animateTo(0f, animationSpec = snapSpec)
-                                    onRevealChange(false)
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            coroutineScope.launch {
-                                offsetX.animateTo(if (isRevealed) -actionWidthPx else 0f, animationSpec = snapSpec)
-                            }
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            coroutineScope.launch {
-                                val newOffset = (offsetX.value + dragAmount).coerceIn(-actionWidthPx, 0f)
-                                offsetX.snapTo(newOffset)
-                                val pastOpen = newOffset < -actionWidthPx * SWIPE_OPEN_FRACTION
-                                if (pastOpen && !swipePastOpen) haptics.reachedOpen()
-                                swipePastOpen = pastOpen
-                            }
-                        }
-                    )
+                .clickable(interactionSource = rowInteraction, indication = null, onClickLabel = "Edit") {
+                    if (isOpen) close() else onClick()
                 }
-                .clickable(interactionSource = rowInteraction, indication = null) {
-                    if (isRevealed || offsetX.value < -10f) {
-                        coroutineScope.launch {
-                            offsetX.animateTo(0f, animationSpec = snapSpec)
-                            onRevealChange(false)
-                        }
-                    } else {
-                        onClick()
-                    }
-                }
+                .swipeRowActions()
+                // The texts below are cleared, so this is all a screen reader says, with Copy and Delete in its actions
+                .semantics { contentDescription = description }
                 .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MbIconCircle(icon = Ph.BowlFood.light, size = 34.dp, iconSize = 17.dp)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clearAndSetSemantics { },
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = entry.food.name,
                     style = AppTypography.Header3,
@@ -1181,9 +1692,10 @@ fun DashboardFoodItemRow(
                 )
             }
             Text(
-                text = "${entry.calculatedNutrition.calories.roundToInt()}",
+                text = wholeNumber(entry.calculatedNutrition.calories),
                 style = AppTypography.Body1,
-                color = AppColors.TextPrimary
+                color = AppColors.TextPrimary,
+                modifier = Modifier.clearAndSetSemantics { }
             )
             MbIcon(icon = Ph.CaretRight.light, contentDescription = null, size = 15.dp, tint = AppColors.TextMuted)
         }
@@ -1192,14 +1704,15 @@ fun DashboardFoodItemRow(
 
 /** A compact tracker card: the tracker's icon, then a chip-style quick action filling the rest. */
 @Composable
-private fun TrackerCard(
+internal fun TrackerCard(
     icon: Ph,
     iconDescription: String,
     onIconClick: () -> Unit,
     actionLabel: String,
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
-    actionDescription: String? = null
+    actionDescription: String? = null,
+    actionLiveRegion: Boolean = false
 ) {
     MbPanel(modifier = modifier, contentPadding = PaddingValues(7.dp)) {
         Row(
@@ -1218,22 +1731,37 @@ private fun TrackerCard(
             ) {
                 MbIcon(icon = icon.light, contentDescription = null, size = 20.dp, tint = AppColors.IconCircleInk)
             }
+            val touch = rememberMbTouchArea()
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .then(touch.around)
                     .mbClickable(pressedScale = 0.95f, onClick = onAction)
-                    .then(if (actionDescription != null) Modifier.semantics { contentDescription = actionDescription } else Modifier)
-                    .clip(CircleShape)
-                    .border(1.dp, Color(0x735BD86A), CircleShape)
-                    .padding(horizontal = 10.dp),
+                    .then(
+                        if (actionDescription != null) {
+                            Modifier.semantics {
+                                contentDescription = actionDescription
+                                // Only while it says what was just done, so going back to what a tap does is not read out
+                                if (actionLiveRegion) liveRegion = LiveRegionMode.Polite
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .then(touch.drawn)
+                    .heightIn(min = 36.dp)
+                    // Half of 36 dp: a pill, and with large text a box whose corners stay off its two lines
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, Color(0x735BD86A), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = actionLabel,
                     style = AppTypography.Chip.copy(fontSize = 13.sp),
                     color = Color(0xFFB9F3C0),
-                    maxLines = 1
+                    textAlign = TextAlign.Center,
+                    maxLines = 2
                 )
             }
         }
@@ -1266,7 +1794,9 @@ private fun WaterQuickCard(
         actionLabel = if (justAdded) "Added" else "+$amount",
         onAction = { onQuickAdd { justAdded = true } },
         modifier = modifier,
-        actionDescription = "Add $amount of water"
+        // Follows the label: "Added 250 mL" is read out once, while the card says "Added"
+        actionDescription = waterQuickAddDescription(amount, justAdded),
+        actionLiveRegion = justAdded
     )
 }
 
@@ -1276,7 +1806,7 @@ private fun WaterQuickCard(
 private fun DailySummarySheet(summary: DailyNutritionSummary, onDismiss: () -> Unit) {
     MbSheet(onDismiss = onDismiss, title = "Daily nutrition") {
         Text(
-            text = "Intake: ${summary.totalCaloriesIntake.roundToInt()} / ${summary.calorieGoal.roundToInt()} kcal",
+            text = "Intake: ${formatKcal(summary.totalCaloriesIntake)} / ${formatKcal(summary.calorieGoal)} kcal",
             style = AppTypography.Header3,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
         )
@@ -1285,19 +1815,37 @@ private fun DailySummarySheet(summary: DailyNutritionSummary, onDismiss: () -> U
         SummaryMacroLine(label = "Fat", grams = summary.totalFatGrams, color = AppColors.MacroFat)
         HorizontalDivider(color = AppColors.Divider, thickness = 1.dp, modifier = Modifier.padding(vertical = 10.dp))
         Text(
-            text = "Dietary Fiber: ${formatOptionalTotal(summary.totalFiberGrams, "g")}",
+            text = "Dietary fiber: ${formatOptionalTotal(summary.totalFiberGrams, "g")}",
             style = AppTypography.Body2,
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(vertical = 2.dp)
         )
         Text(
-            text = "Total Sugars: ${formatOptionalTotal(summary.totalSugarGrams, "g")}",
+            text = "Total sugars: ${formatOptionalTotal(summary.totalSugarGrams, "g")}",
             style = AppTypography.Body2,
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(vertical = 2.dp)
         )
         Text(
             text = "Sodium: ${formatOptionalTotal(summary.totalSodiumMg, "mg")}",
+            style = AppTypography.Body2,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
+        Text(
+            text = "Potassium: ${formatOptionalTotal(summary.totalPotassiumMg, "mg")}",
+            style = AppTypography.Body2,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
+        Text(
+            text = "Calcium: ${formatOptionalTotal(summary.totalCalciumMg, "mg")}",
+            style = AppTypography.Body2,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
+        Text(
+            text = "Iron: ${formatOptionalTotal(summary.totalIronMg, "mg")}",
             style = AppTypography.Body2,
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(vertical = 2.dp)

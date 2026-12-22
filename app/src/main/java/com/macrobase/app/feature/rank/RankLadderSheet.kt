@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.rank
 
+import com.macrobase.app.core.util.AppDates
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +56,7 @@ internal fun rankResetText(nextReset: LocalDate?, today: LocalDate): String {
         return "Your rank starts again from Fat Bear one year after the first day you log food, and every year after that."
     }
     val daysLeft = ChronoUnit.DAYS.between(today, nextReset)
-    val date = nextReset.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US))
+    val date = AppDates.dayWithYear(nextReset)
     // A profile from before midnight can still be on screen on the reset day
     val left = when {
         daysLeft <= 0L -> "Resets today"

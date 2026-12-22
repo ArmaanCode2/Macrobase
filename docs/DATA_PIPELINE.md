@@ -102,7 +102,7 @@ Adding a new food provider adheres to the identical downstream pipeline (Open Fo
                     ▼                                 ▼
 +───────────────────────────────────────+ +───────────────────────────────+
 |           BasketScreen                | |       DiaryRepository         |
-|   - Staging in InMemoryBasketRepo     | |   - updateDiaryEntryUseCase() |
+|   - Staging in the saved basket       | |   - updateDiaryEntryUseCase() |
 |   - Bulk edit: meal type, date, qty   | |   - Direct Room UPDATE        |
 |   - Review total macros & calories    | +───────────────────────────────+
 +───────────────────┬───────────────────+
@@ -112,7 +112,7 @@ Adding a new food provider adheres to the identical downstream pipeline (Open Fo
 |          CommitBasketUseCase          |
 |   - Converts BasketItems -> Entries   |
 |   - Transactional Room batch INSERT   |
-|   - Clears InMemoryBasketRepository   |
+|   - Clears the basket                 |
 +───────────────────┬───────────────────+
                     │
                     ▼
@@ -131,7 +131,7 @@ Adding a new food provider adheres to the identical downstream pipeline (Open Fo
 ### 4.1. New Food Logging Mode vs. Diary Entry Edit Mode
 - **New Food Logging Mode**:
   - Activated when opening a food from Search, Recents, Favorites, Scanner, or Custom Foods (`entryId == null`).
-  - The item CANNOT be committed directly to Room from `FoodDetailScreen`. Instead, tapping "Add to Basket" routes into `InMemoryBasketRepository`.
+  - The item CANNOT be committed directly to Room from `FoodDetailScreen`. Instead, tapping "Add to Basket" routes into `PersistentBasketRepository`.
   - The user can queue multiple foods, modify their portion quantities, align their meal slots or dates, and review aggregated nutrition before atomic commit via `CommitBasketUseCase`.
 - **Diary Entry Edit Mode**:
   - Activated when tapping an existing logged meal row on the Home Dashboard (`entryId > 0`).

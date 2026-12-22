@@ -6,9 +6,9 @@ The Centralized Food Basket is a crucial architectural component introduced to e
 **Core Rule**: Adding food to the diary MUST pass through the Basket. The diary database (`DiaryEntryEntity`) is modified ONLY when the user presses the final "Log Food / Submit Basket" button. Direct logging from Food Detail, Search, Recipes, or Custom Foods is forbidden.
 
 ## Basket Lifetime & Scope
-- **State Medium**: In-memory `StateFlow` held within a Hilt/Koin Singleton (`InMemoryBasketRepository`).
-- **Survives**: Navigation events, recomposition, configuration changes (device rotation).
-- **Cleared**: On explicit submission (successful transaction commit to `DiaryRepository`), explicit cancellation, or application process death. It does not survive application restart, ensuring stale partial logs do not persist indefinitely.
+- **State Medium**: a `StateFlow` in a Koin singleton (`PersistentBasketRepository`), written to a file on every change (BUG-015). Tests use `InMemoryBasketRepository`.
+- **Survives**: Navigation events, recomposition, configuration changes (device rotation), and the app being closed or killed.
+- **Cleared**: On explicit submission (successful transaction commit to `DiaryRepository`), on "Clear", and by a restore that replaces this phone's data.
 
 ## BasketItem Model
 The `BasketItem` acts as a snapshot of the food precisely at the moment the user confirms portion and quantity.
@@ -62,5 +62,5 @@ Recipes are treated as composite entities but are logged as a single atomic `Bas
 ```
 
 ### New Food Logging vs. Diary Entry Edit Mode
-- **New Food Logging Mode**: Food selected from search, catalog, or scanner has `entryId == null`. Tapping "Add to Basket" stages the item in `InMemoryBasketRepository`. The item can be bulk-edited or cancelled before atomic commit.
+- **New Food Logging Mode**: Food selected from search, catalog, or scanner has `entryId == null`. Tapping "Add to Basket" stages the item in `PersistentBasketRepository`. The item can be bulk-edited or cancelled before atomic commit.
 - **Diary Entry Edit Mode**: Existing diary entry clicked from the home dashboard has `entryId > 0`. Bypasses the basket completely and updates the existing entry directly in `DiaryRepositoryImpl`.
