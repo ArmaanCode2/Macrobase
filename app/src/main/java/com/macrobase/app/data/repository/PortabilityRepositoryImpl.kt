@@ -534,6 +534,9 @@ class PortabilityRepositoryImpl(
             throw e
         } catch (e: Exception) {
             android.util.Log.w("PortabilityRepository", "The moments after a restore were not kept quiet: ${e.message}")
+        } catch (e: OutOfMemoryError) {
+            // The records are already committed, so this must not be reported as a failed restore
+            android.util.Log.w("PortabilityRepository", "No memory left to keep the moments after a restore quiet")
         }
     }
 

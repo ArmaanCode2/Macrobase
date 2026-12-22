@@ -178,6 +178,34 @@ class AppShortcutTests {
         assertEquals("41", nav.currentBackStackEntry!!.arguments!!.getString("entryId"))
     }
 
+    // Back tapped while the basket is being logged: it closes the Basket, and the save that ends after it nothing more
+    @Test
+    fun aBasketClosedBeforeItsSaveEndsClosesNothingElse() {
+        val nav = navController()
+        nav.navigate(Screen.FoodDetail.createRoute(foodId = 7L, entryId = 41L))
+        nav.currentBackStackEntry!!.savedStateHandle[FORM_HOLDS_INPUT] = true
+        nav.openBasket()
+        val basket = nav.currentBackStackEntry!!
+        nav.popBackStack()
+        nav.returnFromLoggedBasket(basket)
+        assertEquals(listOf(Screen.Home.route, Screen.FoodDetail.route), nav.routes())
+
+        // Still open, also under a food's page opened from it, it goes Home, or here to the entry
+        nav.openBasket()
+        val open = nav.currentBackStackEntry!!
+        nav.navigate(Screen.FoodDetail.createRoute(foodId = 9L, basketItemId = "b1"))
+        nav.returnFromLoggedBasket(open)
+        assertEquals(listOf(Screen.Home.route, Screen.FoodDetail.route), nav.routes())
+        assertEquals("41", nav.currentBackStackEntry!!.arguments!!.getString("entryId"))
+    }
+
+    @Test
+    fun theBasketRowRefillsItsFieldForAnotherServingToo() {
+        val row = listOf(java.io.File("src/main/java/com/macrobase/app/feature/basket/BasketScreen.kt"), java.io.File("app/src/main/java/com/macrobase/app/feature/basket/BasketScreen.kt"))
+            .first { it.isFile }.readText()
+        assertTrue(row.contains("LaunchedEffect(item.quantity, item.serving) {"))
+    }
+
     // Copy > View > Log: the page is the copy's by then, and the copy is logged. Its route still names the entry
     @Test
     fun loggingAnEntrysCopyGoesHomeAndNotToItsOldPage() {

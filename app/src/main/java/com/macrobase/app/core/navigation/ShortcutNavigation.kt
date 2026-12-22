@@ -63,3 +63,11 @@ fun NavHostController.returnFromLogging(): Boolean {
     while (currentBackStackEntry?.id != form.id) if (!popBackStack()) return false
     return true
 }
+
+/**
+ * [returnFromLogging] once the Basket on [basket] is logged. Nothing when Back has closed it before
+ * the save ended: the screen it went back to, such as an entry being edited, must not be left too.
+ */
+internal fun NavHostController.returnFromLoggedBasket(basket: NavBackStackEntry) {
+    if (currentBackStack.value.any { it.id == basket.id }) returnFromLogging()
+}

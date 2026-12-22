@@ -655,7 +655,7 @@ fun NavGraph(
                 // On the day it logged to, so the foods just logged are on the page the message is over
                 onNavigateToDashboard = { day ->
                     day?.let(homeViewModel::onSelectDate)
-                    navController.returnFromLogging()
+                    navController.returnFromLoggedBasket(backStackEntry)
                 },
                 onEditItem = { basketItemId, foodId ->
                     navController.navigate(Screen.FoodDetail.createRoute(foodId = foodId, basketItemId = basketItemId))

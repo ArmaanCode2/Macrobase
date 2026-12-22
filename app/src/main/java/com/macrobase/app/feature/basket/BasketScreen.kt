@@ -402,7 +402,8 @@ fun BasketItemRow(
     var quantityInputText by remember(item.id) { mutableStateOf(formatQuantityForInput(item.quantity)) }
     // A recreated field shows the stored amount, so an error for text typed earlier no longer applies
     LaunchedEffect(item.id) { onQuantityTextReset() }
-    LaunchedEffect(item.quantity) {
+    // Another serving too: its amount can be the one stored already, over a field left empty
+    LaunchedEffect(item.quantity, item.serving) {
         if (parseQuantityInput(quantityInputText) != item.quantity) {
             quantityInputText = formatQuantityForInput(item.quantity)
             onQuantityTextReset()

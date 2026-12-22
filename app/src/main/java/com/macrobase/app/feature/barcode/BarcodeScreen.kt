@@ -89,7 +89,7 @@ fun BarcodeScreen(
     var hasPermission by remember { mutableStateOf(cameraAllowed()) }
     var denied by rememberSaveable { mutableStateOf(false) }
     var cameraFailed by remember { mutableStateOf(false) }
-    var torchOn by rememberSaveable { mutableStateOf(false) }
+    var torchOn by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
         if (!granted) denied = true

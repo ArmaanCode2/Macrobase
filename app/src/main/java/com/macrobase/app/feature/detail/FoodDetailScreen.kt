@@ -469,7 +469,7 @@ class FoodDetailViewModel(
             val initialQty = basketItem?.quantity ?: lastPortion?.quantity ?: 1.0
             amountIsRemembered = basketItem == null && lastPortion != null
             
-            loggedBasis = basketItem?.let { LoggedBasis(it.serving, it.quantity, it.calculatedNutrition) }
+            loggedBasis = basketItem?.let { LoggedBasis(defaultServing, it.quantity, it.calculatedNutrition) }
             val calculated = nutritionFor(item, defaultServing, initialQty)
             val split = MacroCalorieSplit.fromNutrition(calculated)
             
