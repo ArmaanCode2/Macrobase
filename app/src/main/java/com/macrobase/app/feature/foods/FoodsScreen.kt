@@ -17,6 +17,9 @@ import com.macrobase.app.core.navigation.DeclareDockViews
 const val RECIPE_LOG_MEAL_KEY = "recipe_log_meal"
 const val RECIPE_LOG_DAY_KEY = "recipe_log_day"
 
+/** The recipe whose log sheet opens with the screen, in the entry's saved state: a usual tapped in Search. */
+const val RECIPE_LOG_ID_KEY = "recipe_log_id"
+
 const val FOODS_VIEW_KEY = "foods_view"
 const val FOODS_VIEW_CUSTOM = 0
 const val FOODS_VIEW_RECIPES = 1

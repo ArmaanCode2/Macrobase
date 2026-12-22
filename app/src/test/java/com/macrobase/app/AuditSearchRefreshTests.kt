@@ -39,7 +39,6 @@ class SearchRefreshTests {
         override suspend fun getFoodByBarcode(barcode: String): Food? = null
         override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
         override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-        override suspend fun getFavoriteFoods() = emptyList<Food>()
         override fun observeCustomFoods() = custom
         override suspend fun getCustomFoods() = custom.value
         override suspend fun saveCustomFood(food: CustomFood) = 0L

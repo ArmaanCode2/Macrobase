@@ -150,10 +150,6 @@ class FoodRepositoryImpl(
         return recents
     }
 
-    override suspend fun getFavoriteFoods(): List<Food> {
-        return emptyList()
-    }
-
     override fun observeCustomFoods(): Flow<List<Food>> {
         return customFoodDao.observeAllCustomFoods().map { list ->
             list.map { it.toDomainFood() }

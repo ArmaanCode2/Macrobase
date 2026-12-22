@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import com.macrobase.app.feature.foods.RECIPE_LOG_ID_KEY
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.NavGraphBuilder
@@ -255,7 +256,16 @@ fun NavGraph(
                 },
                 onNavigateBack = { navController.popIfCurrent(backStackEntry) },
                 basketCount = basketItems.size,
-                onOpenBasket = { navController.openBasket() }
+                onOpenBasket = { navController.openBasket() },
+                // A usual that is a recipe: the recipes screen, with that recipe's log sheet open for this meal and day
+                onRecipeClick = { recipeId, targetMealType, dateEp ->
+                    navController.navigate(Screen.Recipes.route) { launchSingleTop = true }
+                    navController.currentBackStackEntry?.savedStateHandle?.let { saved ->
+                        saved[RECIPE_LOG_MEAL_KEY] = targetMealType.name
+                        saved[RECIPE_LOG_DAY_KEY] = dateEp
+                        saved[RECIPE_LOG_ID_KEY] = recipeId
+                    }
+                }
             )
         }
 
@@ -593,6 +603,7 @@ private fun FoodsDestination(
     val selectedView by backStackEntry.savedStateHandle.getStateFlow(FOODS_VIEW_KEY, initialView).collectAsState()
     val recipeLogMeal by backStackEntry.savedStateHandle.getStateFlow<String?>(RECIPE_LOG_MEAL_KEY, null).collectAsState()
     val recipeLogDay by backStackEntry.savedStateHandle.getStateFlow<Long?>(RECIPE_LOG_DAY_KEY, null).collectAsState()
+    val recipeLogId by backStackEntry.savedStateHandle.getStateFlow<Long?>(RECIPE_LOG_ID_KEY, null).collectAsState()
     FoodsScreen(
         selectedView = selectedView,
         onSelectView = { backStackEntry.savedStateHandle[FOODS_VIEW_KEY] = it },
@@ -615,6 +626,9 @@ private fun FoodsDestination(
                 viewModel = recipesViewModel,
                 logMeal = recipeLogMeal?.let { name -> MealType.entries.firstOrNull { it.name == name } },
                 logDate = recipeLogDay?.let { LocalDate.ofEpochDay(it) },
+                logRecipeId = recipeLogId,
+                // Opened once: a rotation, or coming back to this screen, does not open the sheet again
+                onLogRecipeOpened = { backStackEntry.savedStateHandle[RECIPE_LOG_ID_KEY] = null },
                 onCreateClick = { navController.navigate(Screen.EditRecipe.createRoute()) },
                 onEditClick = { recipeId -> navController.navigate(Screen.EditRecipe.createRoute(recipeId)) },
                 // Back to the existing dashboard rather than stacking a second one on top, on the day it logged to

@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.search
 
+import com.macrobase.app.domain.model.Recipe
+import com.macrobase.app.domain.usecase.GetUsualFoodsUseCase
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.core.designsystem.components.MbBasketButton
@@ -91,7 +93,8 @@ import java.time.LocalDate
 class SearchViewModel(
     private val searchFoodsUseCase: SearchFoodsUseCase,
     private val foodRepository: FoodRepository,
-    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock
+    private val clock: java.time.Clock = com.macrobase.app.core.util.DeviceClock,
+    private val getUsualFoodsUseCase: GetUsualFoodsUseCase? = null
 ) : ViewModel() {
 
     // A search opened without a meal starts on the meal for the time (BUG-003)
@@ -100,6 +103,8 @@ class SearchViewModel(
 
     private var targetDate: LocalDate = LocalDate.now()
     private var searchJob: Job? = null
+    private var customFoodsRead = false
+    private var usualsRead = getUsualFoodsUseCase == null
 
     init {
         observeCustomAndRecentFoods()
@@ -156,12 +161,9 @@ class SearchViewModel(
         viewModelScope.launch {
             try {
                 foodRepository.observeCustomFoods().collect { customList ->
-                    _uiState.update {
-                        it.copy(
-                            customFoods = customList,
-                            isInitialLoading = false
-                        )
-                    }
+                    _uiState.update { it.copy(customFoods = customList) }
+                    customFoodsRead = true
+                    showOnceRead()
                     // A custom food made from "No foods found" shows in the results it was made for (BUG-025)
                     val query = _uiState.value.searchQuery
                     if (query.isNotBlank()) onQueryChange(query)
@@ -169,19 +171,44 @@ class SearchViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(isInitialLoading = false) }
+                customFoodsRead = true
+                showOnceRead()
             }
         }
 
+        refreshUsuals()
         refreshRecents()
+    }
+
+    /** The page opens once its custom foods and usuals are both read, so the usuals never push the rest down. */
+    private fun showOnceRead() {
+        if (customFoodsRead && usualsRead) _uiState.update { it.copy(isInitialLoading = false) }
     }
 
     private var shownBefore = false
 
-    /** Search is on screen: shown again, it reads the recent foods again, as one was just logged from it. */
+    /** Search is on screen: shown again, it reads the usual and recent foods again, as one was just logged from it. */
     fun onShown() {
-        if (shownBefore) refreshRecents()
+        if (shownBefore) {
+            refreshUsuals()
+            refreshRecents()
+        }
         shownBefore = true
+    }
+
+    /** Reads the foods logged most often lately. A diary that cannot be read leaves the page without them. */
+    private fun refreshUsuals() {
+        val getUsuals = getUsualFoodsUseCase ?: return
+        viewModelScope.launch {
+            try {
+                val usuals = getUsuals()
+                _uiState.update { it.copy(usualFoods = usuals) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (ignored: Exception) {}
+            usualsRead = true
+            showOnceRead()
+        }
     }
 
     /** Reads the foods logged most recently. */
@@ -212,7 +239,9 @@ fun SearchScreen(
     onNavigateBack: () -> Unit = {},
     /** How many foods wait in the basket, for the header's basket button. */
     basketCount: Int = 0,
-    onOpenBasket: () -> Unit = {}
+    onOpenBasket: () -> Unit = {},
+    /** A usual that is a recipe: Food Detail cannot show one, so it opens the recipe's own log sheet. */
+    onRecipeClick: (recipeId: Long, MealType, Long?) -> Unit = { _, _, _ -> }
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val date = if (dateEpochDay != null) LocalDate.ofEpochDay(dateEpochDay) else LocalDate.now()
@@ -257,32 +286,30 @@ fun SearchScreen(
                 MbDelayedProgress(modifier = Modifier.fillMaxSize())
             }
             com.macrobase.app.domain.model.state.SearchContentState.EMPTY_QUERY_WITH_CONTENT -> {
-                if (uiState.customFoods.isNotEmpty() || uiState.recentFoods.isNotEmpty()) {
+                val sections = remember(uiState.usualFoods, uiState.customFoods, uiState.recentFoods) {
+                    searchStartSections(uiState.usualFoods, uiState.customFoods, uiState.recentFoods)
+                }
+                if (sections.isNotEmpty()) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = AppSpacing.screenMargin, end = AppSpacing.screenMargin, bottom = AppSpacing.xxl),
                         verticalArrangement = Arrangement.spacedBy(AppSpacing.rowGap)
                     ) {
-                        if (uiState.customFoods.isNotEmpty()) {
-                            item(key = "header_custom_foods") { SearchSectionHeading("Custom foods") }
-                            items(uiState.customFoods, key = { "custom_${it.id}" }) { item ->
+                        sections.forEachIndexed { index, section ->
+                            item(key = searchHeadingKey(index, section)) { SearchSectionHeading(section.title) }
+                            // A food is on the page once, so its id alone is its key
+                            items(section.foods, key = { "food_${it.id}" }) { item ->
                                 FoodResultItem(
                                     food = item,
-                                    onClick = { onFoodClick(item.id, uiState.targetMealType, dateEpochDay) }
-                                )
-                            }
-                        }
-
-                        val recentOnly = uiState.recentFoods.filter { recent ->
-                            uiState.customFoods.none { it.id == recent.id }
-                        }
-                        if (recentOnly.isNotEmpty()) {
-                            item(key = "header_recent_foods") { SearchSectionHeading("Recently logged") }
-                            items(recentOnly, key = { "recent_${it.id}" }) { item ->
-                                FoodResultItem(
-                                    food = item,
-                                    onClick = { onFoodClick(item.id, uiState.targetMealType, dateEpochDay) }
+                                    onClick = {
+                                        val recipeId = Recipe.rowIdOrNull(item.id)
+                                        if (recipeId != null) {
+                                            onRecipeClick(recipeId, uiState.targetMealType, dateEpochDay)
+                                        } else {
+                                            onFoodClick(item.id, uiState.targetMealType, dateEpochDay)
+                                        }
+                                    }
                                 )
                             }
                         }

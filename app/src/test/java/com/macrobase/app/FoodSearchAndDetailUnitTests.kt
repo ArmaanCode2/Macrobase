@@ -149,7 +149,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
 
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
@@ -266,7 +265,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun getFoodByBarcode(barcode: String) = null
             override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override fun observeCustomFoods() = customFoodsFlow
             override suspend fun getCustomFoods() = customFoodsFlow.value
             override suspend fun saveCustomFood(food: CustomFood) = 1L
@@ -325,7 +323,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun getFoodByBarcode(barcode: String) = null
             override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override fun observeCustomFoods() = customFoodsFlow
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
@@ -379,7 +376,6 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
@@ -487,7 +483,6 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
@@ -557,7 +552,6 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
@@ -793,7 +787,6 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
@@ -1005,7 +998,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
             override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
@@ -1215,7 +1207,6 @@ class FoodSearchAndDetailUnitTests {
             override fun observeCustomFoods() = kotlinx.coroutines.flow.flowOf(emptyList<Food>())
             override suspend fun getCustomFoods() = emptyList<Food>()
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
             override suspend fun saveCustomFood(food: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
         }
@@ -1321,7 +1312,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
 
         val fakeBasketRepo = com.macrobase.app.data.repository.basket.InMemoryBasketRepository()
@@ -1382,7 +1372,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
             override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
@@ -1459,7 +1448,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {
             override fun observeFirstLogDate(): kotlinx.coroutines.flow.Flow<java.time.LocalDate?> = kotlinx.coroutines.flow.flowOf(null)
@@ -1548,7 +1536,6 @@ class FoodSearchAndDetailUnitTests {
             override suspend fun saveCustomFood(customFood: CustomFood) = 1L
             override suspend fun deleteCustomFood(id: Long) {}
             override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-            override suspend fun getFavoriteFoods() = emptyList<Food>()
         }
         val loggedEntries = mutableListOf<com.macrobase.app.domain.model.DiaryEntry>()
         val fakeDiaryRepo = object : com.macrobase.app.domain.repository.DiaryRepository {

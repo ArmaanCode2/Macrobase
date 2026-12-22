@@ -63,7 +63,6 @@ class FormStateTests {
         override suspend fun getFoodByBarcode(barcode: String): Food? = null
         override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
         override suspend fun getRecentFoods(limit: Int) = emptyList<Food>()
-        override suspend fun getFavoriteFoods() = emptyList<Food>()
         override fun observeCustomFoods() = flowOf(emptyList<Food>())
         override suspend fun getCustomFoods() = emptyList<Food>()
         override suspend fun getCustomFood(id: Long) = stored?.takeIf { it.id == id }

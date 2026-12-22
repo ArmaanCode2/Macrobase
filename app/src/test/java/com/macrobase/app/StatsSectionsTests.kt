@@ -176,7 +176,6 @@ private class SectionsFoods(private val present: Set<Long>, private val failing:
     override suspend fun getFoodByBarcode(barcode: String): Food? = null
     override suspend fun getFoodServings(foodId: Long): List<Serving> = emptyList()
     override suspend fun getRecentFoods(limit: Int): List<Food> = emptyList()
-    override suspend fun getFavoriteFoods(): List<Food> = emptyList()
     override fun observeCustomFoods(): Flow<List<Food>> = flowOf(emptyList())
     override suspend fun getCustomFoods(): List<Food> = emptyList()
     override suspend fun saveCustomFood(food: CustomFood): Long = 0L

@@ -614,7 +614,6 @@ class RankRulesTests {
         override suspend fun getFoodByBarcode(barcode: String): com.macrobase.app.domain.model.Food? = null
         override suspend fun getFoodServings(foodId: Long) = emptyList<Serving>()
         override suspend fun getRecentFoods(limit: Int) = emptyList<com.macrobase.app.domain.model.Food>()
-        override suspend fun getFavoriteFoods() = emptyList<com.macrobase.app.domain.model.Food>()
         override fun observeCustomFoods(): Flow<List<com.macrobase.app.domain.model.Food>> = flowOf(emptyList())
         override suspend fun getCustomFoods() = emptyList<com.macrobase.app.domain.model.Food>()
         override suspend fun saveCustomFood(food: CustomFood): Long = 0L

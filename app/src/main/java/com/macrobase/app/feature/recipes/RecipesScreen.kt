@@ -503,7 +503,10 @@ fun RecipesScreen(
     logMeal: MealType? = null,
     logDate: LocalDate? = null,
     /** "View" on "<recipe> added to basket": opens the basket. */
-    onOpenBasket: () -> Unit = {}
+    onOpenBasket: () -> Unit = {},
+    /** The recipe whose log sheet opens with this screen, or null; [onLogRecipeOpened] forgets it. */
+    logRecipeId: Long? = null,
+    onLogRecipeOpened: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var recipeToLog by remember { mutableStateOf<Recipe?>(null) }
@@ -512,6 +515,14 @@ fun RecipesScreen(
     val haptics = rememberMbHaptics()
     val listState = rememberLazyListState()
     ReportContentScrolled(listState.rememberIsScrolled())
+
+    // Once the recipes are read; a recipe deleted meanwhile opens nothing
+    LaunchedEffect(logRecipeId, uiState.isLoading) {
+        if (logRecipeId != null && !uiState.isLoading) {
+            recipeToLog = uiState.recipes.firstOrNull { it.id == logRecipeId }
+            onLogRecipeOpened()
+        }
+    }
 
     WriteFailedDialog(viewModel.writes)
     val deleteRequest by viewModel.pendingDelete.request.collectAsState()
