@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.water
 
+import com.macrobase.app.domain.model.waterGoalIsMet
 import androidx.compose.ui.graphics.SolidColor
 import com.macrobase.app.core.designsystem.components.MbMotion
 import com.macrobase.app.core.designsystem.components.MbAnimatedBar
@@ -122,7 +123,7 @@ data class WaterUiState(
         get() = (dailyGoalMl - totalIntakeMl).coerceAtLeast(0.0)
 
     val isGoalReached: Boolean
-        get() = totalIntakeMl >= dailyGoalMl && dailyGoalMl > 0
+        get() = waterGoalIsMet(totalIntakeMl, dailyGoalMl)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

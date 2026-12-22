@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.weight
 
+import com.macrobase.app.core.designsystem.components.chartPickActions
+import com.macrobase.app.core.designsystem.components.chartLeftPadding
 import com.macrobase.app.feature.statistics.drawLineLabel
 import com.macrobase.app.core.designsystem.components.scrubReachedNewPoint
 import com.macrobase.app.core.designsystem.components.ScrubTickTravel
@@ -159,8 +161,8 @@ internal fun weightChangePercentText(percent: Double?): String =
 /**
  * The Pace tile's note: "a week" under a pace in kg or lb; "yet" under "Not clear" ([unclear]), so
  * the tile reads "Not clear yet"; nothing under "Steady" or no pace. A pace worked out over more
- * than 28 days ([windowDays], as the last 28 held too few weigh-ins) says so: "a week over the
- * last 6 weeks".
+ * than 28 days ([windowDays], as the last 28 held too few weigh-ins) says so: "a week, over 6
+ * weeks", or "over 6 weeks" alone under "Not clear".
  */
 internal fun weightPaceNote(
     paceKgPerWeek: Double?,
@@ -171,11 +173,10 @@ internal fun weightPaceNote(
     if (paceKgPerWeek == null) return ""
     val words = when {
         steady || abs(paceKgPerWeek) < WEIGHT_PACE_STEADY_KG -> ""
-        unclear -> "yet"
+        unclear -> if (windowDays > WEIGHT_PACE_WINDOW_DAYS) "" else "yet"
         else -> "a week"
     }
-    val widened = if (windowDays > WEIGHT_PACE_WINDOW_DAYS) "over the last ${windowDays / 7L} weeks" else ""
-    return listOf(words, widened).filter { it.isNotEmpty() }.joinToString(" ")
+    return listOf(words, weightPaceWeeksText(windowDays)).filter { it.isNotEmpty() }.joinToString(", ")
 }
 
 /**
@@ -222,7 +223,10 @@ internal fun weightChartDescription(summary: WeightSummary, isImperial: Boolean)
         parts += "Weight, ${trend.size} weigh-ins from ${AppDates.day(trend.first().date, summary.today)} " +
             "to ${AppDates.day(trend.last().date, summary.today)}"
         parts += "trend ${formatWeightValue(summary.currentKg, isImperial)}"
-        summary.pace?.let { parts += weightPaceText(it.kgPerWeek, isImperial, it.isSteady, it.isUnclear) }
+        summary.pace?.let {
+            parts += listOf(weightPaceText(it.kgPerWeek, isImperial, it.isSteady, it.isUnclear), weightPaceWeeksText(it.windowDays))
+                .filter { words -> words.isNotEmpty() }.joinToString(" ")
+        }
     }
     summary.goalKg?.let { parts += "goal ${formatWeightValue(it, isImperial)}" }
     return parts.joinToString(", ")
@@ -361,7 +365,7 @@ internal fun WeightTrendChart(
     val picked = remember(summary.trend, pickedDay) { summary.trend.indexOfFirst { it.date == pickedDay }.takeIf { it >= 0 } }
     val tooltip = picked?.let { weightTooltipLines(summary.trend[it], isImperial, yearsBy).joinToString(", ") }
     val density = LocalDensity.current
-    val paddingLeftPx = with(density) { WeightChartPaddingLeft.toPx() }
+    val paddingLeftPx = with(density) { chartLeftPadding(WeightChartPaddingLeft, fontScale).toPx() }
     val paddingRightPx = with(density) { WeightChartPaddingRight.toPx() }
     val minTapReach = with(density) { 16.dp.toPx() }
     val ticks = remember(density) { ScrubTicks(with(density) { ScrubTickTravel.toPx() }) }
@@ -380,6 +384,7 @@ internal fun WeightTrendChart(
             .semantics {
                 contentDescription = description
                 if (tooltip != null) stateDescription = tooltip
+                chartPickActions("weigh-in", summary.trend.size, picked) { pick(summary.trend[it].date) }
             }
             .chartScrub(
                 pointXs = { pointXs() },
@@ -401,7 +406,7 @@ internal fun WeightTrendChart(
     ) {
         val width = size.width
         val height = size.height
-        val paddingLeft = WeightChartPaddingLeft.toPx()
+        val paddingLeft = chartLeftPadding(WeightChartPaddingLeft, fontScale).toPx()
         val unitLabel = textMeasurer.measure(if (isImperial) "lb" else "kg", ChartLabelStyle)
         // Room above the top gridline for the unit and under the plot for the dates, from the
         // labels' own height (a date is as tall as the unit), so a larger font never runs them

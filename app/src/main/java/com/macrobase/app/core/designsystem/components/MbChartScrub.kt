@@ -1,5 +1,8 @@
 package com.macrobase.app.core.designsystem.components
 
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.getValue
@@ -144,4 +147,27 @@ fun Modifier.chartScrub(
             if (picked != null && move == ScrubMove.SIDEWAYS) end()
         }
     }
+}
+
+/**
+ * A chart's room left of its plot for the numbers on its axis: [atNormalSize], and more at a larger
+ * font ([fontScale]), so "3,000" is not cut at the edge of the screen.
+ */
+internal fun chartLeftPadding(atNormalSize: Dp, fontScale: Float): Dp = atNormalSize * fontScale.coerceAtLeast(1f)
+
+/** The point after [picked] of [count], or before it; the last one, the newest, when none is picked. Null at the ends. */
+internal fun chartStepPick(picked: Int?, count: Int, step: Int): Int? =
+    if (picked == null) (count - 1).takeIf { it >= 0 } else (picked + step).takeIf { it in 0 until count }
+
+/**
+ * What a finger does by sliding along a chart, for a screen reader: "Next day" and "Previous day"
+ * in the chart's actions menu ([what] names a point) pick the point beside the one picked, which the
+ * chart's state then reads out.
+ */
+internal fun SemanticsPropertyReceiver.chartPickActions(what: String, count: Int, picked: Int?, onPick: (Int) -> Unit) {
+    if (count == 0) return
+    fun action(label: String, step: Int) = CustomAccessibilityAction(label) {
+        chartStepPick(picked, count, step)?.let(onPick) != null
+    }
+    customActions = listOf(action("Previous $what", -1), action("Next $what", 1))
 }

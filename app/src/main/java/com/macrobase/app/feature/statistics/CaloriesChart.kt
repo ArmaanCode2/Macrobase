@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.designsystem.components.chartPickActions
+import com.macrobase.app.core.designsystem.components.chartLeftPadding
 import com.macrobase.app.feature.weight.WeightGraphHelper
 import com.macrobase.app.core.designsystem.components.tapPickByX
 import com.macrobase.app.core.designsystem.components.scrubReachedNewPoint
@@ -537,7 +539,7 @@ internal fun CaloriesPerDayChart(
     val tooltip = picked?.let { calorieTooltipLines(chart.bars[it], chart.weekly, today) }
     val density = LocalDensity.current
     val minReach = with(density) { 16.dp.toPx() }
-    val paddingLeftPx = with(density) { CaloriesChartPaddingLeft.toPx() }
+    val paddingLeftPx = with(density) { chartLeftPadding(CaloriesChartPaddingLeft, fontScale).toPx() }
     val paddingRightPx = with(density) { CaloriesChartPaddingRight.toPx() }
     // The chart's width as last laid out, and so where its bars are; not state, so a new width does not recompose
     val chartWidth = remember { floatArrayOf(0f) }
@@ -551,6 +553,7 @@ internal fun CaloriesPerDayChart(
             .semantics {
                 contentDescription = description
                 if (tooltip != null) stateDescription = tooltip.joinToString(", ")
+                chartPickActions(if (chart.weekly) "week" else "day", chart.bars.size, picked) { pick(chart.bars[it].start) }
             }
             .chartScrub(
                 pointXs = { barXs() },
@@ -572,7 +575,7 @@ internal fun CaloriesPerDayChart(
         val unit = textMeasurer.measure("kcal", ChartLabelStyle)
         val first = textMeasurer.measure(calorieAxisDateLabel(chart.from, chart.weekly, today), ChartLabelStyle)
         val last = textMeasurer.measure(calorieAxisDateLabel(chart.to, chart.weekly, today), ChartLabelStyle)
-        val paddingLeft = CaloriesChartPaddingLeft.toPx()
+        val paddingLeft = chartLeftPadding(CaloriesChartPaddingLeft, fontScale).toPx()
         val paddingRight = CaloriesChartPaddingRight.toPx()
         // Room above the top gridline for the unit and under the bars for the dates, from the
         // labels' own height, so a larger font never runs them into the plot or each other

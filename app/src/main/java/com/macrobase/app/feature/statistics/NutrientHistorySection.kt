@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,8 +44,11 @@ internal fun secondaryNutrientLabel(nutrient: SecondaryNutrient): String = when 
  * one decimal under 10 ("0.4", "0.0" for a stated zero) and whole from 10 ("18"). Always rounded,
  * never cut down.
  */
-internal fun nutrientAmountNumber(value: Double, nutrient: SecondaryNutrient): String =
-    if (nutrient.unit == "g" && value < 10.0) String.format(Locale.US, "%.1f", value) else statsWholeNumber(value)
+internal fun nutrientAmountNumber(value: Double, nutrient: SecondaryNutrient): String {
+    // Rounded to a tenth before choosing, so 9.97 reads "10" as 10.0 does, not "10.0"
+    val tenths = (value * 10.0).roundToInt() / 10.0
+    return if (nutrient.unit == "g" && tenths < 10.0) String.format(Locale.US, "%.1f", tenths) else statsWholeNumber(value)
+}
 
 /** A nutrient amount with its unit: "18 g", "2,300 mg". */
 internal fun nutrientAmountText(value: Double, nutrient: SecondaryNutrient): String = "${nutrientAmountNumber(value, nutrient)} ${nutrient.unit}"

@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,8 +54,8 @@ internal fun mealGroupColor(group: MealGroup): Color = when (group) {
     MealGroup.SNACKS -> AppColors.TextSecondary
 }
 
-/** A meal's row: "650 kcal", the average a counted day, with a thousands separator. */
-internal fun mealCaloriesText(meal: MealCalories): String = "${statsWholeNumber(meal.averageCalories)} kcal"
+/** A meal's row: "650 kcal", the average a counted day ([MealCaloriesBreakdown.wholeCalories]), with a thousands separator. */
+internal fun mealCaloriesText(kcal: Int): String = "${wholeNumber(kcal)} kcal"
 
 /** The note under the heading: "Average a day over 12 logged days". */
 internal fun mealCaloriesNote(countedDays: Int, finishedDaysOnly: Boolean): String =
@@ -84,13 +85,14 @@ internal fun MealCaloriesSection(breakdown: MealCaloriesBreakdown, finishedDaysO
             MealSplitBar(breakdown)
             Spacer(modifier = Modifier.height(14.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                breakdown.meals.forEach { meal -> MealCaloriesRow(meal) }
+                val kcal = breakdown.wholeCalories
+                breakdown.meals.forEachIndexed { i, meal -> MealCaloriesRow(meal, kcal[i]) }
             }
         }
     }
 }
 
-/** The groups' shares side by side in one bar, as the macro split bar draws its macros. */
+/** The groups' shares side by side in one bar, with a gap between them as their greens are close. */
 @Composable
 private fun MealSplitBar(breakdown: MealCaloriesBreakdown) {
     val total = breakdown.averageTotal
@@ -100,7 +102,8 @@ private fun MealSplitBar(breakdown: MealCaloriesBreakdown) {
             .height(10.dp)
             .clip(CircleShape)
             .background(AppColors.BarTrack)
-            .semantics { contentDescription = mealSplitDescription(breakdown) }
+            .semantics { contentDescription = mealSplitDescription(breakdown) },
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (total > 0.0) {
             breakdown.meals.forEach { meal ->
@@ -115,7 +118,7 @@ private fun MealSplitBar(breakdown: MealCaloriesBreakdown) {
 
 /** One group: its colour, its name, its average kcal a day and its percent. */
 @Composable
-private fun MealCaloriesRow(meal: MealCalories) {
+private fun MealCaloriesRow(meal: MealCalories, kcal: Int) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -123,7 +126,7 @@ private fun MealCaloriesRow(meal: MealCalories) {
         Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(mealGroupColor(meal.group)))
         Spacer(modifier = Modifier.width(AppSpacing.md))
         Text(text = mealGroupLabel(meal.group), style = AppTypography.Body2, color = AppColors.TextPrimary, modifier = Modifier.weight(1f))
-        Text(text = mealCaloriesText(meal), style = AppTypography.Body2, color = AppColors.TextSecondary)
+        Text(text = mealCaloriesText(kcal), style = AppTypography.Body2, color = AppColors.TextSecondary)
         Text(
             text = "${meal.percent}%",
             style = AppTypography.Body2,

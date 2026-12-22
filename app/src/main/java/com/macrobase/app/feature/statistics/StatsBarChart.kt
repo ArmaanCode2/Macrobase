@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.statistics
 
+import com.macrobase.app.core.designsystem.components.chartPickActions
+import com.macrobase.app.core.designsystem.components.chartLeftPadding
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
@@ -92,9 +94,15 @@ internal fun statsBarAxis(highest: Double): StatsBarAxis {
     return StatsBarAxis(step, lines)
 }
 
-/** A gridline's number: whole with a thousands separator ("2,500"), or with the decimals its step needs ("0.25"). */
-internal fun statsAxisNumber(value: Double): String =
-    if (abs(value - value.roundToInt()) < 1e-6) wholeNumber(value) else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+/**
+ * A gridline's number: whole with a thousands separator ("2,500"), or with as many decimals as its
+ * [step] needs ("0.25", "0.075"), up to three, so evenly spaced lines never read 0.03, 0.05, 0.08.
+ */
+internal fun statsAxisNumber(value: Double, step: Double = value): String {
+    if (abs(value - value.roundToInt()) < 1e-6) return wholeNumber(value)
+    val decimals = (1..2).firstOrNull { places -> (step * 10.0.pow(places)).let { abs(it - it.roundToInt()) < 1e-6 } } ?: 3
+    return String.format(Locale.US, "%.${decimals}f", value).trimEnd('0').trimEnd('.')
+}
 
 /**
  * The bars for the days [from] to [to] with [values] (a day missing from it has no value, and no
@@ -117,20 +125,28 @@ internal fun statsBars(from: LocalDate, to: LocalDate, values: Map<LocalDate, Do
 }
 
 /**
- * The chart for the days [from] to [to] with [values] and an optional [target] line. The axis is
- * sized as the calories chart's is ([calorieAxisCap]): one day logged far over the rest is drawn
- * clipped with a marker, instead of flattening every other bar. Bars at 0 (a day with no water, a
- * stated zero) are left out of that sizing, so a range of mostly empty days does not shrink the
- * axis under the days that have some.
+ * The chart for the days [from] to [to] with [values] and an optional [target] line. One day logged
+ * far over the rest is drawn clipped with a marker, instead of flattening every other bar, on an
+ * axis sized as the calories chart's is ([calorieAxisCap]). Only ever one, a slip in logging: days
+ * of a nutrient really do differ (three days of eggs in a week are no mistake), so when more than
+ * one bar is over that axis, or with no [target] the one is under [LONE_OUTLIER_TIMES] times the
+ * next, it reaches the tallest. Bars at 0 (a day with no water, a stated zero) are left out of the
+ * sizing, so a range of mostly empty days does not shrink the axis under the days that have some.
  */
 internal fun statsBarsChart(from: LocalDate, to: LocalDate, values: Map<LocalDate, Double>, weekly: Boolean, target: Double?): StatsBarsChart {
     val (bars, slots) = statsBars(from, to, values, weekly)
     val goal = target?.takeIf { it > 0.0 }
     val tallest = bars.maxOfOrNull { it.value } ?: 0.0
-    val cap = calorieAxisCap(bars.map { it.value }.filter { it > 0.0 }, goal)
+    val cap = calorieAxisCap(bars.map { it.value }.filter { it > 0.0 }, goal)?.takeIf { axis ->
+        val next = bars.map { it.value }.sortedDescending().getOrNull(1) ?: 0.0
+        bars.count { it.value > axis } == 1 && (goal != null || tallest > LONE_OUTLIER_TIMES * next)
+    }
     val highest = maxOf(cap?.let { min(tallest, it) } ?: tallest, goal ?: 0.0)
     return StatsBarsChart(weekly, slots, bars, goal, statsBarAxis(highest), from, to)
 }
+
+/** With no target, how many times the next bar one day must be to be drawn clipped: a slip in logging, not a rich day. */
+private const val LONE_OUTLIER_TIMES = 8.0
 
 /** A picked bar's tooltip, a line each: the day ("8 Dec") or the week ("Week of 6 Dec"), then its value ("18 g", "18 g a day"). */
 internal fun statsBarTooltipLines(bar: StatsBar, weekly: Boolean, today: LocalDate, valueText: (Double) -> String): List<String> {
@@ -183,7 +199,7 @@ internal fun StatsBarChart(
     val tooltip = picked?.let { statsBarTooltipLines(chart.bars[it], chart.weekly, today, valueText) }
     val density = LocalDensity.current
     val minReach = with(density) { 16.dp.toPx() }
-    val paddingLeftPx = with(density) { StatsBarChartPaddingLeft.toPx() }
+    val paddingLeftPx = with(density) { chartLeftPadding(StatsBarChartPaddingLeft, fontScale).toPx() }
     val paddingRightPx = with(density) { StatsBarChartPaddingRight.toPx() }
     // The width as last laid out; not state, so a new width does not recompose
     val chartWidth = remember { floatArrayOf(0f) }
@@ -197,6 +213,7 @@ internal fun StatsBarChart(
             .semantics {
                 contentDescription = description
                 if (tooltip != null) stateDescription = tooltip.joinToString(", ")
+                chartPickActions(if (chart.weekly) "week" else "day", chart.bars.size, picked) { pick(chart.bars[it].start) }
             }
             .chartScrub(
                 pointXs = { barXs() },
@@ -216,7 +233,7 @@ internal fun StatsBarChart(
         val unitLabel = textMeasurer.measure(unit, ChartLabelStyle)
         val first = textMeasurer.measure(calorieAxisDateLabel(chart.from, chart.weekly, today), ChartLabelStyle)
         val last = textMeasurer.measure(calorieAxisDateLabel(chart.to, chart.weekly, today), ChartLabelStyle)
-        val paddingLeft = StatsBarChartPaddingLeft.toPx()
+        val paddingLeft = chartLeftPadding(StatsBarChartPaddingLeft, fontScale).toPx()
         val paddingRight = StatsBarChartPaddingRight.toPx()
         val paddingTop = chartTopPadding(unitLabel.size.height.toFloat(), gap = 2.dp.toPx())
         val paddingBottom = chartBottomPadding(maxOf(first.size.height, last.size.height).toFloat(), gap = 6.dp.toPx())
@@ -232,7 +249,7 @@ internal fun StatsBarChart(
         for (line in 1..chart.axis.lines) {
             val y = yOf(chart.axis.step * line)
             drawLine(AppColors.ChartGrid, Offset(paddingLeft, y), Offset(plotRight, y), strokeWidth = 1.dp.toPx())
-            val label = textMeasurer.measure(statsAxisNumber(chart.axis.step * line), ChartLabelStyle)
+            val label = textMeasurer.measure(statsAxisNumber(chart.axis.step * line, chart.axis.step), ChartLabelStyle)
             drawText(label, topLeft = Offset(paddingLeft - 6.dp.toPx() - label.size.width, y - label.size.height / 2f))
         }
 

@@ -255,7 +255,8 @@ class WeightTrendTests {
     // most of the time. Fewer than 6 in 28 days: the window reaches back whole weeks until it has 6
     @Test
     fun aWeeklyWeighersWindowReachesBackToSixWeighIns() {
-        val weekly = line(fromDaysAgo = 77, toDaysAgo = 0, every = 7, startKg = 90.0, kgPerWeek = -0.5)
+        // About 0.5 kg a week with the scale's swing: the last four alone cannot tell
+        val weekly = listOf(entry(42, 85.6), entry(35, 85.0), entry(28, 84.7), entry(21, 84.5), entry(14, 83.2), entry(7, 83.3), entry(0, 82.4))
         val points = weightTrend(weekly)
 
         // The 6th weigh-in back is 35 days ago: 36 days, so 6 whole weeks
@@ -263,8 +264,9 @@ class WeightTrendTests {
         val pace = weeklyPaceKg(points, today)!!
         assertEquals(42L, pace.windowDays)
         assertTrue(pace.isWidened)
-        assertEquals(-0.5, pace.kgPerWeek, 1e-9)
-        assertEquals("a week over the last 6 weeks", weightPaceNote(pace.kgPerWeek, pace.isSteady, pace.isUnclear, pace.windowDays))
+        assertTrue(pace.isClear)
+        assertEquals(-0.53, pace.kgPerWeek, 0.01)
+        assertEquals("a week, over 6 weeks", weightPaceNote(pace.kgPerWeek, pace.isSteady, pace.isUnclear, pace.windowDays))
     }
 
     @Test
@@ -291,9 +293,45 @@ class WeightTrendTests {
         // Fewer than 6 weigh-ins in all: back to the oldest
         val three = listOf(entry(40, 80.0), entry(20, 79.5), entry(0, 79.0))
         assertEquals(42L, weightPaceWindowDays(weightTrend(three), today))
-        // "Not clear yet" over a widened window says which weeks it judged
-        assertEquals("yet over the last 12 weeks", weightPaceNote(-0.4, steady = false, unclear = true, windowDays = 84L))
+        // "Not clear" over a widened window says which weeks it judged
+        assertEquals("over 12 weeks", weightPaceNote(-0.4, steady = false, unclear = true, windowDays = 84L))
         assertEquals("", weightPaceNote(null, windowDays = 84L))
+    }
+
+    // The weeks before the last 28 days only help to read them. They used to overrule them: someone
+    // gaining for three weeks read "-0.5 kg a week" with a goal date, from the loss before
+    @Test
+    fun aGainAfterALossReadsAsTheGainWithNoGoalDate() {
+        val regained = listOf(entry(77, 86.0), entry(63, 84.0), entry(49, 82.0), entry(20, 80.0), entry(10, 80.5), entry(0, 81.0))
+        val summary = weightSummary(regained, goalKg = 78.0, today = today)
+
+        assertTrue(summary.paceKgPerWeek!! > 0.3)
+        assertTrue(summary.pace!!.isClear)
+        assertFalse(summary.pace!!.isWidened)
+        assertNull(summary.projection)
+    }
+
+    @Test
+    fun aWeightThatHasStoppedMovingReadsSteadyWithNoGoalDate() {
+        val stopped = listOf(entry(56, 83.0), entry(49, 82.0), entry(42, 81.0), entry(20, 80.0), entry(10, 80.0), entry(0, 80.0))
+        val summary = weightSummary(stopped, goalKg = 78.0, today = today)
+
+        assertTrue(summary.pace!!.isSteady)
+        assertNull(summary.projection)
+        // Every week, and flat for the last four
+        val weekly = listOf(entry(35, 80.8), entry(28, 80.2), entry(21, 80.0), entry(14, 80.0), entry(7, 80.0), entry(0, 80.0))
+        assertTrue(weeklyPaceKg(weightTrend(weekly), today)!!.isSteady)
+    }
+
+    // The last 28 days lean the other way, too little to be clear: the loss before is not the pace now
+    @Test
+    fun aPaceFromFurtherBackThatTheLastWeeksContradictIsNotClear() {
+        val turning = listOf(entry(70, 90.0), entry(56, 88.0), entry(42, 86.0), entry(21, 84.0), entry(10, 85.2), entry(0, 84.4))
+        val summary = weightSummary(turning, goalKg = 80.0, today = today)
+
+        assertTrue(summary.pace!!.isUnclear)
+        assertTrue(summary.pace!!.isWidened)
+        assertNull(summary.projection)
     }
 
     // ----- The projected day, on real trend output

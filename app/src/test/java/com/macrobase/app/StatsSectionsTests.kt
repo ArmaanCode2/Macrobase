@@ -1,5 +1,10 @@
 package com.macrobase.app
 
+import com.macrobase.app.domain.model.UnitConversions
+import com.macrobase.app.feature.statistics.mealCaloriesText
+import com.macrobase.app.domain.model.waterGoalIsMet
+import com.macrobase.app.domain.model.MealCaloriesBreakdown
+import com.macrobase.app.domain.model.MealCalories
 import com.macrobase.app.feature.statistics.waterCountedFromText
 import com.macrobase.app.feature.statistics.mostLoggedFoodDescription
 import com.macrobase.app.feature.statistics.mostLoggedFoodNote
@@ -275,6 +280,10 @@ class CaloriesByMealTests {
         assertEquals(listOf(34, 33, 33), wholePercents(listOf(1.0, 1.0, 1.0)))
         assertEquals(listOf(0, 0, 0, 0), wholePercents(listOf(0.0, 0.0, 0.0, 0.0)))
         assertEquals(100, wholePercents(listOf(123.4, 456.7, 0.0, 78.9)).sum())
+        // The meals' kcal add up to the day's number above them: 501 + 601 + 701 + 201 was 2,004 under 2,002
+        val split = MealCaloriesBreakdown(1, MealGroup.entries.zip(listOf(500.5, 600.5, 700.5, 200.5)) { group, kcal -> MealCalories(group, kcal, 25) })
+        assertEquals(2002, split.wholeCalories.sum())
+        assertEquals("1,250 kcal", mealCaloriesText(1250))
         assertEquals(listOf(100, 0), wholePercents(listOf(5.0, 0.0)))
         assertEquals("Average a day over 1 finished day", mealCaloriesNote(1, finishedDaysOnly = true))
         assertEquals("Average a day over 12 logged days", mealCaloriesNote(12, finishedDaysOnly = false))
@@ -358,6 +367,9 @@ class NutrientHistoryTests {
     fun amountsAreRoundedNeverCut() {
         assertEquals("0.4", nutrientAmountNumber(0.44, SecondaryNutrient.FIBER))
         assertEquals("9.9", nutrientAmountNumber(9.94, SecondaryNutrient.SUGAR))
+        // Rounds up to ten, and then reads as ten does
+        assertEquals("10", nutrientAmountNumber(9.97, SecondaryNutrient.SUGAR))
+        assertEquals("10", nutrientAmountNumber(10.0, SecondaryNutrient.SUGAR))
         assertEquals("18", nutrientAmountNumber(17.6, SecondaryNutrient.FIBER))
         assertEquals("2,300", nutrientAmountNumber(2299.6, SecondaryNutrient.SODIUM))
         assertEquals("1", nutrientAmountNumber(0.6, SecondaryNutrient.CHOLESTEROL))
@@ -415,6 +427,24 @@ class StatsBarChartTests {
         assertEquals("2,500", statsAxisNumber(2500.0))
         assertEquals("0.25", statsAxisNumber(0.25))
         assertEquals("0.5", statsAxisNumber(0.5))
+        // Evenly spaced lines read evenly: not 0.03, 0.05, 0.08
+        assertEquals(listOf("0.025", "0.05", "0.075"), listOf(0.025, 0.05, 0.075).map { statsAxisNumber(it, step = 0.025) })
+        assertEquals(listOf("0.002", "0.004"), listOf(0.002, 0.004).map { statsAxisNumber(it, step = 0.002) })
+    }
+
+    // Three egg days in a week are no mistake: they were cut to one height and marked "off the chart"
+    @Test
+    fun daysThatReallyDifferAreDrawnInFull() {
+        fun chartOf(vararg values: Double, target: Double? = null) =
+            statsBarsChart(DAY1, DAY1.plusDays(6), values.withIndex().associate { (i, v) -> DAY1.plusDays(i.toLong()) to v }, weekly = false, target = target)
+
+        assertTrue(chartOf(40.0, 55.0, 60.0, 70.0, 410.0, 425.0, 430.0).axis.max >= 430.0)
+        assertTrue(chartOf(3.0, 4.0, 5.0, 6.0, 24.0, 28.0, 30.0).axis.max >= 30.0)
+        // One rich day is still a day; ten times the rest is a slip in logging
+        assertTrue(chartOf(40.0, 55.0, 60.0, 70.0, 60.0, 50.0, 425.0).axis.max >= 425.0)
+        assertTrue(chartOf(40.0, 55.0, 60.0, 70.0, 60.0, 50.0, 4250.0).axis.max < 4250.0)
+        // Against a goal, one day of water typed with a zero too many does not flatten the week
+        assertTrue(chartOf(2000.0, 2500.0, 2200.0, 1800.0, 2400.0, 2100.0, 20_000.0, target = 2500.0).axis.max < 20_000.0)
     }
 
     @Test
@@ -545,6 +575,11 @@ class WaterHistorySectionTests {
         assertEquals(2, history.daysGoalMet(2000.0))
         assertEquals(0, history.daysGoalMet(0.0))
         assertEquals("Goal met on 1 of 3 days", waterGoalMetText(history, 2500.0))
+        // Ten 8 oz glasses add up to a hair under 80 oz in millilitres, and meet it
+        val glasses = (1..10).sumOf { UnitConversions.flOzToMl(8.0) }
+        assertTrue(waterGoalIsMet(glasses, UnitConversions.flOzToMl(80.0)))
+        assertFalse(waterGoalIsMet(2499.0, 2500.0))
+        assertFalse(waterGoalIsMet(500.0, 0.0))
         assertNull(waterGoalMetText(history, 0.0))
         assertEquals(0.0, WaterHistory().averageMl, 0.0)
     }

@@ -23,9 +23,10 @@ import kotlinx.coroutines.sync.withLock
  * `stateIn(scope, WhileSubscribed(stopTimeoutMs), initialValue)` does, except that the kept value
  * learns of data changes made meanwhile. While the flow is stopped, each new value of
  * [generation] (the count of changes to the data behind it) runs [markStale] over the kept value,
- * so a screen that comes back after a restore, or after food was logged elsewhere, shows its old
- * figures as reloading from its very first frame, never at full strength first. While the flow
- * runs, the flow itself answers a change.
+ * so a screen that comes back after a restore, or after food was logged elsewhere, knows from its
+ * first frame that its old figures are reloading. They dim once that has lasted Stats' short delay
+ * (rememberStatsReloadDimmed), so a reload answered at once does not flicker. While the flow runs,
+ * the flow itself answers a change.
  */
 fun <T> Flow<T>.stateKeptWhileAway(
     scope: CoroutineScope,

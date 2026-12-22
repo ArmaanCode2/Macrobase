@@ -17,14 +17,20 @@ fun statsCountedDays(dayCalories: Map<LocalDate, Double>, finishedDays: Set<Loca
  * [values] as whole percents of their sum that add up to exactly 100 (largest remainder), so a
  * list of shares never reads 99% or 101%. All 0 when the sum is not above 0.
  */
-fun wholePercents(values: List<Double>): List<Int> {
+fun wholePercents(values: List<Double>): List<Int> = wholeParts(values, 100)
+
+/**
+ * [values] as whole numbers in proportion that add up to exactly [sum] (largest remainder). All 0
+ * when they do not add up to more than 0.
+ */
+fun wholeParts(values: List<Double>, sum: Int): List<Int> {
     val total = values.sumOf { it.coerceAtLeast(0.0) }
     if (total <= 0.0) return values.map { 0 }
-    val exact = values.map { it.coerceAtLeast(0.0) / total * 100.0 }
-    // Whole parts first (floor gives a whole number, so rounding it changes nothing), then a point
-    // each to the largest remainders until the parts add up to 100
+    val exact = values.map { it.coerceAtLeast(0.0) / total * sum }
+    // Whole parts first (floor gives a whole number, so rounding it changes nothing), then one
+    // each to the largest remainders until the parts add up
     val whole = exact.map { floor(it).roundToInt() }
-    val missing = (100 - whole.sum()).coerceAtLeast(0)
+    val missing = (sum - whole.sum()).coerceAtLeast(0)
     val byRemainder = exact.indices.sortedByDescending { exact[it] - whole[it] }.take(missing).toSet()
     return exact.indices.map { i -> whole[i] + if (i in byRemainder) 1 else 0 }
 }
@@ -48,6 +54,9 @@ data class MealCalories(val group: MealGroup, val averageCalories: Double, val p
 data class MealCaloriesBreakdown(val countedDays: Int, val meals: List<MealCalories>) {
     /** The average kcal per counted day of every meal together. */
     val averageTotal: Double get() = meals.sumOf { it.averageCalories }
+
+    /** Each meal's average in whole kcal, adding up to the whole number the averages above show for a day. */
+    val wholeCalories: List<Int> get() = wholeParts(meals.map { it.averageCalories }, averageTotal.roundToInt())
 }
 
 /** The secondary nutrients the diary stores per entry, with the unit each is stored in. */
@@ -114,5 +123,11 @@ data class WaterHistory(val days: List<WaterDayTotal> = emptyList(), val counted
     val averageMl: Double get() = if (days.isEmpty()) 0.0 else days.sumOf { it.totalMl } / days.size
 
     /** The days whose water reached [goalMl]; none without a goal. */
-    fun daysGoalMet(goalMl: Double): Int = if (goalMl <= 0.0) 0 else days.count { it.totalMl >= goalMl }
+    fun daysGoalMet(goalMl: Double): Int = days.count { waterGoalIsMet(it.totalMl, goalMl) }
 }
+
+/**
+ * Whether [totalMl] of water meets the daily goal [goalMl]; never without a goal. Half a millilitre
+ * under still meets it: ten 8 oz glasses add up to a hair less than 80 oz in millilitres.
+ */
+fun waterGoalIsMet(totalMl: Double, goalMl: Double): Boolean = goalMl > 0.0 && totalMl >= goalMl - 0.5

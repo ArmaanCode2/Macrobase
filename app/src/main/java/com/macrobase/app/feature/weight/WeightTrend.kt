@@ -181,7 +181,9 @@ data class WeightPace(
  * least-squares slope over the [WEIGHT_PACE_WINDOW_DAYS] days ending [end] (further back, up to 12
  * weeks, when those hold fewer than [WEIGHT_PACE_MIN_WEIGH_INS] weigh-ins: [weightPaceWindowDays]),
  * in kilograms per 7 days. Only those days count, so a long range that turned from loss to regain
- * reads as the regain.
+ * reads as the regain. The further reach is only for when the 28 days cannot tell: when three or
+ * more weigh-ins there read steady or clear, that is the pace, and a pace from further back that
+ * says the opposite of them is unclear.
  *
  * Null with fewer than two weigh-ins there or under [WEIGHT_PACE_MIN_SPAN_DAYS] from the first to
  * the last. It is steady under [WEIGHT_PACE_STEADY_KG] a week. Larger than that, it is unclear when
@@ -191,8 +193,22 @@ data class WeightPace(
  * weigher would otherwise see the scale's swing as a confident pace.
  */
 internal fun weeklyPaceKg(points: List<WeightTrendPoint>, end: LocalDate): WeightPace? {
+    val recent = slopePaceKg(weightPaceWindow(points, end), WEIGHT_PACE_WINDOW_DAYS)
     val windowDays = weightPaceWindowDays(points, end)
-    val window = weightPaceWindow(points, end, windowDays)
+    // The last 28 days speak for themselves when they can: steady or clear, on more than two weigh-ins
+    if (windowDays == WEIGHT_PACE_WINDOW_DAYS || (recent != null && !recent.isUnclear && weightPaceWindow(points, end).size >= 3)) return recent
+    val widened = slopePaceKg(weightPaceWindow(points, end, windowDays), windowDays) ?: return recent
+    // The weeks before only help to read the last 28 days, never overrule them: a loss that has since
+    // turned to a gain, or stopped, is no pace to go by, and no goal date comes from it
+    val contradicted = recent != null && widened.isClear && (recent.isSteady || recent.kgPerWeek.sign != widened.kgPerWeek.sign)
+    return if (contradicted) widened.copy(isUnclear = true) else widened
+}
+
+/**
+ * The least-squares slope of the weigh-ins in [window], the days of a window [windowDays] long, as a
+ * weekly pace; null with too few or too close together ([weeklyPaceKg]).
+ */
+private fun slopePaceKg(window: List<WeightTrendPoint>, windowDays: Long): WeightPace? {
     if (window.size < 2 || weightTrendSpanDays(window) < WEIGHT_PACE_MIN_SPAN_DAYS) return null
     val firstDay = window.first().date.toEpochDay()
     val days = window.map { (it.date.toEpochDay() - firstDay).toDouble() }
@@ -228,8 +244,8 @@ internal fun weeklyPaceKg(points: List<WeightTrendPoint>, end: LocalDate): Weigh
  * - a goal is set and the pace is clear ([WeightPace.isClear]: neither steady nor within the swing);
  * - the range ends exactly [today] (a past range's pace says nothing about the days to come, and a
  *   range ending later holds no weigh-ins after today);
- * - the pace's window holds at least [WEIGHT_PROJECTION_MIN_WEIGH_INS] weigh-ins spanning at least
- *   [WEIGHT_PROJECTION_MIN_SPAN_DAYS];
+ * - the last [WEIGHT_PACE_WINDOW_DAYS] days, however far back the pace reaches, hold at least
+ *   [WEIGHT_PROJECTION_MIN_WEIGH_INS] weigh-ins spanning at least [WEIGHT_PROJECTION_MIN_SPAN_DAYS];
  * - the last weigh-in is at most [WEIGHT_PROJECTION_MAX_AGE_DAYS] old;
  * - the goal is reached neither by the trend nor by the last weigh-in, and the pace moves the trend
  *   toward it (the trend lags the scale, so a weigh-in already at the goal would still get a day);
@@ -287,6 +303,10 @@ internal fun weightPaceValue(paceKgPerWeek: Double, isImperial: Boolean, steady:
     val pace = if (isImperial) UnitConversions.kgToLbs(paceKgPerWeek) else paceKgPerWeek
     return "${String.format(Locale.US, "%+.1f", pace)} ${if (isImperial) "lb" else "kg"}"
 }
+
+/** The weeks a pace was worked out over, when more than 28 days: "over 6 weeks"; empty otherwise. */
+internal fun weightPaceWeeksText(windowDays: Long): String =
+    if (windowDays > WEIGHT_PACE_WINDOW_DAYS) "over ${windowDays / 7L} weeks" else ""
 
 /** The weekly pace in words: "-0.4 kg a week", "+0.3 lb a week", "Steady", or "Not clear yet". */
 internal fun weightPaceText(paceKgPerWeek: Double, isImperial: Boolean, steady: Boolean = false, unclear: Boolean = false): String = when {
