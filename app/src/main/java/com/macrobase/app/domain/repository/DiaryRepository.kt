@@ -63,7 +63,10 @@ data class DailySecondaryNutrients(
     val sodiumMg: Double? = null,
     val saturatedFatGrams: Double? = null,
     val transFatGrams: Double? = null,
-    val cholesterolMg: Double? = null
+    val cholesterolMg: Double? = null,
+    val potassiumMg: Double? = null,
+    val calciumMg: Double? = null,
+    val ironMg: Double? = null
 )
 
 /** One food logged on one day: how many entries logged it and their calories, as logged. */

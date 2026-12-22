@@ -106,7 +106,8 @@ interface DiaryDao {
     @Query(
         "SELECT dateEpochDay, SUM(loggedCalories) AS calories, SUM(loggedFiber) AS fiber, SUM(loggedSugar) AS sugar, " +
             "SUM(loggedSodium) AS sodium, SUM(loggedSaturatedFat) AS saturatedFat, SUM(loggedTransFat) AS transFat, " +
-            "SUM(loggedCholesterol) AS cholesterol FROM diary_entries " +
+            "SUM(loggedCholesterol) AS cholesterol, SUM(loggedPotassium) AS potassium, SUM(loggedCalcium) AS calcium, " +
+            "SUM(loggedIron) AS iron FROM diary_entries " +
             "WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay GROUP BY dateEpochDay"
     )
     fun observeDaySecondaryNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<DaySecondaryNutrientsRow>>
@@ -129,7 +130,10 @@ data class DaySecondaryNutrientsRow(
     val sodium: Double?,
     val saturatedFat: Double?,
     val transFat: Double?,
-    val cholesterol: Double?
+    val cholesterol: Double?,
+    val potassium: Double?,
+    val calcium: Double?,
+    val iron: Double?
 )
 
 /** One food on one day, as [DiaryDao.observeDayFoodLogs] counts it. */

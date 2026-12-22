@@ -37,17 +37,21 @@ internal fun secondaryNutrientLabel(nutrient: SecondaryNutrient): String = when 
     SecondaryNutrient.SATURATED_FAT -> "Saturated fat"
     SecondaryNutrient.TRANS_FAT -> "Trans fat"
     SecondaryNutrient.CHOLESTEROL -> "Cholesterol"
+    SecondaryNutrient.POTASSIUM -> "Potassium"
+    SecondaryNutrient.CALCIUM -> "Calcium"
+    SecondaryNutrient.IRON -> "Iron"
 }
 
 /**
  * A nutrient amount's number: milligrams whole with a thousands separator ("2,300"); grams with
- * one decimal under 10 ("0.4", "0.0" for a stated zero) and whole from 10 ("18"). Always rounded,
- * never cut down.
+ * one decimal under 10 ("0.4", "0.0" for a stated zero) and whole from 10 ("18"), and iron as grams
+ * are, since a day has only a few milligrams of it. Always rounded, never cut down.
  */
 internal fun nutrientAmountNumber(value: Double, nutrient: SecondaryNutrient): String {
     // Rounded to a tenth before choosing, so 9.97 reads "10" as 10.0 does, not "10.0"
     val tenths = (value * 10.0).roundToInt() / 10.0
-    return if (nutrient.unit == "g" && tenths < 10.0) String.format(Locale.US, "%.1f", tenths) else statsWholeNumber(value)
+    val smallAmounts = nutrient.unit == "g" || nutrient == SecondaryNutrient.IRON
+    return if (smallAmounts && tenths < 10.0) String.format(Locale.US, "%.1f", tenths) else statsWholeNumber(value)
 }
 
 /** A nutrient amount with its unit: "18 g", "2,300 mg". */

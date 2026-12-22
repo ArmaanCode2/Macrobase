@@ -406,7 +406,10 @@ class FoodDetailViewModel(
                         missing(rawCalculated.sodiumMg, catalogNutrition.sodiumMg) ||
                         missing(rawCalculated.saturatedFatGrams, catalogNutrition.saturatedFatGrams) ||
                         missing(rawCalculated.transFatGrams, catalogNutrition.transFatGrams) ||
-                        missing(rawCalculated.cholesterolMg, catalogNutrition.cholesterolMg)
+                        missing(rawCalculated.cholesterolMg, catalogNutrition.cholesterolMg) ||
+                        missing(rawCalculated.potassiumMg, catalogNutrition.potassiumMg) ||
+                        missing(rawCalculated.calciumMg, catalogNutrition.calciumMg) ||
+                        missing(rawCalculated.ironMg, catalogNutrition.ironMg)
                     )
                     // Fill in only the secondary nutrients older versions did not record; calories
                     // and macros stay the logged snapshot even if the food changed since (AGENTS.md 1.4).
@@ -429,7 +432,10 @@ class FoodDetailViewModel(
                             sodiumMg = fill(rawCalculated.sodiumMg, catalogNutrition?.sodiumMg, current.sodiumMg),
                             saturatedFatGrams = fill(rawCalculated.saturatedFatGrams, catalogNutrition?.saturatedFatGrams, current.saturatedFatGrams),
                             transFatGrams = fill(rawCalculated.transFatGrams, catalogNutrition?.transFatGrams, current.transFatGrams),
-                            cholesterolMg = fill(rawCalculated.cholesterolMg, catalogNutrition?.cholesterolMg, current.cholesterolMg)
+                            cholesterolMg = fill(rawCalculated.cholesterolMg, catalogNutrition?.cholesterolMg, current.cholesterolMg),
+                            potassiumMg = fill(rawCalculated.potassiumMg, catalogNutrition?.potassiumMg, current.potassiumMg),
+                            calciumMg = fill(rawCalculated.calciumMg, catalogNutrition?.calciumMg, current.calciumMg),
+                            ironMg = fill(rawCalculated.ironMg, catalogNutrition?.ironMg, current.ironMg)
                         )
                     } else {
                         rawCalculated
@@ -1323,6 +1329,12 @@ private fun NutritionFactsPanel(nutrition: Nutrition) {
         NutritionRow("Total sugars", nutrition.sugarGrams, "g", false)
         FactsDivider()
         NutritionRow("Protein", nutrition.proteinGrams, "g", true)
+        FactsDivider()
+        NutritionRow("Potassium", nutrition.potassiumMg, "mg", true)
+        FactsDivider()
+        NutritionRow("Calcium", nutrition.calciumMg, "mg", true)
+        FactsDivider()
+        NutritionRow("Iron", nutrition.ironMg, "mg", true)
     }
 }
 

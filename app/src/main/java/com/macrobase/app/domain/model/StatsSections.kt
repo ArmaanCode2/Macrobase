@@ -66,7 +66,10 @@ enum class SecondaryNutrient(val unit: String) {
     SODIUM("mg"),
     SATURATED_FAT("g"),
     TRANS_FAT("g"),
-    CHOLESTEROL("mg");
+    CHOLESTEROL("mg"),
+    POTASSIUM("mg"),
+    CALCIUM("mg"),
+    IRON("mg");
 
     /** This nutrient on [day]: null when no entry of the day stated it. */
     fun of(day: DailySecondaryNutrients): Double? = when (this) {
@@ -76,6 +79,9 @@ enum class SecondaryNutrient(val unit: String) {
         SATURATED_FAT -> day.saturatedFatGrams
         TRANS_FAT -> day.transFatGrams
         CHOLESTEROL -> day.cholesterolMg
+        POTASSIUM -> day.potassiumMg
+        CALCIUM -> day.calciumMg
+        IRON -> day.ironMg
     }
 }
 

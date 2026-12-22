@@ -53,6 +53,9 @@ internal fun summaryWithoutEntries(summary: DailyNutritionSummary, entryIds: Set
         totalFiberGrams = secondary.fiberGrams,
         totalSugarGrams = secondary.sugarGrams,
         totalSodiumMg = secondary.sodiumMg,
+        totalPotassiumMg = secondary.potassiumMg,
+        totalCalciumMg = secondary.calciumMg,
+        totalIronMg = secondary.ironMg,
         meals = meals
     )
 }

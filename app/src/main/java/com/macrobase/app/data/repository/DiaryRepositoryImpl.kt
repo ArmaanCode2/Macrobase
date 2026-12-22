@@ -106,6 +106,9 @@ class DiaryRepositoryImpl(
                 totalFiberGrams = totalFiber,
                 totalSugarGrams = totalSugar,
                 totalSodiumMg = totalSodium,
+                totalPotassiumMg = secondaryTotals.potassiumMg,
+                totalCalciumMg = secondaryTotals.calciumMg,
+                totalIronMg = secondaryTotals.ironMg,
                 totalWaterMl = waterMl ?: 0.0,
                 waterGoalMl = prefs.dailyWaterGoalMl,
                 meals = meals,
@@ -252,7 +255,10 @@ class DiaryRepositoryImpl(
                     sodiumMg = it.sodium,
                     saturatedFatGrams = it.saturatedFat,
                     transFatGrams = it.transFat,
-                    cholesterolMg = it.cholesterol
+                    cholesterolMg = it.cholesterol,
+                    potassiumMg = it.potassium,
+                    calciumMg = it.calcium,
+                    ironMg = it.iron
                 )
             }
         }

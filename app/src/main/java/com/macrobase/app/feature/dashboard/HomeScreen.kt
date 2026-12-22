@@ -1823,6 +1823,24 @@ private fun DailySummarySheet(summary: DailyNutritionSummary, onDismiss: () -> U
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(vertical = 2.dp)
         )
+        Text(
+            text = "Potassium: ${formatOptionalTotal(summary.totalPotassiumMg, "mg")}",
+            style = AppTypography.Body2,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
+        Text(
+            text = "Calcium: ${formatOptionalTotal(summary.totalCalciumMg, "mg")}",
+            style = AppTypography.Body2,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
+        Text(
+            text = "Iron: ${formatOptionalTotal(summary.totalIronMg, "mg")}",
+            style = AppTypography.Body2,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
     }
 }
 
