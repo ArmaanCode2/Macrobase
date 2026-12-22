@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.testutil.ViewModelsInUse
 import com.macrobase.app.domain.model.BackupRecordCountsDto
 import com.macrobase.app.domain.model.BackupManifestDto
 import java.io.File
@@ -344,12 +345,16 @@ class TrackerDeleteUndoTests {
 class RunningDeletesTests {
 
     private val running = RunningDeletes()
+    private val viewModels = ViewModelsInUse()
 
     @Before
     fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
 
     @After
-    fun tearDown() = Dispatchers.resetMain()
+    fun tearDown() {
+        viewModels.awaitWork()
+        Dispatchers.resetMain()
+    }
 
     private class Portability : PortabilityRepository {
         @Volatile
@@ -369,7 +374,7 @@ class RunningDeletesTests {
     }
 
     private fun viewModel(repo: PortabilityRepository) =
-        ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo), runningDeletes = running)
+        viewModels.keep(ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo), runningDeletes = running))
 
     @Test
     fun anExportWaitsForADeleteThatIsStillBeingWritten() = runBlocking {

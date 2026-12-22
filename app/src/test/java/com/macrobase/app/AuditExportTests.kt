@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.testutil.ViewModelsInUse
 import androidx.lifecycle.viewModelScope
 import com.macrobase.app.core.config.PortabilityConfig
 import com.macrobase.app.data.cache.CalendarMonthCodec
@@ -53,6 +54,8 @@ import java.time.LocalDate
 @OptIn(ExperimentalCoroutinesApi::class)
 class ExportTests {
 
+    private val viewModels = ViewModelsInUse()
+
     /** Writes the archive with [write]; nothing else is used by an export. */
     private class Portability(private val write: suspend (OutputStream) -> Unit = { it.write("PK".toByteArray()) }) : PortabilityRepository {
         override suspend fun exportAllUserData(): MacroBaseBackupData = error("not used")
@@ -62,7 +65,7 @@ class ExportTests {
     }
 
     private fun viewModel(repo: PortabilityRepository) =
-        ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo))
+        viewModels.keep(ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo)))
 
     @Before
     fun setUp() {
@@ -71,6 +74,7 @@ class ExportTests {
 
     @After
     fun tearDown() {
+        viewModels.awaitWork()
         Dispatchers.resetMain()
     }
 

@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.testutil.ViewModelsInUse
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -481,6 +482,8 @@ class P2PhaseTwoBackupRulesTests {
 @OptIn(ExperimentalCoroutinesApi::class)
 class P2PhaseTwoImportExportViewModelTests {
 
+    private val viewModels = ViewModelsInUse()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -488,6 +491,7 @@ class P2PhaseTwoImportExportViewModelTests {
 
     @After
     fun tearDown() {
+        viewModels.awaitWork()
         Dispatchers.resetMain()
     }
 
@@ -512,7 +516,7 @@ class P2PhaseTwoImportExportViewModelTests {
     }
 
     private fun viewModel(repo: PortabilityRepository) =
-        ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo))
+        viewModels.keep(ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo)))
 
     /** The archive is copied to the destination on the IO dispatcher; wait for the result. */
     private fun ImportExportViewModel.awaitExport() = runBlocking {

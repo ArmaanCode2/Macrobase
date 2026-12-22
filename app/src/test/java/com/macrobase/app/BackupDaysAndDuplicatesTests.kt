@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.testutil.ViewModelsInUse
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import com.macrobase.app.core.config.PortabilityConfig
@@ -483,6 +484,8 @@ class BackupDuplicateRecordTests {
 @OptIn(ExperimentalCoroutinesApi::class)
 class BackupLeftOutMessagesTests {
 
+    private val viewModels = ViewModelsInUse()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -490,6 +493,7 @@ class BackupLeftOutMessagesTests {
 
     @After
     fun tearDown() {
+        viewModels.awaitWork()
         Dispatchers.resetMain()
     }
 
@@ -510,7 +514,7 @@ class BackupLeftOutMessagesTests {
     }
 
     private fun viewModel(repo: PortabilityRepository) =
-        ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo))
+        viewModels.keep(ImportExportViewModel(ExportUserDataUseCase(repo), ValidateBackupUseCase(repo), ImportUserDataUseCase(repo)))
 
     private fun ImportExportViewModel.exported(): String? = runBlocking {
         exportBackup(outputStreamSupplier = { ByteArrayOutputStream() })
