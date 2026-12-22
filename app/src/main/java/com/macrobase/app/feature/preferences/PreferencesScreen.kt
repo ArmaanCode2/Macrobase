@@ -1,5 +1,14 @@
 package com.macrobase.app.feature.preferences
 
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import java.time.Clock
+import com.macrobase.app.domain.usecase.GetWeightHistoryUseCase
+import com.macrobase.app.domain.usecase.GetIntakeDaysUseCase
+import com.macrobase.app.core.util.DeviceClock
 import java.time.LocalDate
 import kotlinx.coroutines.flow.map
 import com.macrobase.app.domain.model.lastBackupText
@@ -159,11 +168,15 @@ class PreferencesCheck(private val fields: Map<PreferenceField, FieldCheck>, val
     val isValid: Boolean get() = isMacroSumValid && fields.values.all { it.error == null }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PreferencesViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val getGoalsUseCase: GetGoalsUseCase,
     private val updateGoalsUseCase: UpdateGoalsUseCase,
-    private val cancelScheduledGoalUseCase: CancelScheduledGoalUseCase
+    private val cancelScheduledGoalUseCase: CancelScheduledGoalUseCase,
+    private val getIntakeDaysUseCase: GetIntakeDaysUseCase? = null,
+    private val getWeightHistoryUseCase: GetWeightHistoryUseCase? = null,
+    private val clock: Clock = DeviceClock
 ) : ViewModel() {
 
     /** Live goals, for the pending-change banner. */
@@ -177,6 +190,29 @@ class PreferencesViewModel(
     /** The day of the last backup in a one-item list, so "never" (a null) differs from "not read yet" (no item). */
     val lastBackupDay: StateFlow<List<LocalDate?>> = preferencesRepository.observeLastBackupDay().map { listOf(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val estimateDay = MutableStateFlow(LocalDate.now(clock))
+
+    /** The screen is shown again: the estimate's 28 days end yesterday, whatever day it is now. */
+    fun refreshDay() {
+        estimateDay.value = LocalDate.now(clock)
+    }
+
+    /** What the user's own days say about their maintenance ([maintenanceEstimate]); null until they have been read. */
+    val maintenanceEstimate: StateFlow<MaintenanceEstimate?> = estimateDay.flatMapLatest { today ->
+        val intake = getIntakeDaysUseCase?.invoke(today.minusDays(MAINTENANCE_WINDOW_DAYS), today.minusDays(1)) ?: return@flatMapLatest flowOf(null)
+        val weighIns = getWeightHistoryUseCase?.invoke() ?: return@flatMapLatest flowOf(null)
+        combine(intake, weighIns) { days, history ->
+            maintenanceEstimate(days, history.filter { !it.date.isBefore(maintenanceWeighInsFrom(today)) }, today)
+        }
+    }.catch { e ->
+        // Without it Profile works as before
+        android.util.Log.w("PreferencesViewModel", "The maintenance estimate could not be worked out: ${e.message}")
+        emit(null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** "Use this": the estimate goes into the field as if it was typed. Only Save stores it, from tomorrow. */
+    fun useMaintenanceEstimate(kcal: Int) = onFieldChanged(PreferenceField.MAINTENANCE, kcal.toString())
 
     private val _form = MutableStateFlow(PreferencesFormState())
     val form: StateFlow<PreferencesFormState> = _form.asStateFlow()
@@ -958,6 +994,21 @@ fun PreferencesScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                val estimate by viewModel.maintenanceEstimate.collectAsState()
+                LifecycleResumeEffect(viewModel) {
+                    viewModel.refreshDay()
+                    onPauseOrDispose { }
+                }
+                estimate?.let {
+                    val fieldKcal = check.value(PreferenceField.MAINTENANCE)
+                    MaintenanceEstimateNotice(
+                        estimate = it,
+                        isImperial = form.unitSystem == UnitSystem.IMPERIAL,
+                        fieldKcal = fieldKcal,
+                        isUnsaved = fieldKcal != (goals.scheduledMaintenanceCalories ?: goals.maintenanceCalories),
+                        onUse = viewModel::useMaintenanceEstimate
+                    )
+                }
             }
 
             ProfileSection(title = "Macro split (% of calories)") {
@@ -1081,7 +1132,7 @@ internal const val FOOD_DATA_CREDIT =
         "(opendatacommons.org/licenses/odbl/1-0)."
 
 private val FieldGap = 12.dp
-private val NoteStyle = AppTypography.Body2.copy(fontSize = 12.5.sp, lineHeight = 18.sp)
+internal val NoteStyle = AppTypography.Body2.copy(fontSize = 12.5.sp, lineHeight = 18.sp)
 private val FieldLabelStyle = AppTypography.Body2.copy(fontSize = 13.sp)
 
 /** A form section: a sentence-case heading, then its fields. */
@@ -1148,7 +1199,7 @@ private fun ProfileCard(name: String, initial: Char?, strategyLine: String) {
 
 /** A rounded notice: an icon at the top left, then its lines. */
 @Composable
-private fun NoticePanel(
+internal fun NoticePanel(
     @DrawableRes icon: Int,
     tint: Color,
     fill: Color = AppColors.RowFill,
@@ -1172,7 +1223,7 @@ private fun NoticePanel(
 
 /** A text action inside a notice, at least 44 dp tall. */
 @Composable
-private fun InlineAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+internal fun InlineAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
     Box(
         modifier = Modifier
             .defaultMinSize(minHeight = Dimensions.MinTouchTarget)

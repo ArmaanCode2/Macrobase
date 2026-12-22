@@ -1,5 +1,6 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.domain.usecase.GetIntakeDaysUseCase
 import com.macrobase.app.domain.usecase.rank.NoticeRankUpUseCase
 import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.domain.usecase.BackupReminderUseCase
@@ -254,6 +255,7 @@ val useCaseModule = module {
     singleOf(::AddWeightEntryUseCase)
     singleOf(::DeleteWeightEntryUseCase)
     singleOf(::GetWaterForDateUseCase)
+    singleOf(::GetIntakeDaysUseCase)
     singleOf(::GetWaterEntriesUseCase)
     singleOf(::AddWaterEntryUseCase)
     singleOf(::UpdateWaterEntryUseCase)
