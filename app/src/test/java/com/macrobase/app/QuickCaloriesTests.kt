@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import com.macrobase.app.feature.statistics.patternNumbers
 import androidx.lifecycle.SavedStateHandle
 import androidx.room.Room
 import com.macrobase.app.core.navigation.LogContext
@@ -143,6 +144,27 @@ class QuickCaloriesRulesTests {
         // Its calories still count
         assertEquals(28, report.countedDays)
         assertEquals(28, report.mealDays[MealType.LUNCH])
+    }
+
+    // Lunch on 20 days, 12 of them typed as calories: the finding rests on the other 8, and says so
+    @Test
+    fun aLowProteinFindingNamesOnlyTheDaysItRestsOn() {
+        val foods = (1L..28L).map { QUICK_DAY.minusDays(it) }.flatMapIndexed { index, day ->
+            listOfNotNull(
+                LoggedMealNutrients(day, MealType.BREAKFAST, 500.0, 30.0),
+                when {
+                    index < 12 -> LoggedMealNutrients(day, MealType.LUNCH, 700.0, 0.0, statesMacros = false)
+                    index < 20 -> LoggedMealNutrients(day, MealType.LUNCH, 700.0, 6.0)
+                    else -> null
+                }
+            )
+        }
+        val report = findPatterns(foods, null)
+        val finding = report.findings.first { it is PatternFinding.LowProteinMeal }
+
+        assertEquals(20, report.mealDays[MealType.LUNCH])
+        assertEquals(8, report.proteinDays[MealType.LUNCH])
+        assertTrue(patternNumbers(finding, report).endsWith("lunch on 8 of 28 days"))
     }
 
     @Test

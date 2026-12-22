@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.dashboard
 
+import com.macrobase.app.domain.model.withTypedGrams
 import com.macrobase.app.core.util.RunningDeletes
 import com.macrobase.app.domain.usecase.BackupReminderUseCase
 import com.macrobase.app.domain.model.BackupReminder
@@ -688,6 +689,8 @@ class HomeViewModel(
 
     private suspend fun addToBasket(entry: DiaryEntry, date: LocalDate = entry.date, mealType: MealType = entry.mealType) {
         val fullFood = getFoodDetailsUseCase?.invoke(entry.food.id)
+            // With the typed grams Food Detail offers, so an entry logged by the gram stays one in the basket
+            ?.withTypedGrams()
             ?.takeIf { it.isSameFoodAs(entry.food) && it.canScale(it.resolveLoggedServing(entry.serving)) }
             ?: entry.food
         val matchedServing = fullFood.resolveLoggedServing(entry.serving)

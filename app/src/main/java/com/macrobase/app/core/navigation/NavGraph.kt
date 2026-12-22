@@ -582,7 +582,7 @@ fun NavGraph(
                 // On the day it logged to, so the foods just logged are on the page the message is over
                 onNavigateToDashboard = { day ->
                     day?.let(homeViewModel::onSelectDate)
-                    navController.popBackStack(Screen.Home.route, inclusive = false)
+                    navController.returnFromLogging()
                 },
                 onEditItem = { basketItemId, foodId ->
                     navController.navigate(Screen.FoodDetail.createRoute(foodId = foodId, basketItemId = basketItemId))
@@ -661,7 +661,7 @@ private fun FoodsDestination(
                 // Back to the existing dashboard rather than stacking a second one on top, on the day it logged to
                 onLogSuccess = { day ->
                     homeViewModel.onSelectDate(day)
-                    if (!navController.popBackStack(Screen.Home.route, inclusive = false)) {
+                    if (!navController.returnFromLogging()) {
                         navController.navigate(Screen.Home.todayRoute())
                     }
                 },

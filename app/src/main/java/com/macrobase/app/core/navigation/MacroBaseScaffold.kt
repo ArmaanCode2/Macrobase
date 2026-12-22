@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.imePadding
 import com.macrobase.app.core.designsystem.components.LocalMbMessages
 import com.macrobase.app.core.designsystem.components.MbMessageHost
@@ -127,6 +128,16 @@ fun MacroBaseScaffold(
     // goes false with the tap: the next screen is already open, so a rebuilt screen (a rotation)
     // must not bring the sheet back over it with its first tap unused
     var addSheetLeaving by remember { mutableStateOf(false) }
+    // The app's icon or the widget can open a screen while the sheet is up: the sheet then gives way to it
+    var addSheetOver by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(showAddSheet, navBackStackEntry?.id) {
+        val openScreen = navBackStackEntry?.id ?: return@LaunchedEffect
+        when {
+            !showAddSheet -> addSheetOver = null
+            addSheetOver == null -> addSheetOver = openScreen
+            addSheetOver != openScreen -> showAddSheet = false
+        }
+    }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
     val density = LocalDensity.current
@@ -462,7 +473,7 @@ internal fun savesTabLeft(openRoutes: List<String?>): Boolean =
     openRoutes.none { it == Screen.CustomFoods.route || it == Screen.EditCustomFood.route || it == Screen.NutritionLabelScanner.route } &&
         openRoutes.lastOrNull() != Screen.FoodDetail.route
 
-private fun NavHostController.openRoutes(): List<String?> = currentBackStack.value.map { it.destination.route }
+internal fun NavHostController.openRoutes(): List<String?> = currentBackStack.value.map { it.destination.route }
 
 /**
  * Back from Stats, Rank or Profile: Home, as before, with the tab kept to come back to, like a tap

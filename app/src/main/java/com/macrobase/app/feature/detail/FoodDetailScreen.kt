@@ -493,6 +493,7 @@ class FoodDetailViewModel(
             val lastPortion = if (editingBasketItemId == null) lastPortionOf(item) else null
             val defaultServing = basketItem?.serving ?: lastPortion?.serving ?: (servings.firstOrNull { it.isDefault } ?: servings.first())
             val initialQty = basketItem?.quantity ?: lastPortion?.quantity ?: 1.0
+            amountIsRemembered = basketItem == null && lastPortion != null
             
             loggedBasis = basketItem?.let { LoggedBasis(it.serving, it.quantity, it.calculatedNutrition) }
             val calculated = nutritionFor(item, defaultServing, initialQty)
@@ -547,7 +548,11 @@ class FoodDetailViewModel(
         }
     }
 
+    /** True while the amount is the one last logged and nothing was typed: it belongs to that serving only. */
+    private var amountIsRemembered = false
+
     fun onQuantityChange(newQuantityText: String) {
+        amountIsRemembered = false
         val food = _uiState.value.food ?: return
         val serving = _uiState.value.selectedServing ?: return
         val qty = parsePositiveQuantity(newQuantityText)
@@ -574,13 +579,18 @@ class FoodDetailViewModel(
 
     fun onServingSelected(serving: Serving) {
         val food = _uiState.value.food ?: return
-        val qty = _uiState.value.enteredQuantity
+        // 45 remembered for "1 g" is not 45 scoops: another serving starts at 1, as on a food never logged
+        val startsAtOne = amountIsRemembered && serving != _uiState.value.selectedServing
+        if (startsAtOne) amountIsRemembered = false
+        val qty = if (startsAtOne) 1.0 else _uiState.value.enteredQuantity
 
         val calculated = nutritionFor(food, serving, qty)
         val split = MacroCalorieSplit.fromNutrition(calculated)
 
         _uiState.update {
             it.copy(
+                enteredQuantity = qty,
+                quantityInputText = if (startsAtOne) formatQuantityForInput(qty) else it.quantityInputText,
                 selectedServing = serving,
                 calculatedNutrition = calculated,
                 macroCalorieSplit = split

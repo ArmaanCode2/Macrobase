@@ -79,10 +79,10 @@ internal fun patternNumbers(finding: PatternFinding, report: PatternsReport): St
         is PatternFinding.SodiumPeakMeal -> "${kcal(finding.sodiumPer1000Kcal)} mg vs ${kcal(finding.overallPer1000Kcal)} mg sodium per 1,000 kcal"
     }
     val days = when (finding) {
-        is PatternFinding.LowProteinMeal -> mealDaysText(finding.meal, report)
+        is PatternFinding.LowProteinMeal -> mealDaysText(finding.meal, report.proteinDays, report)
         is PatternFinding.HighCalorieWeekday -> weekdayDaysText(finding.weekday, report)
         is PatternFinding.SugarPeakWeekday -> weekdayDaysText(finding.weekday, report)
-        is PatternFinding.SodiumPeakMeal -> mealDaysText(finding.meal, report)
+        is PatternFinding.SodiumPeakMeal -> mealDaysText(finding.meal, report.mealDays, report)
     }
     return "$numbers \u2022 $days"
 }
@@ -95,8 +95,8 @@ private fun weekdayDaysText(day: DayOfWeek, report: PatternsReport): String {
 }
 
 /** "breakfast on 12 of 20 days". */
-private fun mealDaysText(meal: MealType, report: PatternsReport): String =
-    "${mealInSentence(meal)} on ${report.mealDays[meal] ?: 0} of ${countedDaysText(report)}"
+private fun mealDaysText(meal: MealType, mealDays: Map<MealType, Int>, report: PatternsReport): String =
+    "${mealInSentence(meal)} on ${mealDays[meal] ?: 0} of ${countedDaysText(report)}"
 
 private fun countedDaysText(report: PatternsReport): String = "${report.countedDays} ${if (report.countedDays == 1) "day" else "days"}"
 

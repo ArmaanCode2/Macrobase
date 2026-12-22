@@ -63,7 +63,7 @@ class AppShortcutTests {
     private fun navController(): NavHostController = NavHostController(app).apply {
         navigatorProvider.addNavigator(ComposeNavigator())
         graph = createGraph(startDestination = Screen.Home.route) {
-            for (screen in listOf(Screen.Home, Screen.Search, Screen.EditCustomFood, Screen.NutritionLabelScanner, Screen.Water, Screen.ImportExport)) {
+            for (screen in listOf(Screen.Home, Screen.Search, Screen.EditCustomFood, Screen.NutritionLabelScanner, Screen.Water, Screen.ImportExport, Screen.Basket)) {
                 composable(
                     screen.route,
                     arguments = Regex("""\{(\w+)\}""").findAll(screen.route).map { match ->
@@ -101,6 +101,43 @@ class AppShortcutTests {
         nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
         nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
         assertEquals(listOf(Screen.Home.route, Screen.Search.route), nav.routes())
+    }
+
+    // Water left on yesterday, then "Log water" on the icon: a new Water screen, which starts on today
+    @Test
+    fun waterIsOpenedAnewSoItIsOnToday() {
+        val nav = navController()
+        nav.openShortcut(AppShortcut.LOG_WATER, MealType.LUNCH)
+        val left = nav.currentBackStackEntry!!.id
+        nav.openShortcut(AppShortcut.LOG_WATER, MealType.LUNCH)
+
+        assertEquals(listOf(Screen.Home.route, Screen.Water.route), nav.routes())
+        assertTrue(nav.currentBackStackEntry!!.id != left)
+        assertNull(nav.currentBackStackEntry!!.arguments!!.getString("dateEpochDay"))
+    }
+
+    // Search opened by a shortcut over a half-filled form: logging from it comes back to the form
+    @Test
+    fun loggingOverAnOpenFormComesBackToTheForm() {
+        val nav = navController()
+        nav.navigate(Screen.EditCustomFood.createRoute())
+        nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
+        nav.navigate(Screen.Basket.route)
+
+        assertTrue(nav.returnFromLogging())
+        assertEquals(listOf(Screen.Home.route, Screen.EditCustomFood.route), nav.routes())
+    }
+
+    @Test
+    fun loggingWithNoFormOpenGoesHome() {
+        val nav = navController()
+        nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
+        nav.navigate(Screen.Basket.route)
+
+        assertTrue(nav.returnFromLogging())
+        assertEquals(listOf(Screen.Home.route), nav.routes())
+        // The form in use itself is not one that was left
+        assertNull(formLeftOpen(listOf(Screen.Home.route, Screen.EditCustomFood.route)))
     }
 
     // The scan fills the form under it, and a second scanner would fight the first for the camera

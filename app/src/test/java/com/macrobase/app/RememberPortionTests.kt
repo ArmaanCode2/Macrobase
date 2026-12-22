@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import com.macrobase.app.domain.usecase.GetDailyDiaryUseCase
+import com.macrobase.app.feature.dashboard.HomeViewModel
 import androidx.room.Room
 import com.macrobase.app.data.cache.CachedDiaryRepository
 import com.macrobase.app.data.cache.FiguresCache
@@ -87,13 +89,17 @@ private val whey = CustomFood(
     nutritionPerServing = Nutrition(calories = 120.0, proteinGrams = 24.0, carbsGrams = 3.0, fatGrams = 1.5)
 ).toFood()
 
-private fun logged(food: Food, description: String, grams: Double, quantity: Double, id: Long = 1L, name: String = food.name): DiaryEntry {
+/** What an entry holds that is edited: values of its own, not the food's. */
+private val ownValues = Nutrition(calories = 111.0, proteinGrams = 1.0, carbsGrams = 2.0, fatGrams = 3.0)
+
+/** An entry that holds about what its food states for that amount, unless it is given its [values]. */
+private fun logged(food: Food, description: String, grams: Double, quantity: Double, id: Long = 1L, name: String = food.name, values: Nutrition? = null): DiaryEntry {
     val serving = Serving(description = description, unit = ServingUnit.fromString(description), gramWeight = grams)
-    val values = Nutrition(calories = 111.0, proteinGrams = 1.0, carbsGrams = 2.0, fatGrams = 3.0)
+    val holds = values ?: food.servingLike(serving)?.takeIf { quantity.isFinite() }?.let { food.nutritionFor(it, quantity).scale(0.9) } ?: ownValues
     return DiaryEntry(
         id = id, uuid = "entry-$id", date = PORTION_DAY, mealType = MealType.LUNCH,
-        food = food.copy(name = name, servings = listOf(serving.copy(isDefault = true)), nutrition = values, isSnapshot = true),
-        serving = serving, quantity = quantity, calculatedNutrition = values
+        food = food.copy(name = name, servings = listOf(serving.copy(isDefault = true)), nutrition = holds, isSnapshot = true),
+        serving = serving, quantity = quantity, calculatedNutrition = holds
     )
 }
 
@@ -169,6 +175,28 @@ class LastPortionMatchTests {
         for (quantity in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
             assertNull(last(rice, logged(rice, "1 cup", 158.0, quantity)))
         }
+    }
+
+    // Until version 1.2.2 the "100 g" serving was typed in grams: 150 was 150 g, and is 150 x 100 g now
+    @Test
+    fun anAmountFromWhenItWasTypedInGramsIsNotRemembered() {
+        val old = logged(rice, "100 g", 100.0, 150.0).let { it.copy(calculatedNutrition = rice.nutritionFor(rice.servings.first { s -> s.gramWeight == 100.0 }, 1.5)) }
+        assertNull(last(rice, old))
+
+        // A custom food's portion was typed in its own grams: "30.0 g" as 30
+        val portion = Serving(id = 1, description = "30 g", unit = ServingUnit.GRAMS, gramWeight = 30.0, isDefault = true)
+        val bar = rice.copy(id = 100_000_007L, source = FoodSource.CUSTOM_USER, isUserOwned = true, servings = listOf(portion))
+        assertNull(last(bar, logged(bar, "30.0 g", 30.0, 30.0).copy(calculatedNutrition = bar.nutritionFor(portion, 1.0))))
+        assertEquals(2.0, last(bar, logged(bar, "30.0 g", 30.0, 2.0).copy(calculatedNutrition = bar.nutritionFor(portion, 2.0)))!!.quantity, 0.0)
+    }
+
+    // A label corrected since, or a food with no calories, changes nothing
+    @Test
+    fun aFoodWhoseValuesChangedALittleIsStillRemembered() {
+        val cup = rice.servings[1]
+        assertEquals(2.0, last(rice, logged(rice, cup.description, cup.gramWeight, 2.0).copy(calculatedNutrition = rice.nutritionFor(cup, 2.0).scale(0.7)))!!.quantity, 0.0)
+        val water = rice.copy(nutrition = Nutrition.ZERO)
+        assertEquals(3.0, last(water, logged(water, cup.description, cup.gramWeight, 3.0).copy(calculatedNutrition = Nutrition.ZERO))!!.quantity, 0.0)
     }
 
     @Test
@@ -263,6 +291,50 @@ class RememberPortionDetailTests {
         assertEquals(180.0, env.state.calculatedNutrition.calories, 1e-9)
     }
 
+    // 45 remembered for "1 g" is not 45 scoops
+    @Test
+    fun anotherServingStartsAtOneUntilAnAmountIsTyped() = runTest(dispatcher) {
+        val env = Env(whey, PortionDiary(logged(whey, "1 g", 1.0, 45.0)))
+        env.viewModel.openFood(WHEY_ID)
+        advanceUntilIdle()
+        val scoop = env.state.availableServings.first { it.isDefault }
+        val gram = env.state.selectedServing!!
+
+        // A tap on the serving in use changes nothing
+        env.viewModel.onServingSelected(gram)
+        assertEquals("45", env.state.quantityInputText)
+        env.viewModel.onServingSelected(scoop)
+        assertEquals("1", env.state.quantityInputText)
+        assertEquals(120.0, env.state.calculatedNutrition.calories, 1e-9)
+
+        // A typed amount is the user's own and stays, as it always has
+        env.viewModel.onQuantityChange("2")
+        env.viewModel.onServingSelected(gram)
+        assertEquals("2", env.state.quantityInputText)
+    }
+
+    // Home's Copy of an entry logged by the gram: the basket can change it to another serving and back
+    @Test
+    fun aCopiedEntryInTypedGramsKeepsTheGramsInTheBasket() = runTest(dispatcher) {
+        val diary = PortionDiary(null)
+        val basket = InMemoryBasketRepository()
+        val home = HomeViewModel(
+            getDailyDiaryUseCase = GetDailyDiaryUseCase(diary),
+            deleteDiaryEntryUseCase = DeleteDiaryEntryUseCase(diary),
+            addFoodToBasketUseCase = AddFoodToBasketUseCase(basket),
+            clock = MutableTestClock(PORTION_DAY),
+            getFoodDetailsUseCase = GetFoodDetailsUseCase(PortionFoods(biscuit))
+        )
+
+        home.copyEntry(logged(biscuit, "1 g", 1.0, 45.0, values = ownValues))
+        advanceUntilIdle()
+
+        val item = basket.items.value.single()
+        assertEquals(listOf("100 g", "1 g"), item.food.servings.map { it.description })
+        assertEquals(item.food.servings[1], item.serving)
+        assertEquals(111.0, item.calculatedNutrition.calories, 0.0)
+    }
+
     @Test
     fun aFoodLoggedUnderAnotherNameOpensAtItsDefault() = runTest(dispatcher) {
         val env = Env(rice, PortionDiary(logged(rice, "1 cup", 158.0, 3.0, name = "Poha")))
@@ -286,7 +358,7 @@ class RememberPortionDetailTests {
     @Test
     fun aDiaryEntryKeepsItsOwnAmount() = runTest(dispatcher) {
         val diary = PortionDiary(logged(rice, "1 cup", 158.0, 3.0, id = 2L))
-        diary.stored += logged(rice, "100 g", 100.0, 2.0, id = 1L)
+        diary.stored += logged(rice, "100 g", 100.0, 2.0, id = 1L, values = ownValues)
         val env = Env(rice, diary)
         env.viewModel.openFood(RICE_ID, entryId = 1L)
         advanceUntilIdle()
@@ -313,7 +385,7 @@ class RememberPortionDetailTests {
     @Test
     fun anEntryInTypedGramsIsEditedInGrams() = runTest(dispatcher) {
         val diary = PortionDiary(null)
-        diary.stored += logged(biscuit, "1 g", 1.0, 45.0, id = 1L)
+        diary.stored += logged(biscuit, "1 g", 1.0, 45.0, id = 1L, values = ownValues)
         val env = Env(biscuit, diary)
         env.viewModel.openFood(BISCUIT_ID, entryId = 1L)
         advanceUntilIdle()
@@ -344,7 +416,8 @@ class LastEntryQueryTests {
     private fun row(uuid: String, foodId: Long, quantity: Double, createdAt: Long, day: LocalDate = PORTION_DAY) = DiaryEntryEntity(
         uuid = uuid, dateEpochDay = day.toEpochDay(), mealType = MealType.LUNCH.name, foodId = foodId, foodName = "Rice, cooked",
         userQuantity = quantity, servingDescription = "1 cup", gramWeight = 158.0,
-        loggedCalories = 200.0, loggedProtein = 1.0, loggedCarbs = 1.0, loggedFat = 1.0, createdAt = createdAt
+        // What the cooked rice holds in that many cups
+        loggedCalories = 205.4 * quantity, loggedProtein = 4.3 * quantity, loggedCarbs = 44.2 * quantity, loggedFat = 0.5 * quantity, createdAt = createdAt
     )
 
     @Test
