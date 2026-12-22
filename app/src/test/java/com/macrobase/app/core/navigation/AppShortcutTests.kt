@@ -86,6 +86,18 @@ class AppShortcutTests {
         getBackStackEntry(Screen.EditCustomFood.route).savedStateHandle[FORM_HOLDS_INPUT] = true
     }
 
+    // What the two screens say of themselves, which the tests here set by hand
+    @Test
+    fun theFormAndTheEntrysPageSayWhenTheyAreHalfDone() {
+        fun source(path: String) = listOf(java.io.File("src/main/java/com/macrobase/app/$path"), java.io.File("app/src/main/java/com/macrobase/app/$path"))
+            .first { it.isFile }.readText().replace("\r\n", "\n")
+        val graph = source("core/navigation/NavGraph.kt")
+        assertTrue(graph.contains("combine(viewModel.form, viewModel.existingFood) { _, _ -> viewModel.hasUnsavedChanges() }"))
+        assertTrue(graph.contains(".collect { backStackEntry.savedStateHandle[FORM_HOLDS_INPUT] = it }"))
+        assertTrue(graph.contains("onEditingEntry = { backStackEntry.savedStateHandle[FORM_HOLDS_INPUT] = it }"))
+        assertTrue(source("feature/detail/FoodDetailScreen.kt").contains("LaunchedEffect(isDiaryEdit) { onEditingEntry(isDiaryEdit) }"))
+    }
+
     private fun NavHostController.routes() = currentBackStack.value.mapNotNull { it.destination.route }
 
     @Test
@@ -154,6 +166,7 @@ class AppShortcutTests {
     fun loggingOverAnEntryBeingEditedComesBackToThatEntry() {
         val nav = navController()
         nav.navigate(Screen.FoodDetail.createRoute(foodId = 7L, entryId = 41L))
+        nav.currentBackStackEntry!!.savedStateHandle[FORM_HOLDS_INPUT] = true
         nav.openShortcut(AppShortcut.SEARCH, MealType.LUNCH)
         nav.navigate(Screen.Basket.route)
         // The page of a food in the basket, opened and closed again or still open, is not that entry's
@@ -163,6 +176,19 @@ class AppShortcutTests {
         assertTrue(nav.returnFromLogging())
         assertEquals(listOf(Screen.Home.route, Screen.FoodDetail.route), nav.routes())
         assertEquals("41", nav.currentBackStackEntry!!.arguments!!.getString("entryId"))
+    }
+
+    // Copy > View > Log: the page is the copy's by then, and the copy is logged. Its route still names the entry
+    @Test
+    fun loggingAnEntrysCopyGoesHomeAndNotToItsOldPage() {
+        val nav = navController()
+        nav.navigate(Screen.FoodDetail.createRoute(foodId = 7L, entryId = 41L))
+        nav.currentBackStackEntry!!.savedStateHandle[FORM_HOLDS_INPUT] = true
+        nav.currentBackStackEntry!!.savedStateHandle[FORM_HOLDS_INPUT] = false
+        nav.openBasket()
+
+        assertTrue(nav.returnFromLogging())
+        assertEquals(listOf(Screen.Home.route), nav.routes())
     }
 
     // The form was opened from the Basket's own "Add food": opening the Basket must not go back past it

@@ -27,18 +27,21 @@ fun NavHostController.openShortcut(shortcut: AppShortcut, meal: MealType) {
     }
 }
 
-/** Set on a custom food form's back stack entry while leaving the form would lose something ([holdsInput]). */
+/**
+ * Set on the back stack entry of a custom food form while leaving it would lose something, and of a
+ * food's page while it edits a diary entry ([holdsInput]). The screens above cannot ask a ViewModel.
+ */
 internal const val FORM_HOLDS_INPUT = "form_holds_input"
 
 /**
  * Whether this open screen is one to come back to rather than to go past: a form, or a diary entry
  * being edited. A custom food form counts only once something is in it: the label scanner puts an
- * empty one under itself, which the user never saw.
+ * empty one under itself, which the user never saw. An entry's page counts until "Copy" turns it
+ * into the page of a new basket item, which logging the basket finishes.
  */
 private fun NavBackStackEntry.holdsInput(): Boolean = when (destination.route) {
-    Screen.EditCustomFood.route -> savedStateHandle.get<Boolean>(FORM_HOLDS_INPUT) == true
+    Screen.EditCustomFood.route, Screen.FoodDetail.route -> savedStateHandle.get<Boolean>(FORM_HOLDS_INPUT) == true
     Screen.EditRecipe.route, Screen.QuickCalories.route -> true
-    Screen.FoodDetail.route -> arguments?.getString("entryId") != null
     else -> false
 }
 

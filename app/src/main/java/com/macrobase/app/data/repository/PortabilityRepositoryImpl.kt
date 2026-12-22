@@ -316,9 +316,8 @@ class PortabilityRepositoryImpl(
                     // The backup's finished days in place of this phone's; a backup from before
                     // format 1.5.0 has none
                     preferencesRepository.restoreFinishedDays(finishedDaysOf(records), replace = true)
-                    // Last: it only keeps two small moments quiet, and must not stop what is above it
-                    preferencesRepository.settleMomentsAfterRestore()
                 }
+                settleMoments()
 
                 ImportResult(
                     isSuccess = true,
@@ -481,8 +480,8 @@ class PortabilityRepositoryImpl(
                     // when the profile is kept
                     val finishedDays = finishedDaysOf(records)
                     if (finishedDays.isNotEmpty()) preferencesRepository.restoreFinishedDays(finishedDays, replace = false)
-                    preferencesRepository.settleMomentsAfterRestore()
                 }
+                settleMoments()
 
                 val kept = when {
                     keptGoals && keptProfile -> "goals and profile were"
@@ -521,6 +520,21 @@ class PortabilityRepositoryImpl(
         // widget's totals even when it leaves the goals alone (BUG-048)
         if (result.isSuccess) onUserDataChanged()
         result
+    }
+
+    /**
+     * The records are this phone's now, so neither the rank nor today's target is news. Whether or not
+     * the goals and the profile could be written, and never a reason to call the restore half done: it
+     * only keeps two small moments quiet.
+     */
+    private suspend fun settleMoments() {
+        try {
+            preferencesRepository.settleMomentsAfterRestore()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("PortabilityRepository", "The moments after a restore were not kept quiet: ${e.message}")
+        }
     }
 
     /**

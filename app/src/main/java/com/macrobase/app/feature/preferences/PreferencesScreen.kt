@@ -201,9 +201,9 @@ class PreferencesViewModel(
     /** What the user's own days say about their maintenance ([maintenanceEstimate]); null until they have been read. */
     val maintenanceEstimate: StateFlow<MaintenanceEstimate?> = estimateDay.flatMapLatest { today ->
         val intake = getIntakeDaysUseCase?.invoke(today.minusDays(MAINTENANCE_WINDOW_DAYS), today.minusDays(1)) ?: return@flatMapLatest flowOf(null)
-        val weighIns = getWeightHistoryUseCase?.invoke() ?: return@flatMapLatest flowOf(null)
+        val weighIns = getWeightHistoryUseCase?.invoke(maintenanceWeighInsFrom(today), today) ?: return@flatMapLatest flowOf(null)
         combine(intake, weighIns) { days, history ->
-            maintenanceEstimate(days, history.filter { !it.date.isBefore(maintenanceWeighInsFrom(today)) }, today)
+            maintenanceEstimate(days, history, today)
         }
     }.catch { e ->
         // Without it Profile works as before
@@ -480,9 +480,11 @@ class PreferencesViewModel(
                     ) ?: currentGoals.maintenanceCalories
                 )
                 // Choosing the strategy in force again, with its maintenance, while a change waits
-                // for tomorrow means the user changed their mind: drop the change (BUG-031). Only a
-                // strategy the user picked does this, never a weight edit
-                if (edited(ProfileField.STRATEGY) && currentGoals.scheduledFitnessGoal != null &&
+                // for tomorrow means the user changed their mind: drop the change (BUG-031). So does
+                // typing the maintenance in force, or "Use this" when the estimate is that number.
+                // Only what the user picked or typed does this, never a weight edit
+                val choseMaintenance = isTypedChange(form, PreferenceField.MAINTENANCE)
+                if ((edited(ProfileField.STRATEGY) || choseMaintenance) && currentGoals.scheduledFitnessGoal != null &&
                     goal.fitnessGoal == currentGoals.fitnessGoal && goal.maintenanceCalories == currentGoals.maintenanceCalories
                 ) {
                     cancelScheduledGoalUseCase()

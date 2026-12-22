@@ -139,7 +139,8 @@ class BasketViewModel(
         val item = currentItems.firstOrNull { it.id == itemId } ?: return
 
         // 225 g of a recipe are not 225 servings: changing between the two starts at one serving again
-        val quantity = if (item.food.source == FoodSource.RECIPE && newServing != item.serving) {
+        val startsAgain = item.food.source == FoodSource.RECIPE && Recipe.isOtherMeasure(newServing, item.serving)
+        val quantity = if (startsAgain) {
             Recipe.oneServingIn(newServing, item.food.defaultServing?.gramWeight)
         } else {
             item.quantity
@@ -150,6 +151,8 @@ class BasketViewModel(
             quantity = quantity,
             calculatedNutrition = newNutrition
         )
+        // The amount that could not be read is replaced, and its error with it
+        if (startsAgain) _typedInvalidIds.update { it - itemId }
         updateBasketItemUseCase(updatedItem)
     }
 

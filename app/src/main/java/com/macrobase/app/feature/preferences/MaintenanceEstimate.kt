@@ -24,6 +24,13 @@ internal const val MAINTENANCE_WINDOW_DAYS = 28L
 /** How many of those days need food: fewer say too little about what is usually eaten. */
 internal const val MAINTENANCE_MIN_DAYS = 21
 
+/**
+ * How many weigh-ins those days need. With fewer, the pace is read from up to 12 weeks, and a loss
+ * from two months ago would be set against what was eaten this month; and two equal weigh-ins would
+ * pass for a steady weight.
+ */
+internal const val MAINTENANCE_MIN_WEIGH_INS = 3
+
 /** About what a kilogram of body weight holds, in kcal. */
 private const val KCAL_PER_KG = 7700.0
 
@@ -38,7 +45,7 @@ sealed interface MaintenanceEstimate {
     /** [more] days are missing. */
     data class NeedsDays(val more: Int, val finishedOnly: Boolean) : MaintenanceEstimate
 
-    /** Too few weigh-ins, or too close together, for any pace. */
+    /** Fewer than [MAINTENANCE_MIN_WEIGH_INS] weigh-ins in those days, or too close together for any pace. */
     data object NeedsWeighIns : MaintenanceEstimate
 
     /** The weigh-ins swing more than they move. */
@@ -65,6 +72,7 @@ internal fun maintenanceEstimate(intake: IntakeDays, weighIns: List<WeightEntry>
     val days = statsCountedDays(inWindow, intake.finished.takeIf { finishedOnly })
     if (days.size < MAINTENANCE_MIN_DAYS) return MaintenanceEstimate.NeedsDays(MAINTENANCE_MIN_DAYS - days.size, finishedOnly)
 
+    if (weighIns.filter { it.date in start..end }.distinctBy { it.date }.size < MAINTENANCE_MIN_WEIGH_INS) return MaintenanceEstimate.NeedsWeighIns
     val pace = weeklyPaceKg(weightTrend(weighIns.filter { !it.date.isAfter(end) }), end) ?: return MaintenanceEstimate.NeedsWeighIns
     if (pace.isUnclear) return MaintenanceEstimate.UnclearWeight
 
@@ -106,7 +114,7 @@ internal fun maintenanceEstimateBasis(estimate: MaintenanceEstimate, isImperial:
     } else {
         "It needs $MAINTENANCE_MIN_DAYS of the last $MAINTENANCE_WINDOW_DAYS days with food, and your weight."
     }
-    MaintenanceEstimate.NeedsWeighIns -> "It needs weigh-ins from the last $MAINTENANCE_WINDOW_DAYS days, over a week or more."
+    MaintenanceEstimate.NeedsWeighIns -> "It needs $MAINTENANCE_MIN_WEIGH_INS weigh-ins from the last $MAINTENANCE_WINDOW_DAYS days, over a week or more."
     MaintenanceEstimate.UnclearWeight -> "It goes up and down more than it moves. More weigh-ins make it clear."
     MaintenanceEstimate.Unlikely -> "Check that whole days are logged and that no weigh-in is mistyped."
 }

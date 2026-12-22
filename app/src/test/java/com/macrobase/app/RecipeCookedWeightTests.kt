@@ -245,7 +245,10 @@ class RecipeCookedWeightStorageTests {
             ClearBasketUseCase(basket), CommitBasketUseCase(basket, diary), CalculateNutritionForServingUseCase()
         )
         // The screen is open
-        val watching = CoroutineScope(Dispatchers.Unconfined).launch { vm.items.collect {} }
+        val watching = CoroutineScope(Dispatchers.Unconfined).launch {
+            launch { vm.items.collect {} }
+            launch { vm.invalidQuantityIds.collect {} }
+        }
         val id = basket.items.value.single().id
         fun state() = basket.items.value.single().let { Triple(it.serving, it.quantity, it.calculatedNutrition.calories) }
 
@@ -259,6 +262,15 @@ class RecipeCookedWeightStorageTests {
         vm.onQuantityChange(id, "90")
         vm.onServingChange(id, gram)
         assertEquals(90.0, state().second, 0.0)
+        // Nor when the item's own differs in being the default, as a copied entry's does
+        vm.onServingChange(id, gram.copy(isDefault = true))
+        assertEquals(90.0, state().second, 0.0)
+        // An amount that could not be read is replaced, so nothing keeps the basket from being logged
+        vm.onQuantityChange(id, "")
+        assertEquals(setOf(id), vm.invalidQuantityIds.value)
+        vm.onServingChange(id, serving)
+        assertEquals(1.0, state().second, 0.0)
+        assertTrue(vm.invalidQuantityIds.value.isEmpty())
         watching.cancel()
     }
 

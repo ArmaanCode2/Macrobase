@@ -375,7 +375,8 @@ fun NavGraph(
                 basketItemId = basketItemIdArg,
                 onNavigateBack = { navController.popIfCurrent(backStackEntry) },
                 // Runs from the message's "View" after this screen has closed, so it holds only the app's navController
-                onOpenBasket = { navController.openBasket() }
+                onOpenBasket = { navController.openBasket() },
+                onEditingEntry = { backStackEntry.savedStateHandle[FORM_HOLDS_INPUT] = it }
             )
         }
 
@@ -521,7 +522,6 @@ fun NavGraph(
             val viewModel: CustomFoodsViewModel = koinViewModel()
             val barcodeArg = backStackEntry.arguments?.getString("barcode")
             LaunchedEffect(viewModel, barcodeArg) { if (barcodeArg != null) viewModel.startWithBarcode(barcodeArg) }
-            // Kept on the entry for the screens above this one, which cannot ask its ViewModel
             LaunchedEffect(viewModel, backStackEntry) {
                 combine(viewModel.form, viewModel.existingFood) { _, _ -> viewModel.hasUnsavedChanges() }
                     .distinctUntilChanged()

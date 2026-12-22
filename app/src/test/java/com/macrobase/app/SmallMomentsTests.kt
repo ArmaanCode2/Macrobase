@@ -328,8 +328,9 @@ class SmallMomentWiringTests {
     @Test
     fun aRestoreSettlesTheMomentsAfterTheGoalsAndTheProfile() {
         val restore = source("data/repository/PortabilityRepositoryImpl.kt")
-        // Both ways to restore
-        assertEquals(2, Regex("""preferencesRepository\.settleMomentsAfterRestore\(\)\n                }\n""").findAll(restore).count())
+        // Both ways to restore, outside what reports the goals and the profile as not saved
+        assertEquals(2, Regex("""\n                }\n                settleMoments\(\)\n""").findAll(restore).count())
+        assertEquals(1, Regex("""preferencesRepository\.settleMomentsAfterRestore\(\)""").findAll(restore).count())
         assertEquals(4, RankScoringConfig.RULES_VERSION)
     }
 }

@@ -124,6 +124,14 @@ data class Recipe(
         fun oneServingIn(serving: Serving, gramsPerServing: Double?): Double =
             if (serving.unit != ServingUnit.GRAMS || gramsPerServing == null) 1.0 else gramsPerServing.roundToInt().coerceAtLeast(1).toDouble()
 
+        /**
+         * Whether [serving] is not the kind [other] is, grams or servings. Not whether they are equal:
+         * the serving kept with an older or copied entry can differ from the recipe's own in its
+         * weight, or in being the default, and choosing the one in use must change nothing.
+         */
+        fun isOtherMeasure(serving: Serving, other: Serving?): Boolean =
+            (serving.unit == ServingUnit.GRAMS) != (other?.unit == ServingUnit.GRAMS)
+
         /** Recipe row id for a food id in the recipe range, or null for any other food id. */
         fun rowIdOrNull(foodId: Long): Long? =
             if (foodId > FOOD_ID_OFFSET && foodId < FOOD_ID_RANGE_END) foodId - FOOD_ID_OFFSET else null

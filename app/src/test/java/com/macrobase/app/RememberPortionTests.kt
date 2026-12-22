@@ -1,5 +1,7 @@
 package com.macrobase.app
 
+import org.junit.Assert.assertTrue
+import com.macrobase.app.domain.model.Recipe
 import com.macrobase.app.domain.usecase.GetDailyDiaryUseCase
 import com.macrobase.app.feature.dashboard.HomeViewModel
 import androidx.room.Room
@@ -311,6 +313,34 @@ class RememberPortionDetailTests {
         env.viewModel.onQuantityChange("2")
         env.viewModel.onServingSelected(gram)
         assertEquals("2", env.state.quantityInputText)
+    }
+
+    // A weighed recipe opened from the basket: 225 g are not 225 servings, and the text that could not be read goes with its error
+    @Test
+    fun anotherServingOfARecipeStartsAtOneServing() = runTest(dispatcher) {
+        val pot = Recipe(
+            id = 3L, name = "Dal", servingsProduced = 4, cookedWeightGrams = 900.0,
+            savedNutritionPerServing = Nutrition(calories = 325.0, proteinGrams = 10.0, carbsGrams = 40.0, fatGrams = 8.0)
+        ).toFood()
+        val env = Env(pot, PortionDiary(null))
+        env.viewModel.openFood(pot.id)
+        advanceUntilIdle()
+        val (serving, gram) = env.state.availableServings
+
+        env.viewModel.onServingSelected(gram)
+        assertEquals("225", env.state.quantityInputText)
+        assertEquals(325.0, env.state.calculatedNutrition.calories, 1e-9)
+        env.viewModel.onQuantityChange("")
+        assertTrue(env.state.quantityError != null)
+        env.viewModel.onServingSelected(serving)
+        assertEquals("1", env.state.quantityInputText)
+        assertNull(env.state.quantityError)
+
+        // The serving in use, as a copied entry keeps it: the same one, only not marked as the default
+        env.viewModel.onQuantityChange("3")
+        env.viewModel.onServingSelected(serving.copy(isDefault = false))
+        assertEquals("3", env.state.quantityInputText)
+        assertEquals(975.0, env.state.calculatedNutrition.calories, 1e-9)
     }
 
     // Home's Copy of an entry logged by the gram: the basket can change it to another serving and back

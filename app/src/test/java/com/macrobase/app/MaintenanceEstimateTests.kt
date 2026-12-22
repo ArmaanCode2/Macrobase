@@ -145,6 +145,20 @@ class MaintenanceEstimateRuleTests {
         assertEquals(MaintenanceEstimate.NeedsWeighIns, estimate(daysOf(2000.0), listOf(WeightEntry(id = 1, date = ESTIMATE_DAY, weightKg = 80.0))))
     }
 
+    // Weight flat for these four weeks after a loss in the weeks before: set against this month's
+    // food, that old loss would say some 300 kcal too much
+    @Test
+    fun aLossFromBeforeTheseDaysIsNotSetAgainstTheirFood() {
+        fun weighIn(ago: Long, kg: Double) = WeightEntry(id = ago, date = ESTIMATE_DAY.minusDays(ago), weightKg = kg)
+        val before = listOf(weighIn(51, 84.0), weighIn(44, 83.3), weighIn(37, 82.6), weighIn(30, 81.9))
+
+        assertEquals(MaintenanceEstimate.NeedsWeighIns, estimate(daysOf(2000.0), before + weighIn(16, 81.9) + weighIn(2, 81.9)))
+        assertEquals("Two equal weigh-ins are not yet a steady weight", MaintenanceEstimate.NeedsWeighIns, estimate(daysOf(2000.0), listOf(weighIn(16, 81.9), weighIn(2, 81.9))))
+        assertEquals("It needs 3 weigh-ins from the last 28 days, over a week or more.", maintenanceEstimateBasis(MaintenanceEstimate.NeedsWeighIns, isImperial = false))
+        // With three, these days speak for themselves
+        assertEquals(2000, ready(estimate(daysOf(2000.0), before + weighIn(23, 81.9) + weighIn(16, 81.9) + weighIn(2, 81.9))).kcal)
+    }
+
     @Test
     fun aResultNoOneHasIsRefused() {
         assertEquals(MaintenanceEstimate.Unlikely, estimate(daysOf(900.0), weighInsMoving(0.0, swing = 0.0)))
@@ -168,6 +182,8 @@ class MaintenanceEstimateProfileTests {
     private class StoredGoals : GoalsRepository {
         val flow = MutableStateFlow(Goal(dailyCalorieGoal = 1900.0, maintenanceCalories = 2200.0))
         val saved = mutableListOf<Goal>()
+        var cancelled = 0
+        override suspend fun cancelScheduledGoal(): Boolean { cancelled++; return true }
         override suspend fun getGoals() = flow.value
         override fun observeGoals() = flow
         override suspend fun updateGoals(goals: Goal) { saved += goals }
@@ -242,6 +258,34 @@ class MaintenanceEstimateProfileTests {
         vm.save()
         assertEquals(listOf(2550.0), goals.saved.map { it.maintenanceCalories })
         assertEquals(1900.0, goals.saved.single().dailyCalorieGoal, 0.0)
+    }
+
+    // 2,700 waits for tomorrow and the estimate is the 2,550 in force: "Save to use it" has to be true
+    @Test
+    fun theNumberInForceTakesTheWaitingChangeAway() = runTest(dispatcher) {
+        goals.flow.value = goals.flow.value.copy(
+            maintenanceCalories = 2550.0, scheduledFitnessGoal = goals.flow.value.fitnessGoal,
+            scheduledMaintenanceCalories = 2700.0, scheduledEffectiveDate = ESTIMATE_DAY.plusDays(1)
+        )
+        val vm = profile(daysOf(2000.0))
+        backgroundScope.launch { vm.maintenanceEstimate.collect { } }
+        assertEquals("2700", vm.form.value.text(PreferenceField.MAINTENANCE))
+
+        vm.useMaintenanceEstimate(2550)
+        vm.save()
+        assertEquals(1, goals.cancelled)
+        assertEquals(2550.0, goals.saved.last().maintenanceCalories, 0.0)
+    }
+
+    @Test
+    fun savingSomethingElseKeepsTheWaitingChange() = runTest(dispatcher) {
+        goals.flow.value = goals.flow.value.copy(
+            scheduledFitnessGoal = goals.flow.value.fitnessGoal, scheduledMaintenanceCalories = 2700.0, scheduledEffectiveDate = ESTIMATE_DAY.plusDays(1)
+        )
+        val vm = profile(daysOf(2000.0))
+        vm.onFieldChanged(PreferenceField.CALORIES, "2000")
+        vm.save()
+        assertEquals(0, goals.cancelled)
     }
 
     // Profile left open past midnight: yesterday has ended, and the 28 days move on

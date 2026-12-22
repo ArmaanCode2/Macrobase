@@ -459,7 +459,10 @@ class FoodDetailViewModel(
 
             // A new log opens at the portion the food was last logged with. A basket item keeps its own
             val lastPortion = if (editingBasketItemId == null) lastPortionOf(item) else null
-            val defaultServing = basketItem?.serving ?: lastPortion?.serving ?: (servings.firstOrNull { it.isDefault } ?: servings.first())
+            // The food's own serving where the item has the same one, so its chip shows as chosen: a
+            // copied entry's differs only in not being the default
+            val itemServing = basketItem?.serving?.let { kept -> servings.firstOrNull { it.copy(isDefault = kept.isDefault) == kept } ?: kept }
+            val defaultServing = itemServing ?: lastPortion?.serving ?: (servings.firstOrNull { it.isDefault } ?: servings.first())
             val initialQty = basketItem?.quantity ?: lastPortion?.quantity ?: 1.0
             amountIsRemembered = basketItem == null && lastPortion != null
             
@@ -550,7 +553,8 @@ class FoodDetailViewModel(
         // 45 remembered for "1 g" is not 45 scoops: another serving starts at 1, as on a food never logged.
         // Nor are 225 g of a recipe 225 servings: it starts at one serving, as in its log sheet
         val isRecipe = food.source == FoodSource.RECIPE
-        val startsAgain = (amountIsRemembered || isRecipe) && serving != _uiState.value.selectedServing
+        val selected = _uiState.value.selectedServing
+        val startsAgain = if (isRecipe) Recipe.isOtherMeasure(serving, selected) else amountIsRemembered && serving != selected
         if (startsAgain) amountIsRemembered = false
         val qty = when {
             !startsAgain -> _uiState.value.enteredQuantity
@@ -565,6 +569,8 @@ class FoodDetailViewModel(
             it.copy(
                 enteredQuantity = qty,
                 quantityInputText = if (startsAgain) formatQuantityForInput(qty) else it.quantityInputText,
+                // What was wrong with the text it replaces is gone with it
+                quantityError = if (startsAgain) null else it.quantityError,
                 selectedServing = serving,
                 calculatedNutrition = calculated,
                 macroCalorieSplit = split
@@ -770,7 +776,9 @@ fun FoodDetailScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
     /** Opens the basket, from the "View" on "Added to basket". It runs after this screen has closed. */
-    onOpenBasket: () -> Unit = {}
+    onOpenBasket: () -> Unit = {},
+    /** Whether this page is a diary entry being edited: not any more once it was copied to the basket. */
+    onEditingEntry: (Boolean) -> Unit = {}
 ) {
     val viewModel: FoodDetailViewModel = org.koin.androidx.compose.koinViewModel()
     val uiState by viewModel.uiState.collectAsState()
@@ -851,6 +859,7 @@ fun FoodDetailScreen(
     }
 
     val isDiaryEdit = viewModel.isEditingDiary()
+    LaunchedEffect(isDiaryEdit) { onEditingEntry(isDiaryEdit) }
     val isBasketEdit = viewModel.isEditingBasket()
     val canSave = !uiState.isSaving && uiState.quantityError == null
     val nutrition = uiState.calculatedNutrition
