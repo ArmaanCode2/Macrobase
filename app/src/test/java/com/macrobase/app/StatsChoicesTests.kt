@@ -131,7 +131,8 @@ class StatsChoicesTests {
         )
 
         val again = stats(prefs)
-        val shown = withTimeout(10_000) { again.uiState.first { !it.isLoading } }
+        // The Weight view's figures arrive on their own, so both are waited for
+        val shown = withTimeout(10_000) { again.uiState.first { !it.isLoading && it.weightLoaded } }
 
         assertTrue(again.choicesRestored.value)
         assertEquals(3, shown.selectedTab)
