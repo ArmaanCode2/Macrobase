@@ -145,23 +145,18 @@ internal class MbMessageLeave(private val messages: MbMessages) {
  * Whether a new message takes the place of [current], the one on screen ([messageReplaces] is the
  * rule [MbMessages] follows). An Undo ([undo]) always does: a second delete makes the first one
  * final, as it always has. Over an Undo nothing else does, since its leaving would make the delete
- * final while the user may still want it back. Over a message with an action (View) only one with
- * an action of its own ([hasAction]) does, so a plain confirmation never takes a button away.
- * Anything replaces a message without an action.
+ * final while the user may still want it back. Anything replaces any other message, one with
+ * "View" too: "Added to basket" kept on screen would hide "Logged 1 food", and its View would open
+ * a basket that is empty by then.
  */
-internal fun messageReplaces(current: MbMessage?, hasAction: Boolean, undo: Boolean): Boolean = when {
-    current == null -> true
-    undo -> true
-    current.undo -> false
-    current.actionLabel != null -> hasAction
-    else -> true
-}
+internal fun messageReplaces(current: MbMessage?, undo: Boolean): Boolean =
+    current == null || undo || !current.undo
 
 /**
  * The app's messages. One shows at a time. A new one replaces the one on screen, the newest thing
- * the user did being the one to confirm, unless the one on screen offers something the new one
- * would take away ([messageReplaces]): then the new one is dropped, and only its vibration (played
- * by the screen that posted it) says it happened.
+ * the user did being the one to confirm, unless the one on screen is an Undo ([messageReplaces]):
+ * then the new one is dropped, and only its vibration (played by the screen that posted it) says it
+ * happened.
  */
 class MbMessages {
     private var lastId = 0L
@@ -171,8 +166,8 @@ class MbMessages {
 
     /**
      * Shows a message and returns its id, so the screen that posted it can [dismiss] it on leaving;
-     * or null when it was not shown, because the message on screen has an action this one would
-     * take away ([messageReplaces]). A message that was not shown has no id, so nothing can be
+     * or null when it was not shown, because the message on screen is an Undo this one would take
+     * away ([messageReplaces]). A message that was not shown has no id, so nothing can be
      * dismissed, acted on or waited for in its name.
      */
     fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null): Long? =
@@ -186,7 +181,7 @@ class MbMessages {
         checkNotNull(post(MbMessage(0L, text, actionLabel, onAction, undo = true)))
 
     private fun post(message: MbMessage): Long? {
-        if (!messageReplaces(current, hasAction = message.actionLabel != null, undo = message.undo)) return null
+        if (!messageReplaces(current, undo = message.undo)) return null
         lastId += 1
         current = message.copy(id = lastId)
         return lastId

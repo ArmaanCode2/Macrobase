@@ -109,9 +109,17 @@ internal data class RecipeEditView(
  * with nothing typed has nothing to save as a new recipe: it says only that it was deleted, with a
  * way back, instead of empty fields under "Saving creates it again".
  */
-internal fun recipeEditView(recipeId: Long, loadFinished: Boolean, recipeFound: Boolean, loadFailed: Boolean, form: RecipeForm): RecipeEditView {
+internal fun recipeEditView(
+    recipeId: Long,
+    loadFinished: Boolean,
+    recipeFound: Boolean,
+    loadFailed: Boolean,
+    form: RecipeForm,
+    /** The fields of a recipe found deleted were already shown: clearing them all does not take them away. */
+    keptGoneFields: Boolean = false
+): RecipeEditView {
     val state = recipeEditState(recipeId, loadFinished, recipeFound, loadFailed)
-    val goneBlank = state == RecipeEditState.Gone && form == RecipeForm()
+    val goneBlank = state == RecipeEditState.Gone && form == RecipeForm() && !keptGoneFields
     val showsFields = !goneBlank && recipeFormShowsFields(recipeId, loadFinished, formHasContent = form != RecipeForm(), loadFailed = loadFailed)
     val line = when {
         state == RecipeEditState.Failed -> RECIPE_LOAD_FAILED_LINE

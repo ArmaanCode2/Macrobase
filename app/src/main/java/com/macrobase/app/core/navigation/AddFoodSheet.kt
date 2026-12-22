@@ -113,6 +113,8 @@ fun AddFoodSheet(
     val yesterday = remember { homeViewModel.today().minusDays(1) }
     val yesterdayDiary by remember(yesterday) { homeViewModel.summaryFor(yesterday) }.collectAsState(initial = null)
     val yesterdayMealIsEmpty = yesterdayDiary?.meals?.firstOrNull { it.type == meal }?.entries.isNullOrEmpty()
+    // Until the diary has answered the row waits: it says "Nothing logged" only once that is known
+    val yesterdayIsKnown = yesterdayDiary != null
 
     val firstTap = remember { FirstTapOnly() }
 
@@ -144,7 +146,7 @@ fun AddFoodSheet(
             MbRowTile(title = "Log a recipe", icon = Ph.CookingPot.light, onClick = { go { onLogRecipe(meal) } })
             MbRowTile(
                 title = copyFromYesterdayLabel(meal),
-                subtitle = if (yesterdayMealIsEmpty) copyFromYesterdayEmptyText(meal) else null,
+                subtitle = if (yesterdayMealIsEmpty && yesterdayIsKnown) copyFromYesterdayEmptyText(meal) else null,
                 icon = Ph.Copy.light,
                 onClick = if (yesterdayMealIsEmpty) null else {
                     {
@@ -157,7 +159,7 @@ fun AddFoodSheet(
                 },
                 showChevron = !yesterdayMealIsEmpty,
                 // Its title and icon look disabled; the line that says why stays readable
-                dimmed = yesterdayMealIsEmpty
+                dimmed = yesterdayMealIsEmpty && yesterdayIsKnown
             )
             MbRowTile(title = "Log water", icon = Ph.Drop.light, onClick = { go { onLogWater() } })
             MbRowTile(title = "Log weight", icon = Ph.Scales.light, onClick = { go { onLogWeight() } })

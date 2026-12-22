@@ -484,9 +484,10 @@ class PortabilityRepositoryImpl(
                     recordsSkipped = skipped,
                     recordsUpdated = updated,
                     conflictsResolved = conflicts,
-                    // Records both sides hold where this phone's version was kept (BUG-047)
+                    // Records both sides hold where this phone's version was kept (BUG-047): of the
+                    // conflicts, those the backup's newer copy did not win, which "updated" counts
                     message = "Merge complete: $imported imported, $updated updated, $skipped skipped." +
-                        (if (conflicts > 0) " $conflicts kept this phone's version." else "") + "$keptNote$leftOutNote$settingsNote"
+                        (if (conflicts > updated) " ${conflicts - updated} kept this phone's version." else "") + "$keptNote$leftOutNote$settingsNote"
                 )
             }
         } catch (e: OutOfMemoryError) {

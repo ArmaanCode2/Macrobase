@@ -130,7 +130,7 @@ private fun BasketItem.toDiaryEntry(): DiaryEntry {
 class CommitSingleBasketItemUseCase(
     private val basketRepository: BasketRepository,
     private val diaryRepository: DiaryRepository,
-    /** As for [CommitBasketUseCase]: no stale custom food or recipe is logged (audit of 13 Dec, BUG-003). */
+    /** As for [CommitBasketUseCase]: nothing is logged against another food (audit of 13 Dec, BUG-003). */
     private val foodRepository: FoodRepository? = null,
     private val recipeRepository: RecipeRepository? = null
 ) {
@@ -141,27 +141,26 @@ class CommitSingleBasketItemUseCase(
     private suspend fun commit(itemId: String) {
         val items = basketRepository.items.value
         val item = items.firstOrNull { it.id == itemId } ?: throw BasketItemMissingException()
-        if (!stillNamesItsFood(item, foodRepository, recipeRepository)) {
-            basketRepository.removeItem(itemId)
-            throw BasketItemMissingException()
-        }
 
-        diaryRepository.addEntries(listOf(item.toDiaryEntry()))
+        diaryRepository.addEntries(listOf(linkedForLog(item, foodRepository, recipeRepository).toDiaryEntry()))
         basketRepository.removeItem(itemId)
     }
 }
 
-/** Custom foods take food ids from here up to [Recipe.FOOD_ID_OFFSET], recipes from there (AGENTS.md section 4.2). */
+/**
+ * Custom foods take food ids from here up to [Recipe.FOOD_ID_OFFSET], recipes from there (AGENTS.md
+ * section 4.2). The first id of each names no food: an entry with it is a custom food's or a
+ * recipe's whose own is gone, as a restore writes them too.
+ */
 private const val CUSTOM_FOOD_IDS_START = 100_000_000L
 
 private fun isCustomFoodId(foodId: Long): Boolean = foodId > CUSTOM_FOOD_IDS_START && foodId < Recipe.FOOD_ID_OFFSET
 
 /**
- * Whether a basket item staged with [food] may still be logged, given the custom food or recipe at
- * its id now: [currentUuid] and [currentName], both null when there is none (audit of 13 Dec,
+ * Whether a basket item staged with [food] still names the custom food or recipe at its id now: [currentUuid] and [currentName], both null when there is none (audit of 13 Dec,
  * BUG-003). A basket item names its food by row id; after an Overwrite restore, a basket brought
  * back from before it named rows the restore replaced, so an item could be logged against another
- * food. Only that same food passes: by uuid, or by name for a basket file without uuids. A snapshot
+ * food. One that does not is logged without a link ([linkedForLog]). Only that same food passes: by uuid, or by name for a basket file without uuids. A snapshot
  * (Home's copy of a diary entry, whose uuid is the entry's) is judged by name, and one whose food is
  * gone is logged from its snapshot, as copying it always was. A catalog food is never held back.
  */
@@ -176,8 +175,20 @@ internal fun basketItemStillNamesItsFood(food: Food, currentUuid: String?, curre
 }
 
 /**
- * Whether [item] may still be logged ([basketItemStillNamesItsFood]), reading the custom food or
- * recipe at its id now. Without the repositories (tests that build the use case bare) every item may.
+ * [item] as it is logged now: as staged, or, when its custom food or recipe has since been deleted,
+ * renamed under a copy of it, or replaced by a restore, without the link to it. What the user put in
+ * the basket is always logged, with its name and values as staged; it only never points at another
+ * food (audit of 13 Dec, BUG-003). It used to be thrown away without a word.
+ */
+private suspend fun linkedForLog(item: BasketItem, foods: FoodRepository?, recipes: RecipeRepository?): BasketItem {
+    if (stillNamesItsFood(item, foods, recipes)) return item
+    val unlinkedId = if (Recipe.rowIdOrNull(item.food.id) != null) Recipe.UNLINKED_FOOD_ID else CUSTOM_FOOD_IDS_START
+    return item.copy(food = item.food.copy(id = unlinkedId))
+}
+
+/**
+ * Whether [item] still names its food ([basketItemStillNamesItsFood]), reading the custom food or
+ * recipe at its id now. Without the repositories (tests that build the use case bare) every item does.
  */
 private suspend fun stillNamesItsFood(item: BasketItem, foods: FoodRepository?, recipes: RecipeRepository?): Boolean {
     val food = item.food
@@ -194,7 +205,7 @@ private suspend fun stillNamesItsFood(item: BasketItem, foods: FoodRepository?, 
 class CommitBasketUseCase(
     private val basketRepository: BasketRepository,
     private val diaryRepository: DiaryRepository,
-    /** For the backstop that logs no stale custom food or recipe (audit of 13 Dec, BUG-003); null skips it. */
+    /** For the backstop that logs nothing against another food (audit of 13 Dec, BUG-003); null skips it. */
     private val foodRepository: FoodRepository? = null,
     private val recipeRepository: RecipeRepository? = null
 ) {
@@ -207,14 +218,13 @@ class CommitBasketUseCase(
         val items = basketRepository.items.value
         if (items.isEmpty()) return 0
 
-        // An item whose custom food or recipe id now holds another food, or none, is left out and
-        // taken off the basket with the rest: never logged against another food (audit of 13 Dec, BUG-003)
-        val loggable = items.filter { stillNamesItsFood(it, foodRepository, recipeRepository) }
-        val entries = loggable.map { it.toDiaryEntry() }
+        // An item whose custom food or recipe id now holds another food, or none, is logged as it was
+        // staged but without the link: never against another food (audit of 13 Dec, BUG-003), never dropped
+        val entries = items.map { linkedForLog(it, foodRepository, recipeRepository).toDiaryEntry() }
 
         // One Room insert for all entries; then remove exactly the committed items, so anything
         // added to the basket while this ran is kept
-        if (entries.isNotEmpty()) diaryRepository.addEntries(entries)
+        diaryRepository.addEntries(entries)
         basketRepository.removeItems(items.map { it.id }.toSet())
         return entries.size
     }

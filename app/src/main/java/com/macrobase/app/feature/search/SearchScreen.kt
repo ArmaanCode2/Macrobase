@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.search
 
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.macrobase.app.core.designsystem.components.MbEmptyState
 import com.macrobase.app.core.designsystem.components.MbBasketButton
 import androidx.compose.runtime.setValue
@@ -172,6 +173,11 @@ class SearchViewModel(
             }
         }
 
+        refreshRecents()
+    }
+
+    /** The foods logged most recently: read again when Search is shown again, as one was just logged from it. */
+    fun refreshRecents() {
         viewModelScope.launch {
             try {
                 val recents = foodRepository.getRecentFoods(limit = 10)
@@ -209,6 +215,12 @@ fun SearchScreen(
         if (mealType != null) {
             viewModel.setContext(mealType, date)
         }
+    }
+
+    // Back from logging a food: it is among the recent ones now
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refreshRecents()
+        onPauseOrDispose { }
     }
 
     // The keyboard is up from the start, so the lists end above it and their last rows can scroll into view

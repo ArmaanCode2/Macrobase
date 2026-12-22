@@ -1,5 +1,6 @@
 package com.macrobase.app
 
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import com.macrobase.app.core.designsystem.components.messageReplaces
 import com.macrobase.app.core.designsystem.components.MbMessage
@@ -318,28 +319,38 @@ class PolishSharedPiecesTests {
         val undo = MbMessage(3L, "Entry deleted", "Undo", {}, undo = true)
 
         // Nothing on screen, or a message without an action: anything takes its place
-        assertTrue(messageReplaces(null, hasAction = false, undo = false))
-        assertTrue(messageReplaces(plain, hasAction = false, undo = false))
-        assertTrue(messageReplaces(plain, hasAction = true, undo = false))
-        assertTrue(messageReplaces(plain, hasAction = true, undo = true))
+        assertTrue(messageReplaces(null, undo = false))
+        assertTrue(messageReplaces(plain, undo = false))
+        assertTrue(messageReplaces(plain, undo = true))
         // Over View: a message with an action, never one without
-        assertFalse(messageReplaces(view, hasAction = false, undo = false))
-        assertTrue(messageReplaces(view, hasAction = true, undo = false))
-        assertTrue(messageReplaces(view, hasAction = true, undo = true))
+        // "Logged 1 food" over "Added to basket / View", whose basket is empty by then
+        assertTrue(messageReplaces(view, undo = false))
+        assertTrue(messageReplaces(view, undo = true))
         // Over an Undo: only another Undo
-        assertFalse(messageReplaces(undo, hasAction = false, undo = false))
-        assertFalse(messageReplaces(undo, hasAction = true, undo = false))
-        assertTrue(messageReplaces(undo, hasAction = true, undo = true))
+        assertFalse(messageReplaces(undo, undo = false))
+        assertTrue(messageReplaces(undo, undo = true))
     }
 
     @Test
-    fun aMessageWithoutAnActionIsDroppedOverOneWithAnActionAndHasNoId() {
+    fun aMessageOverAnUndoIsDroppedAndHasNoId() {
         val messages = MbMessages()
-        val view = messages.show("Added to basket", actionLabel = "View") {}!!
+        val undo = messages.showUndo("Entry deleted", actionLabel = "Undo") {}
 
         assertNull(messages.show("Lunch deleted"))
-        assertEquals(view, messages.current?.id)
-        assertEquals("View", messages.current?.actionLabel)
+        assertNull(messages.show("Added to basket", actionLabel = "View") {})
+        assertEquals(undo, messages.current?.id)
+        assertEquals("Undo", messages.current?.actionLabel)
+    }
+
+    // "Added to basket / View" stayed up over the log of that very basket, and its View opened an empty one
+    @Test
+    fun loggingTheBasketTakesThePlaceOfAddedToBasket() {
+        val messages = MbMessages()
+        messages.show("Added to basket", actionLabel = "View") {}
+
+        assertNotNull(messages.show("Logged 1 food to your diary"))
+        assertEquals("Logged 1 food to your diary", messages.current?.text)
+        assertNull(messages.current?.actionLabel)
     }
 
     @Test

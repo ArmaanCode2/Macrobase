@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.customfoods
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -766,7 +767,10 @@ fun EditCustomFoodScreen(
     // An edit form brought back after the app was closed shows its fields before its food has loaded
     val writesAllowed = customFoodWritesAllowed(editState)
     // Deleted, with nothing typed: what happened and Go back, in place of empty fields
-    val goneBlank = customFoodGoneBlank(editState, form)
+    // Decided when it is found gone: clearing a name to type it again must not take the fields away
+    var keptGoneFields by rememberSaveable { mutableStateOf(false) }
+    val goneBlank = !keptGoneFields && customFoodGoneBlank(editState, form)
+    LaunchedEffect(editState, goneBlank) { if (editState == CustomFoodEditState.Gone && !goneBlank) keptGoneFields = true }
 
     val scrollState = rememberScrollState()
     ReportContentScrolled(scrollState.rememberIsScrolled())

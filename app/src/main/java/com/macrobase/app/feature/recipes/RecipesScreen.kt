@@ -1,5 +1,6 @@
 package com.macrobase.app.feature.recipes
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -505,7 +506,8 @@ fun RecipesScreen(
     viewModel: RecipesViewModel,
     onCreateClick: () -> Unit,
     onEditClick: (Long) -> Unit,
-    onLogSuccess: () -> Unit,
+    /** A recipe was logged to this day. */
+    onLogSuccess: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
     /** The meal and day this screen was opened for; otherwise the meal for the time, today. */
     logMeal: MealType? = null,
@@ -600,10 +602,10 @@ fun RecipesScreen(
             onDismiss = { recipeToLog = null },
             // Logged: the message and the tick, as Food Detail's Log, then Home. The message is the
             // scaffold's, so it stays up there
-            onLogged = { message ->
+            onLogged = { message, day ->
                 messages.show(message)
                 haptics.confirm()
-                onLogSuccess()
+                onLogSuccess(day)
             },
             // In the basket: the message with "View", and the tick, as Food Detail's "Add to basket"
             onAddedToBasket = { recipeName ->
@@ -622,7 +624,7 @@ fun RecipesScreen(
  * Once an action has worked the sheet slides away, then calls [onDismiss], then [onAddedToBasket]
  * or [onLogged]: they say what follows and must not take the sheet off the screen themselves.
  * [onLogged] is given the confirmation, "Logged to Dinner" or "Logged to Dinner, Yesterday", in
- * Food Detail's words ([loggedToMessage]).
+ * Food Detail's words ([loggedToMessage]), and the day.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -632,7 +634,7 @@ private fun LogRecipeSheet(
     logMeal: MealType?,
     logDate: LocalDate?,
     onDismiss: () -> Unit,
-    onLogged: (String) -> Unit,
+    onLogged: (String, LocalDate) -> Unit,
     onAddedToBasket: (String) -> Unit
 ) {
     var selectedMeal by remember { mutableStateOf(logMeal ?: mealForTime(LocalTime.now())) }
@@ -695,7 +697,7 @@ private fun LogRecipeSheet(
                         servingsToLog = qty,
                         // Called once the log is saved, so the write never waits for the slide. Today
                         // is read then, as Food Detail reads it once its log is saved (BUG-040)
-                        onComplete = { slideAwayThen { onLogged(loggedToMessage(meal, day, LocalDate.now())) } },
+                        onComplete = { slideAwayThen { onLogged(loggedToMessage(meal, day, LocalDate.now()), day) } },
                         onError = { message ->
                             submitted = false
                             logError = message
@@ -830,7 +832,9 @@ fun EditRecipeScreen(
     // Where the recipe stands, from the route's id: an edit says "Edit" before its recipe has loaded,
     // waits for it, and says when it is gone or could not be read (audit of 13 Dec, BUG-005). The
     // view the ViewModel gives (editView), drawn as it is
-    val view = recipeEditView(recipeId, editLoadFinished, recipeFound = existingRecipe != null, loadFailed = editLoadFailed, form = form)
+    var keptGoneFields by rememberSaveable { mutableStateOf(false) }
+    val view = recipeEditView(recipeId, editLoadFinished, recipeFound = existingRecipe != null, loadFailed = editLoadFailed, form = form, keptGoneFields = keptGoneFields)
+    LaunchedEffect(view.state, view.showsFields) { if (view.state == RecipeEditState.Gone && view.showsFields) keptGoneFields = true }
     val editState = view.state
     val showsFields = view.showsFields
     val isEditing = recipeFormIsEditing(recipeId, editLoadFinished, recipeFound = existingRecipe != null)

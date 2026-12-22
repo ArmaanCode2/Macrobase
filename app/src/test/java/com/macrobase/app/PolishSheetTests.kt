@@ -136,7 +136,7 @@ class PolishSheetTests {
             "mealType = meal,",
             "date = day,",
             // Food Detail's words, with today read once the log is saved
-            "onComplete = { slideAwayThen { onLogged(loggedToMessage(meal, day, LocalDate.now())) } },",
+            "onComplete = { slideAwayThen { onLogged(loggedToMessage(meal, day, LocalDate.now()), day) } },",
             "onError = { message ->"
         )
         // The slide is let through the guard that keeps a swipe from closing a sheet that is working
@@ -155,7 +155,7 @@ class PolishSheetTests {
         assertEquals(1, Regex("""recipeToLog = null""").findAll(screen).count())
         assertTrue(screen.contains("onDismiss = { recipeToLog = null },"))
         // Logged: the message and the tick, then Home, as Food Detail's Log
-        assertInOrder(screen, "onLogged = { message ->", "messages.show(message)", "haptics.confirm()", "onLogSuccess()")
+        assertInOrder(screen, "onLogged = { message, day ->", "messages.show(message)", "haptics.confirm()", "onLogSuccess(day)")
     }
 
     @Test

@@ -180,6 +180,12 @@ fun NavGraph(
             val basketViewModel: com.macrobase.app.feature.basket.BasketViewModel = koinViewModel()
             val basketItems by basketViewModel.items.collectAsState()
 
+            // Shown again after midnight passed on another screen: a Home left on today moves to the new
+            // day, as Stats and the trackers do. The app's own resume does not see that (BUG-040)
+            LifecycleResumeEffect(homeViewModel) {
+                homeViewModel.onAppResumed()
+                onPauseOrDispose { }
+            }
             HomeScreen(
                 viewModel = homeViewModel,
                 basketCount = basketItems.size,
@@ -402,7 +408,7 @@ fun NavGraph(
 
         // Foods tab: custom foods and recipes, switched in the dock
         screen(navController, Screen.CustomFoods.route) { backStackEntry ->
-            FoodsDestination(navController, backStackEntry, initialView = FOODS_VIEW_CUSTOM, showSwitchInContent = false)
+            FoodsDestination(navController, homeViewModel, backStackEntry, initialView = FOODS_VIEW_CUSTOM, showSwitchInContent = false)
         }
 
         // Edit / Create Custom Food
@@ -477,7 +483,7 @@ fun NavGraph(
 
         // Recipes opened as a pushed screen: the Foods views with their switch at the top
         screen(navController, Screen.Recipes.route) { backStackEntry ->
-            FoodsDestination(navController, backStackEntry, initialView = FOODS_VIEW_RECIPES, showSwitchInContent = true)
+            FoodsDestination(navController, homeViewModel, backStackEntry, initialView = FOODS_VIEW_RECIPES, showSwitchInContent = true)
         }
 
         // Edit / Create Recipe
@@ -536,7 +542,11 @@ fun NavGraph(
                 onNavigateBack = { navController.popIfCurrent(backStackEntry) },
                 // An empty basket has no day of its own: the day and meal Home is on, as the "+" sheet's search
                 onNavigateToSearch = { navController.navigate(homeViewModel.logContext().searchRoute) },
-                onNavigateToDashboard = { navController.popBackStack(Screen.Home.route, inclusive = false) },
+                // On the day it logged to, so the foods just logged are on the page the message is over
+                onNavigateToDashboard = { day ->
+                    day?.let(homeViewModel::onSelectDate)
+                    navController.popBackStack(Screen.Home.route, inclusive = false)
+                },
                 onEditItem = { basketItemId, foodId ->
                     navController.navigate(Screen.FoodDetail.createRoute(foodId = foodId, basketItemId = basketItemId))
                 }
@@ -573,6 +583,7 @@ private fun ApplyRouteDateOnce(dateEpochDayArg: Long?, select: (LocalDate) -> Un
 @Composable
 private fun FoodsDestination(
     navController: NavHostController,
+    homeViewModel: HomeViewModel,
     backStackEntry: NavBackStackEntry,
     initialView: Int,
     showSwitchInContent: Boolean
@@ -606,8 +617,9 @@ private fun FoodsDestination(
                 logDate = recipeLogDay?.let { LocalDate.ofEpochDay(it) },
                 onCreateClick = { navController.navigate(Screen.EditRecipe.createRoute()) },
                 onEditClick = { recipeId -> navController.navigate(Screen.EditRecipe.createRoute(recipeId)) },
-                // Back to the existing dashboard rather than stacking a second one on top
-                onLogSuccess = {
+                // Back to the existing dashboard rather than stacking a second one on top, on the day it logged to
+                onLogSuccess = { day ->
+                    homeViewModel.onSelectDate(day)
                     if (!navController.popBackStack(Screen.Home.route, inclusive = false)) {
                         navController.navigate(Screen.Home.todayRoute())
                     }

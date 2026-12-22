@@ -226,7 +226,7 @@ class OverwriteRestoreTests {
     // The backstop: a basket from before the restore (its emptying could not be saved) names foods by
     // row ids the restored foods now hold. Nothing is logged against them
     @Test
-    fun aBasketFromBeforeAnOverwriteLogsNothingAgainstTheFoodsThatTookItsIds() = runBlocking {
+    fun aBasketFromBeforeAnOverwriteIsLoggedAsStagedAndNeverAgainstTheFoodsThatTookItsIds() = runBlocking {
         val phone = phone("stale")
         phone.stageTwoFoods()
         val before = phone.basketFile.readBytes()
@@ -242,8 +242,10 @@ class OverwriteRestoreTests {
 
         val logged = CommitBasketUseCase(reloaded, diary, foods, recipes)().getOrThrow()
 
-        assertEquals(0, logged)
-        assertTrue(diary.entries.isEmpty())
+        // Logged with their own names and values, linked to neither of the foods at their old ids
+        assertEquals(2, logged)
+        assertEquals(setOf(FoodRepositoryImpl.UNLINKED_CUSTOM_FOOD_ID, Recipe.UNLINKED_FOOD_ID), diary.entries.map { it.food.id }.toSet())
+        assertTrue(diary.entries.none { it.food.name.startsWith("Backup") })
         assertTrue(reloaded.items.value.isEmpty())
     }
 
@@ -278,6 +280,39 @@ class OverwriteRestoreTests {
     }
 
     // Merge keeps every row id this phone has, so what is staged still names the right food
+    @Test
+    // What the user put in the basket used to be thrown away at "Log", without a word, when its food
+    // had since been renamed (under a copy of it) or deleted
+    fun aFoodRenamedOrDeletedAfterItWasStagedIsStillLogged() = runBlocking {
+        val phone = phone("changed")
+        val foods = FoodRepositoryImpl(NoCatalog, phone.db.customFoodDao())
+        val recipes = RecipeRepositoryImpl(phone.db)
+        val bar = CustomFood(uuid = "bar", name = "Bar", servingSize = 1.0, nutritionPerServing = Nutrition(200.0, 10.0, 20.0, 8.0))
+        val barId = foods.saveCustomFood(bar)
+        val shakeId = foods.saveCustomFood(bar.copy(uuid = "shake", name = "Shake"))
+        val soupRow = recipes.createRecipe(Recipe(uuid = "soup", name = "Soup", servingsProduced = 2, ingredients = emptyList()))
+        val soup = recipes.getRecipeById(soupRow)!!
+        val serving = Serving(description = "1 serving", gramWeight = 0.0, isDefault = true)
+        val stage = AddFoodToBasketUseCase(phone.basket)
+        val copiedBar = foods.getFoodById(barId)!!.copy(uuid = "a-diary-entry", isSnapshot = true)
+        val copiedSoup = soup.toFood().copy(uuid = "another-entry", isSnapshot = true)
+        for (food in listOf(copiedBar, copiedSoup, foods.getFoodById(shakeId)!!)) stage(food, serving, 1.0, food.nutrition, today, MealType.LUNCH)
+        foods.saveCustomFood(bar.copy(id = barId - FoodRepositoryImpl.CUSTOM_FOOD_ID_OFFSET, name = "Protein bar"))
+        recipes.updateRecipe(soup.copy(name = "Lentil soup"))
+        foods.deleteCustomFood(shakeId)
+        val diary = LoggedEntries()
+
+        val logged = CommitBasketUseCase(phone.basket, diary, foods, recipes)().getOrThrow()
+
+        assertEquals(3, logged)
+        assertEquals(listOf("Bar", "Soup", "Shake"), diary.entries.map { it.food.name })
+        assertEquals(200.0, diary.entries.first().calculatedNutrition.calories, 0.0)
+        // One at a time, from Food Detail, too
+        stage(copiedBar, serving, 1.0, copiedBar.nutrition, today, MealType.LUNCH)
+        CommitSingleBasketItemUseCase(phone.basket, diary, foods, recipes)(phone.basket.items.value.single().id).getOrThrow()
+        assertEquals(4, diary.entries.size)
+    }
+
     @Test
     fun mergeKeepsTheBasket() = runBlocking {
         val phone = phone("merge")
@@ -506,7 +541,7 @@ class BasketStaleFoodTests {
     }
 
     @Test
-    fun anotherFoodAtItsIdOrNoneIsNotLogged() {
+    fun anotherFoodAtItsIdOrNoneIsNotItsFood() {
         assertFalse(basketItemStillNamesItsFood(bar, "another-uuid", "Protein bar"))
         assertFalse(basketItemStillNamesItsFood(dal, "another-uuid", "Dal"))
         assertFalse(basketItemStillNamesItsFood(bar, null, null))

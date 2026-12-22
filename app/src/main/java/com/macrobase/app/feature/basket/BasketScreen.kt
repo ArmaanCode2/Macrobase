@@ -112,6 +112,9 @@ import kotlin.math.roundToInt
 /** "Log 1 food" or "Log 3 foods". */
 internal fun basketLogLabel(count: Int): String = if (count == 1) "Log 1 food" else "Log $count foods"
 
+/** The one day every item of [items] is for, or null when they are for several: Home then stays on its day. */
+internal fun basketSingleDay(items: List<BasketItem>): LocalDate? = items.map { it.date }.distinct().singleOrNull()
+
 /** The confirmation once the basket is logged: "Logged 1 food to your diary" or "Logged 3 foods to your diary". */
 internal fun basketLoggedMessage(count: Int): String =
     if (count == 1) "Logged 1 food to your diary" else "Logged $count foods to your diary"
@@ -136,7 +139,8 @@ fun BasketScreen(
     viewModel: BasketViewModel,
     onNavigateBack: () -> Unit,
     onNavigateToSearch: () -> Unit,
-    onNavigateToDashboard: () -> Unit,
+    /** Home, on the day the foods were logged to when they were all for one day; null leaves its day. */
+    onNavigateToDashboard: (LocalDate?) -> Unit,
     onEditItem: (String, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -326,13 +330,14 @@ fun BasketScreen(
                         MbButton(
                             text = basketLogLabel(items.size),
                             onClick = {
+                                val day = basketSingleDay(items)
                                 viewModel.submitBasket(
                                     // Logged: the message and the tick, then Home. The message is the
                                     // scaffold's, so it stays up there
                                     onSuccess = { logged ->
                                         messages.show(basketLoggedMessage(logged))
                                         haptics.confirm()
-                                        onNavigateToDashboard()
+                                        onNavigateToDashboard(day)
                                     },
                                     // A failure shows above the button through submitError, and is felt
                                     onError = { haptics.reject() }

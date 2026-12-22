@@ -247,7 +247,7 @@ class PolishActionMessagesTests {
         val foods = graph.substring(graph.indexOf("RecipesScreen("))
 
         // Food Detail's own wording function, not a second one
-        assertTrue(recipes.contains("onLogged(loggedToMessage(meal, day, LocalDate.now()))"))
+        assertTrue(recipes.contains("onLogged(loggedToMessage(meal, day, LocalDate.now()), day)"))
         assertTrue(recipes.contains("messages.show(\"\$recipeName added to basket\", \"View\", onOpenBasket)"))
         assertTrue(foods.contains("onOpenBasket = { navController.openBasket() }"))
     }

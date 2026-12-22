@@ -206,7 +206,7 @@ Six views, in the dock's view switch. Stats opens on the view and ranges it was 
 
 Weight figures:
 - The trend smooths by time: each weigh-in moves it 1 - 0.9^days of the way, so weekly and daily weighers get the same trend.
-- The pace is the straight-line slope of the last 28 days of weigh-ins, reaching back up to 12 weeks when those hold fewer than 6. It reads "Steady" under 0.05 kg a week, and "Not clear yet" when the change is within the weigh-ins' own scatter.
+- The pace is the straight-line slope of the last 28 days of weigh-ins. When those hold fewer than 6 and cannot tell on their own, it reaches back up to 12 weeks and says so; weeks that contradict the last 28 days never set the pace. It reads "Steady" under 0.05 kg a week, and "Not clear yet" when the change is within the weigh-ins' own scatter.
 - "At this pace: around ..." shows only for a clear pace toward the goal with at least 3 weigh-ins over 14 days, and never for today or a day gone by.
 
 "On target" means over 85% and up to 105% of the day's calorie target (`CalendarPerformanceConfig`).
@@ -214,5 +214,6 @@ Weight figures:
 ## 14. Saying what happened
 
 - A finished action shows one short line in the message pill ("Logged to Breakfast", "Added to basket" with "View", "Breakfast moved to Lunch") with a confirm vibration. It shows only after the write succeeded.
-- A plain message never replaces one with a button, and only the next delete's Undo replaces an Undo.
+- The newest message replaces the one on screen, except an Undo: only the next delete's Undo replaces that.
+- What is in the basket is always logged, as it was staged. A food since renamed, deleted or replaced by a restore is logged without its link, never dropped and never against another food.
 - A failed write shows the "Not saved" dialog with a reject vibration. A screen that cannot read what it should edit says so in place, with "Try again".
