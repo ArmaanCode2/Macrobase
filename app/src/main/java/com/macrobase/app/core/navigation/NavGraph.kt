@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import androidx.compose.animation.slideOutHorizontally
 import com.macrobase.app.feature.barcode.BarcodeScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
@@ -112,6 +113,12 @@ private fun NavGraphBuilder.screen(
     }
 }
 
+/**
+ * Whether going back from [leaving] is a swipe still under the finger: the screen is only popped once
+ * the finger lets go, so until then it is still the current one. Any other Back has popped it already.
+ */
+internal fun NavHostController.isBackSwipe(leaving: NavBackStackEntry): Boolean = currentBackStackEntry?.id == leaving.id
+
 /** Whether a navigation goes from one tab root to another: the bottom bar, Home's avatar, the "+" sheet. */
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(): Boolean =
     isTabRootRoute(initialState.destination.route) && isTabRootRoute(targetState.destination.route)
@@ -142,6 +149,17 @@ fun NavGraph(
     // The camera preview is a SurfaceView, which cannot follow a slide on older Android versions
     val scannerEnter = remember { fadeIn(tween(280, easing = MbMotion.Ease)) }
     val leave = remember { fadeOut(snap()) }
+    // A back swipe (Android 14 and later) moves the two screens with the finger: the one being left
+    // follows it and fades first, then the one under it comes in, so here too they are never read
+    // through each other. Hidden at once, it would leave an empty screen under the finger
+    val swipeLeave = remember(density) {
+        val shift = with(density) { 28.dp.roundToPx() }
+        fadeOut(tween(90, easing = MbMotion.Ease)) + slideOutHorizontally(tween(240, easing = MbMotion.Ease)) { shift }
+    }
+    val swipeEnter = remember(density) {
+        val shift = with(density) { 20.dp.roundToPx() }
+        fadeIn(tween(130, delayMillis = 60, easing = MbMotion.Ease)) + slideInHorizontally(tween(240, easing = MbMotion.Ease)) { -shift }
+    }
 
     NavHost(
         navController = navController,
@@ -155,8 +173,14 @@ fun NavGraph(
             }
         },
         exitTransition = { leave },
-        popEnterTransition = { if (isTabSwitch()) tabEnter else popEnter },
-        popExitTransition = { leave }
+        popEnterTransition = {
+            when {
+                navController.isBackSwipe(initialState) -> swipeEnter
+                isTabSwitch() -> tabEnter
+                else -> popEnter
+            }
+        },
+        popExitTransition = { if (navController.isBackSwipe(initialState)) swipeLeave else leave }
     ) {
         // Home Dashboard
         screen(

@@ -789,7 +789,9 @@ fun FoodDetailScreen(
     val messages = LocalMbMessages.current
     val haptics = rememberMbHaptics()
 
-    BackHandler(onBack = onNavigateBack)
+    // Only while something is being saved, when the save may close this screen too: this Back closes
+    // it once. At any other time Back is the NavHost's own, which can preview the screen under it
+    BackHandler(enabled = uiState.isSaving, onBack = onNavigateBack)
 
     // Logged, added or saved: the message and the tick, then the screen closes. The message is the
     // scaffold's, so it stays up on the screen underneath. The ViewModel calls this once, on success only
