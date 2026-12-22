@@ -100,6 +100,7 @@ fun AddFoodSheet(
     onLeaving: () -> Unit,
     onSearch: (MealType) -> Unit,
     onScanLabelFor: (MealType) -> Unit,
+    onQuickCalories: (MealType) -> Unit,
     onCreateCustomFood: () -> Unit,
     onLogRecipe: (MealType) -> Unit,
     onOpenBasket: () -> Unit,
@@ -142,6 +143,7 @@ fun AddFoodSheet(
         Column(modifier = Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MbRowTile(title = "Search foods", icon = Ph.MagnifyingGlass.light, onClick = { go { onSearch(meal) } })
             MbRowTile(title = "Scan nutrition label", icon = Ph.Scan.light, onClick = { go { onScanLabel() } })
+            MbRowTile(title = "Quick calories", icon = Ph.Lightning.light, onClick = { go { onQuickCalories(meal) } })
             MbRowTile(title = "Create custom food", icon = Ph.NotePencil.light, onClick = { go { onCreateCustomFood() } })
             MbRowTile(title = "Log a recipe", icon = Ph.CookingPot.light, onClick = { go { onLogRecipe(meal) } })
             MbRowTile(

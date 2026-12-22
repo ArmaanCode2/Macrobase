@@ -111,9 +111,10 @@ data class MostLoggedFood(
 
     /**
      * A custom or catalog food that is not there any more. An id under the user's ranges was logged
-     * by an old version and may be a recipe's own, so nothing is said of it.
+     * by an old version and may be a recipe's own, so nothing is said of it. Nor of the id that names
+     * no food: quick calories have it, and were never one of the user's foods.
      */
-    val isGone: Boolean get() = !canOpen && !isRecipe && foodId >= USER_FOOD_IDS_START
+    val isGone: Boolean get() = !canOpen && !isRecipe && foodId >= USER_FOOD_IDS_START && foodId !in UnlinkedFoodIds
 }
 
 /** User-owned food ids start here (AGENTS.md section 4.2); every catalog id is above them too. */

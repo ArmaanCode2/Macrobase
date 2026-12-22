@@ -1,5 +1,6 @@
 package com.macrobase.app.core.di
 
+import com.macrobase.app.feature.quickcalories.QuickCaloriesViewModel
 import com.macrobase.app.domain.usecase.GetUsualFoodsUseCase
 import com.macrobase.app.domain.usecase.GetLastPortionUseCase
 import com.macrobase.app.feature.statistics.AveragesSectionUseCases
@@ -292,6 +293,7 @@ val useCaseModule = module {
 val viewModelModule = module {
     viewModelOf(::HomeViewModel)
     viewModelOf(::SearchViewModel)
+    viewModelOf(::QuickCaloriesViewModel)
     viewModelOf(::FoodDetailViewModel)
     viewModel { CalendarViewModel(get(), get(), get()) }
     viewModel { WeightViewModel(get(), get(), get(), get(), get(), get(), calculationDispatcher = CalculationLane.dispatcher) }

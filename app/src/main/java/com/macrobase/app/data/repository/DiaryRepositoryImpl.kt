@@ -1,5 +1,6 @@
 package com.macrobase.app.data.repository
 
+import com.macrobase.app.domain.model.statesOnlyCalories
 import com.macrobase.app.domain.repository.DailyFoodLogs
 import com.macrobase.app.domain.repository.DailySecondaryNutrients
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -275,7 +276,8 @@ class DiaryRepositoryImpl(
                     calories = it.loggedCalories,
                     proteinGrams = it.loggedProtein,
                     sugarGrams = it.loggedSugar,
-                    sodiumMg = it.loggedSodium
+                    sodiumMg = it.loggedSodium,
+                    statesMacros = !statesOnlyCalories(it.foodId, it.loggedCalories, it.loggedProtein, it.loggedCarbs, it.loggedFat)
                 )
             }
         }

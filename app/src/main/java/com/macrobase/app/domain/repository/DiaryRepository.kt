@@ -46,7 +46,9 @@ data class LoggedMealNutrients(
     val calories: Double,
     val proteinGrams: Double,
     val sugarGrams: Double? = null,
-    val sodiumMg: Double? = null
+    val sodiumMg: Double? = null,
+    /** False for quick calories typed without macros: its 0 g of protein is unknown, not none. */
+    val statesMacros: Boolean = true
 )
 
 /**

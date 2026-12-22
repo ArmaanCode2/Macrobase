@@ -1,5 +1,9 @@
 package com.macrobase.app.feature.search
 
+import com.macrobase.app.core.designsystem.components.MbButtonKind
+import com.macrobase.app.core.designsystem.components.MbButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.macrobase.app.domain.model.Recipe
 import com.macrobase.app.domain.usecase.GetUsualFoodsUseCase
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -241,7 +245,9 @@ fun SearchScreen(
     basketCount: Int = 0,
     onOpenBasket: () -> Unit = {},
     /** A usual that is a recipe: Food Detail cannot show one, so it opens the recipe's own log sheet. */
-    onRecipeClick: (recipeId: Long, MealType, Long?) -> Unit = { _, _, _ -> }
+    onRecipeClick: (recipeId: Long, MealType, Long?) -> Unit = { _, _, _ -> },
+    /** No food was found: logs calories under the name searched for, without a food. */
+    onQuickCalories: (name: String, MealType, Long?) -> Unit = { _, _, _ -> }
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val date = if (dateEpochDay != null) LocalDate.ofEpochDay(dateEpochDay) else LocalDate.now()
@@ -348,15 +354,30 @@ fun SearchScreen(
                 }
             }
             com.macrobase.app.domain.model.state.SearchContentState.NO_SEARCH_RESULTS -> {
-                MbEmptyState(
-                    icon = Ph.MagnifyingGlass.light,
-                    title = "No foods found",
-                    text = "We couldn't find matching items in the offline database.",
-                    actionText = "Create custom food",
-                    actionIcon = Ph.Plus.regular,
-                    onAction = onCreateCustomFood,
-                    modifier = Modifier.padding(top = AppSpacing.xl)
-                )
+                // It scrolls: the keyboard is up, and both buttons must stay reachable above it
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    MbEmptyState(
+                        icon = Ph.MagnifyingGlass.light,
+                        title = "No foods found",
+                        text = "We couldn't find matching items in the offline database.",
+                        actionText = "Create custom food",
+                        actionIcon = Ph.Plus.regular,
+                        onAction = onCreateCustomFood,
+                        modifier = Modifier.padding(top = AppSpacing.xl)
+                    )
+                    MbButton(
+                        text = "Log quick calories",
+                        kind = MbButtonKind.Secondary,
+                        icon = Ph.Lightning.light,
+                        onClick = { onQuickCalories(uiState.searchQuery.trim(), uiState.targetMealType, dateEpochDay) },
+                        modifier = Modifier.padding(bottom = AppSpacing.xl)
+                    )
+                }
             }
             com.macrobase.app.domain.model.state.SearchContentState.ERROR -> {
                 MbEmptyState(

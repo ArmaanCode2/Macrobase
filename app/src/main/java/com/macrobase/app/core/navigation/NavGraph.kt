@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import com.macrobase.app.feature.quickcalories.QuickCaloriesScreen
 import com.macrobase.app.feature.foods.RECIPE_LOG_ID_KEY
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -257,6 +258,10 @@ fun NavGraph(
                 onNavigateBack = { navController.popIfCurrent(backStackEntry) },
                 basketCount = basketItems.size,
                 onOpenBasket = { navController.openBasket() },
+                // Nothing found: its calories can be logged under the name that was searched for
+                onQuickCalories = { name, targetMealType, dateEp ->
+                    navController.navigate(LogContext(dateEp?.let { LocalDate.ofEpochDay(it) }, targetMealType).quickCaloriesRoute(name))
+                },
                 // A usual that is a recipe: the recipes screen, with that recipe's log sheet open for this meal and day
                 onRecipeClick = { recipeId, targetMealType, dateEp ->
                     navController.navigate(Screen.Recipes.route) { launchSingleTop = true }
@@ -266,6 +271,27 @@ fun NavGraph(
                         saved[RECIPE_LOG_ID_KEY] = recipeId
                     }
                 }
+            )
+        }
+
+        // Quick calories: a name and kcal, without a food
+        screen(
+            navController = navController,
+            route = Screen.QuickCalories.route,
+            arguments = listOf("mealType", "dateEpochDay", "name").map { name ->
+                navArgument(name) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            }
+        ) { backStackEntry ->
+            QuickCaloriesScreen(
+                viewModel = koinViewModel(),
+                initialName = backStackEntry.arguments?.getString("name"),
+                mealType = backStackEntry.arguments?.getString("mealType")?.let { name -> MealType.entries.firstOrNull { it.name == name } },
+                date = backStackEntry.arguments?.getString("dateEpochDay")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) },
+                onDone = { navController.popIfCurrent(backStackEntry) }
             )
         }
 

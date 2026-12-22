@@ -1,5 +1,6 @@
 package com.macrobase.app.core.navigation
 
+import java.net.URLEncoder
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -98,6 +99,21 @@ sealed class Screen(
                 // No day in the route means today when it is logged (BUG-040)
                 logAfterSave.date?.let { params.add("dateEpochDay=${it.toEpochDay()}") }
             }
+            if (params.isNotEmpty()) {
+                append("?")
+                append(params.joinToString("&"))
+            }
+        }
+    }
+    data object QuickCalories : Screen("quick_calories?mealType={mealType}&dateEpochDay={dateEpochDay}&name={name}", "Quick calories") {
+        /** [name] starts the form with what was searched for; it may hold any character. */
+        fun createRoute(mealType: String? = null, dateEpochDay: Long? = null, name: String? = null) = buildString {
+            append("quick_calories")
+            val params = mutableListOf<String>()
+            if (mealType != null) params.add("mealType=$mealType")
+            if (dateEpochDay != null) params.add("dateEpochDay=$dateEpochDay")
+            // URLEncoder writes a space as "+", which a route does not read back as one
+            if (!name.isNullOrBlank()) params.add("name=${URLEncoder.encode(name.trim(), "UTF-8").replace("+", "%20")}")
             if (params.isNotEmpty()) {
                 append("?")
                 append(params.joinToString("&"))

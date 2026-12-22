@@ -93,10 +93,14 @@ fun findPatterns(entries: List<LoggedMealNutrients>, finishedDays: Set<LocalDate
     )
 }
 
-/** Each meal's protein per day it was logged, averaged, over meals logged on enough days. */
+/**
+ * Each meal's protein per day it was logged, averaged, over meals logged on enough days. A day whose
+ * meal holds quick calories without macros is left out: its protein is not known, and counting it
+ * as 0 g would find a low protein meal that may not be one.
+ */
 private fun lowestProteinMeal(foods: List<LoggedMealNutrients>): PatternFinding.LowProteinMeal? {
     val byMeal = foods.groupBy { it.mealType }
-        .mapValues { (_, mealFoods) -> mealFoods.groupBy { it.date }.values.map { day -> day.sumOf { it.proteinGrams } } }
+        .mapValues { (_, mealFoods) -> mealFoods.groupBy { it.date }.values.filter { day -> day.all { it.statesMacros } }.map { day -> day.sumOf { it.proteinGrams } } }
         .filterValues { perDay -> perDay.size >= PatternsConfig.MIN_MEAL_DAYS }
         .mapValues { (_, perDay) -> perDay.average() }
         .entries.sortedBy { it.key.order }

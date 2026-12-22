@@ -87,7 +87,7 @@ interface DiaryDao {
     fun observeEntryNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<EntryNutrientRow>>
 
     // Per entry with its meal, for the Stats patterns; unstated sugar and sodium stay null
-    @Query("SELECT dateEpochDay, mealType, loggedCalories, loggedProtein, loggedSugar, loggedSodium FROM diary_entries WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay")
+    @Query("SELECT dateEpochDay, mealType, foodId, loggedCalories, loggedProtein, loggedCarbs, loggedFat, loggedSugar, loggedSodium FROM diary_entries WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay")
     fun observeMealNutrients(startEpochDay: Long, endEpochDay: Long): Flow<List<MealNutrientRow>>
 
     // The day of the first entry with calories, or null with none: Consistency and the Calendar do not
@@ -154,8 +154,11 @@ data class EntryNutrientRow(
 data class MealNutrientRow(
     val dateEpochDay: Long,
     val mealType: String,
+    val foodId: Long,
     val loggedCalories: Double,
     val loggedProtein: Double,
+    val loggedCarbs: Double,
+    val loggedFat: Double,
     val loggedSugar: Double?,
     val loggedSodium: Double?
 )
