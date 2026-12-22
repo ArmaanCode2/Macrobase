@@ -139,14 +139,14 @@ internal fun statsBarsChart(from: LocalDate, to: LocalDate, values: Map<LocalDat
     val tallest = bars.maxOfOrNull { it.value } ?: 0.0
     val cap = calorieAxisCap(bars.map { it.value }.filter { it > 0.0 }, goal)?.takeIf { axis ->
         val next = bars.map { it.value }.sortedDescending().getOrNull(1) ?: 0.0
-        bars.count { it.value > axis } == 1 && (goal != null || tallest > LONE_OUTLIER_TIMES * next)
+        bars.count { it.value > axis } == 1 && (goal != null || tallest >= LONE_OUTLIER_TIMES * next)
     }
     val highest = maxOf(cap?.let { min(tallest, it) } ?: tallest, goal ?: 0.0)
     return StatsBarsChart(weekly, slots, bars, goal, statsBarAxis(highest), from, to)
 }
 
 /** With no target, how many times the next bar one day must be to be drawn clipped: a slip in logging, not a rich day. */
-private const val LONE_OUTLIER_TIMES = 8.0
+private const val LONE_OUTLIER_TIMES = 20.0
 
 /** A picked bar's tooltip, a line each: the day ("8 Dec") or the week ("Week of 6 Dec"), then its value ("18 g", "18 g a day"). */
 internal fun statsBarTooltipLines(bar: StatsBar, weekly: Boolean, today: LocalDate, valueText: (Double) -> String): List<String> {

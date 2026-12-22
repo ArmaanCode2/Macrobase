@@ -224,8 +224,9 @@ internal fun weightChartDescription(summary: WeightSummary, isImperial: Boolean)
             "to ${AppDates.day(trend.last().date, summary.today)}"
         parts += "trend ${formatWeightValue(summary.currentKg, isImperial)}"
         summary.pace?.let {
-            parts += listOf(weightPaceText(it.kgPerWeek, isImperial, it.isSteady, it.isUnclear), weightPaceWeeksText(it.windowDays))
-                .filter { words -> words.isNotEmpty() }.joinToString(" ")
+            // As the tile reads: "Not clear yet", or "Not clear over 6 weeks"
+            val words = if (it.isUnclear && it.isWidened) "Not clear" else weightPaceText(it.kgPerWeek, isImperial, it.isSteady, it.isUnclear)
+            parts += listOf(words, weightPaceWeeksText(it.windowDays)).filter { part -> part.isNotEmpty() }.joinToString(" ")
         }
     }
     summary.goalKg?.let { parts += "goal ${formatWeightValue(it, isImperial)}" }
@@ -304,7 +305,7 @@ private fun WeightSummaryTile(
         Text(text = label, style = AppTypography.Caption, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(text = value, style = AppTypography.ValueMd, color = valueColor, maxLines = 1)
         if (note.isNotEmpty()) {
-            // Two lines at most: "a week over the last 12 weeks" does not fit a third of the row
+            // Two lines at most: "a week, over 12 weeks" does not fit a third of the row
             Text(text = note, style = AppTypography.Caption, color = AppColors.TextMuted, maxLines = 2)
         }
     }

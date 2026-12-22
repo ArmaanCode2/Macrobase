@@ -37,7 +37,7 @@ internal fun mostLoggedCaloriesText(food: MostLoggedFood): String = "${statsWhol
 /** The line under a food's name: how often, and why a row that does not open is only text: "12 times, Recipe". */
 internal fun mostLoggedFoodNote(food: MostLoggedFood): String = timesLoggedText(food.timesLogged) + when {
     food.isRecipe -> " \u2022 Recipe"
-    !food.canOpen -> " \u2022 No longer in your foods"
+    food.isGone -> " \u2022 No longer in your foods"
     else -> ""
 }
 
@@ -45,7 +45,7 @@ internal fun mostLoggedFoodNote(food: MostLoggedFood): String = timesLoggedText(
 internal fun mostLoggedFoodDescription(food: MostLoggedFood): String =
     "${food.foodName}, logged ${timesLoggedText(food.timesLogged)}, ${mostLoggedCaloriesText(food)} in all" + when {
         food.isRecipe -> ", a recipe"
-        !food.canOpen -> ", no longer in your foods"
+        food.isGone -> ", no longer in your foods"
         else -> ""
     }
 

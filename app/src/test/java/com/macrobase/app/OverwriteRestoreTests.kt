@@ -279,7 +279,6 @@ class OverwriteRestoreTests {
         assertTrue(reloaded.items.value.isEmpty())
     }
 
-    // Merge keeps every row id this phone has, so what is staged still names the right food
     @Test
     // What the user put in the basket used to be thrown away at "Log", without a word, when its food
     // had since been renamed (under a copy of it) or deleted
@@ -306,6 +305,11 @@ class OverwriteRestoreTests {
 
         assertEquals(3, logged)
         assertEquals(listOf("Bar", "Soup", "Shake"), diary.entries.map { it.food.name })
+        // Linked to none: not to the food now called something else, nor to one that is gone
+        assertEquals(
+            listOf(FoodRepositoryImpl.UNLINKED_CUSTOM_FOOD_ID, Recipe.UNLINKED_FOOD_ID, FoodRepositoryImpl.UNLINKED_CUSTOM_FOOD_ID),
+            diary.entries.map { it.food.id }
+        )
         assertEquals(200.0, diary.entries.first().calculatedNutrition.calories, 0.0)
         // One at a time, from Food Detail, too
         stage(copiedBar, serving, 1.0, copiedBar.nutrition, today, MealType.LUNCH)
@@ -313,6 +317,7 @@ class OverwriteRestoreTests {
         assertEquals(4, diary.entries.size)
     }
 
+    // Merge keeps every row id this phone has, so what is staged still names the right food
     @Test
     fun mergeKeepsTheBasket() = runBlocking {
         val phone = phone("merge")

@@ -831,7 +831,8 @@ fun EditRecipeScreen(
 
     // Where the recipe stands, from the route's id: an edit says "Edit" before its recipe has loaded,
     // waits for it, and says when it is gone or could not be read (audit of 13 Dec, BUG-005). The
-    // view the ViewModel gives (editView), drawn as it is
+    // view the ViewModel gives (editView), except that the fields of a deleted recipe, once shown,
+    // stay when they are all cleared
     var keptGoneFields by rememberSaveable { mutableStateOf(false) }
     val view = recipeEditView(recipeId, editLoadFinished, recipeFound = existingRecipe != null, loadFailed = editLoadFailed, form = form, keptGoneFields = keptGoneFields)
     LaunchedEffect(view.state, view.showsFields) { if (view.state == RecipeEditState.Gone && view.showsFields) keptGoneFields = true }

@@ -356,6 +356,8 @@ class HomeViewModel(
      */
     fun quickAddWater(onAdded: () -> Unit = {}) {
         val addWater = addWaterEntryUseCase ?: return
+        // Midnight passed with Home on screen: the water is today's, as a food added from here is
+        onAppResumed()
         val date = _selectedDate.value
         val amountMl = quickAddWaterMl(homeProfile.value.unitSystem)
         writes.launch(onSaved = onAdded) { addWater(date, amountMl) }

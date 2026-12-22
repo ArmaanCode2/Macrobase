@@ -440,7 +440,8 @@ class StatsBarChartTests {
 
         assertTrue(chartOf(40.0, 55.0, 60.0, 70.0, 410.0, 425.0, 430.0).axis.max >= 430.0)
         assertTrue(chartOf(3.0, 4.0, 5.0, 6.0, 24.0, 28.0, 30.0).axis.max >= 30.0)
-        // One rich day is still a day; ten times the rest is a slip in logging
+        // One rich day is still a day, even fifteen times the rest (two eggs); far more is a slip in logging
+        assertTrue(chartOf(15.0, 20.0, 25.0, 18.0, 22.0, 16.0, 372.0).axis.max >= 372.0)
         assertTrue(chartOf(40.0, 55.0, 60.0, 70.0, 60.0, 50.0, 425.0).axis.max >= 425.0)
         assertTrue(chartOf(40.0, 55.0, 60.0, 70.0, 60.0, 50.0, 4250.0).axis.max < 4250.0)
         // Against a goal, one day of water typed with a zero too many does not flatten the week

@@ -334,6 +334,26 @@ class WeightTrendTests {
         assertNull(summary.projection)
     }
 
+    // Slowed to a fifth: still down, but the pace of the weeks before it is gone
+    @Test
+    fun aLossThatHasNearlyStoppedIsNotGivenItsOldPace() {
+        val slowed = listOf(entry(35, 82.0), entry(28, 81.0), entry(21, 80.0), entry(14, 80.1), entry(7, 79.7), entry(0, 79.8))
+        val summary = weightSummary(slowed, goalKg = 78.0, today = today)
+
+        assertTrue(summary.pace!!.isUnclear)
+        assertNull(summary.projection)
+    }
+
+    // Two weigh-ins in four weeks say too little to take ten weeks of steady loss back
+    @Test
+    fun twoRecentWeighInsDoNotContradictAFortnightlyWeighersPace() {
+        val fortnightly = listOf(entry(70, 85.0), entry(56, 84.0), entry(42, 83.0), entry(28, 82.0), entry(14, 81.0), entry(0, 81.1))
+        val pace = weeklyPaceKg(weightTrend(fortnightly), today)!!
+
+        assertTrue(pace.isClear)
+        assertTrue(pace.kgPerWeek < -0.3)
+    }
+
     // ----- The projected day, on real trend output
 
     @Test

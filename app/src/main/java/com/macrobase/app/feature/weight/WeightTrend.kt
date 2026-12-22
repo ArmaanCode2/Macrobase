@@ -35,6 +35,9 @@ internal const val WEIGHT_PACE_WINDOW_DAYS = 28L
  */
 internal const val WEIGHT_PACE_MIN_WEIGH_INS = 6
 
+/** How much of the pace from further back the last 28 days must show themselves for it to stand. */
+internal const val WEIGHT_PACE_AGREES = 0.5
+
 /** The furthest back the pace's window reaches, in days: 12 weeks. */
 internal const val WEIGHT_PACE_MAX_WINDOW_DAYS = 84L
 
@@ -183,7 +186,7 @@ data class WeightPace(
  * in kilograms per 7 days. Only those days count, so a long range that turned from loss to regain
  * reads as the regain. The further reach is only for when the 28 days cannot tell: when three or
  * more weigh-ins there read steady or clear, that is the pace, and a pace from further back that
- * says the opposite of them is unclear.
+ * they do not show at least half of ([WEIGHT_PACE_AGREES]) is unclear.
  *
  * Null with fewer than two weigh-ins there or under [WEIGHT_PACE_MIN_SPAN_DAYS] from the first to
  * the last. It is steady under [WEIGHT_PACE_STEADY_KG] a week. Larger than that, it is unclear when
@@ -199,8 +202,10 @@ internal fun weeklyPaceKg(points: List<WeightTrendPoint>, end: LocalDate): Weigh
     if (windowDays == WEIGHT_PACE_WINDOW_DAYS || (recent != null && !recent.isUnclear && weightPaceWindow(points, end).size >= 3)) return recent
     val widened = slopePaceKg(weightPaceWindow(points, end, windowDays), windowDays) ?: return recent
     // The weeks before only help to read the last 28 days, never overrule them: a loss that has since
-    // turned to a gain, or stopped, is no pace to go by, and no goal date comes from it
-    val contradicted = recent != null && widened.isClear && (recent.isSteady || recent.kgPerWeek.sign != widened.kgPerWeek.sign)
+    // turned to a gain, stopped or slowed to less than half is no pace to go by, and no goal date
+    // comes from it. Two weigh-ins say too little to contradict anything
+    val contradicted = recent != null && widened.isClear && weightPaceWindow(points, end).size >= 3 &&
+        (recent.isSteady || recent.kgPerWeek / widened.kgPerWeek < WEIGHT_PACE_AGREES)
     return if (contradicted) widened.copy(isUnclear = true) else widened
 }
 

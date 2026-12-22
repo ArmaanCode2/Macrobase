@@ -237,8 +237,11 @@ class DayGoalTests {
         db.waterDao().insertWaterLogs(listOf(WaterLogEntity(dateEpochDay = day, amountMl = 500.0, timestamp = 1_000L)))
         val backup = MacroBaseBackupData(
             manifest = BackupManifestDto(exportedAt = "2026-10-12T08:00:00Z", timeZone = "UTC", counts = BackupRecordCountsDto()),
-            waterEntries = listOf(WaterLogBackupDto(day, oct12.toString(), 250.0, 1_000L))
+            waterEntries = listOf(WaterLogBackupDto(day, oct12.toString(), 250.0, 1_000L)),
+            // Newer in the backup: this one replaces the phone's, so it is updated and not kept
+            weightEntries = listOf(com.macrobase.app.domain.model.WeightEntryBackupDto(day, oct12.toString(), 79.0, null, createdAt = 9_000L))
         )
+        db.weightDao().insertWeightEntry(com.macrobase.app.data.database.entity.WeightEntryEntity(dateEpochDay = day, weightKg = 80.0, createdAt = 1_000L))
         val preferences = PreferencesRepositoryImpl(
             context,
             PreferenceDataStoreFactory.create(scope = scope) { File(tempFolder.root, "prefs2.preferences_pb") }
@@ -246,6 +249,7 @@ class DayGoalTests {
 
         val result = PortabilityRepositoryImpl(db, goals, preferences).importUserData(backup, ImportMode.MERGE)
 
+        assertTrue(result.message, result.message.contains("1 updated"))
         assertTrue(result.message, result.message.contains("1 kept this phone's version"))
     }
 

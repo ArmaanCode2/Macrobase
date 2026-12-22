@@ -108,7 +108,16 @@ data class MostLoggedFood(
 ) {
     /** A recipe, logged as one food: it has no food detail page, which does not mean it is gone. */
     val isRecipe: Boolean get() = foodId >= Recipe.FOOD_ID_OFFSET && foodId < Recipe.FOOD_ID_RANGE_END
+
+    /**
+     * A custom or catalog food that is not there any more. An id under the user's ranges was logged
+     * by an old version and may be a recipe's own, so nothing is said of it.
+     */
+    val isGone: Boolean get() = !canOpen && !isRecipe && foodId >= USER_FOOD_IDS_START
 }
+
+/** User-owned food ids start here (AGENTS.md section 4.2); every catalog id is above them too. */
+private const val USER_FOOD_IDS_START = 100_000_000L
 
 /** One calendar day's water, every log of it added up (0 for a day with none). */
 data class WaterDayTotal(val date: LocalDate, val totalMl: Double)

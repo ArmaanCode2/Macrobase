@@ -141,7 +141,6 @@ class CustomFoodSearchTests {
         assertEquals(listOf("100% whey isolate"), customNames("100% whey"))
     }
 
-    // The escape character itself is text too
     // The catalog has always been searched this way; the user's own foods were not
     @Test
     fun accentsAndWordOrderDoNotHideACustomFood() = runBlocking {
@@ -154,8 +153,15 @@ class CustomFoodSearchTests {
         // Words match from their start, never from inside: "ice" is not in "rice"
         assertEquals(emptyList<String>(), customNames("brown ice"))
         assertEquals(emptyList<String>(), customNames("grilled fish"))
+        // Commas, hyphens and apostrophes only part the words, however many there are
+        assertEquals(listOf("Chicken, grilled", "Grilled chicken wrap"), customNames("chicken-grilled"))
+        customFoods("Low fat paneer with a little salt pepper chilli and mint", "Lady's finger fry")
+        assertEquals(1, customNames("low-fat paneer").size)
+        assertEquals(1, customNames("mint paneer").size)
+        assertEquals(listOf("Lady's finger fry"), customNames("ladys fry"))
     }
 
+    // The escape character itself is text too
     @Test
     fun aSlashIsText() = runBlocking {
         customFoods("1/2 cup oats", "12 cup oats")

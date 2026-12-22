@@ -1,5 +1,7 @@
 package com.macrobase.app.data.provider
 
+import com.macrobase.app.core.util.searchWordsOf
+import com.macrobase.app.core.util.foldSearchText
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.macrobase.app.data.database.BuiltInDatabaseManager
@@ -394,13 +396,7 @@ class LocalFoodDatabaseProvider(
             if (failures <= 1) 0L
             else minOf(BRANDED_RETRY_LONGEST_WAIT_MS, BRANDED_RETRY_FIRST_WAIT_MS shl minOf(failures - 2, 20))
 
-        private val NOT_A_WORD_CHARACTER = Regex("""[^\p{L}\p{M}\p{N}]+""")
         private val WHITESPACE = Regex("""\s+""")
-        // Accents on Latin letters only: the vowel signs of Indic scripts are part of the word
-        private val LATIN_ACCENTS = Regex("""(?<=\p{IsLatin})\p{Mn}+""")
-        // Dropped from a word rather than splitting it: apostrophes ("lady's" is "ladys") and the
-        // zero-width joiners Indic keyboards type
-        private val JOINED_INSIDE_WORDS = Regex("['\u2019\u200C\u200D]")
         // Words past this many are ignored, so a pasted paragraph stays a small query
         private const val MAX_SEARCH_WORDS = 8
         // matchTier of word starts only
@@ -457,10 +453,7 @@ class LocalFoodDatabaseProvider(
          * the catalog's words the same way. Empty when no word is left.
          */
         internal fun searchWords(raw: String): List<String> =
-            foldForNormalizedName(raw).replace(JOINED_INSIDE_WORDS, "").split(NOT_A_WORD_CHARACTER)
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .take(MAX_SEARCH_WORDS)
+            searchWordsOf(raw).take(MAX_SEARCH_WORDS)
 
         /**
          * Foods with a word starting with each of [wordCount] query words, in any order, in their name,
@@ -575,8 +568,6 @@ class LocalFoodDatabaseProvider(
 
         /** [text] lower-cased without accents on Latin letters, as the catalog's normalized_name is stored. */
         internal fun foldForNormalizedName(text: String): String =
-            java.text.Normalizer.normalize(text.lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFD)
-                .replace(LATIN_ACCENTS, "")
-                .let { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFC) }
+            foldSearchText(text)
     }
 }

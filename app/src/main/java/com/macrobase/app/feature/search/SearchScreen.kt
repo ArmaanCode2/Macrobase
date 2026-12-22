@@ -176,8 +176,16 @@ class SearchViewModel(
         refreshRecents()
     }
 
-    /** The foods logged most recently: read again when Search is shown again, as one was just logged from it. */
-    fun refreshRecents() {
+    private var shownBefore = false
+
+    /** Search is on screen: shown again, it reads the recent foods again, as one was just logged from it. */
+    fun onShown() {
+        if (shownBefore) refreshRecents()
+        shownBefore = true
+    }
+
+    /** Reads the foods logged most recently. */
+    private fun refreshRecents() {
         viewModelScope.launch {
             try {
                 val recents = foodRepository.getRecentFoods(limit = 10)
@@ -219,7 +227,7 @@ fun SearchScreen(
 
     // Back from logging a food: it is among the recent ones now
     LifecycleResumeEffect(viewModel) {
-        viewModel.refreshRecents()
+        viewModel.onShown()
         onPauseOrDispose { }
     }
 

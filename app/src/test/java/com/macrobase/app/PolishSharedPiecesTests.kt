@@ -322,7 +322,6 @@ class PolishSharedPiecesTests {
         assertTrue(messageReplaces(null, undo = false))
         assertTrue(messageReplaces(plain, undo = false))
         assertTrue(messageReplaces(plain, undo = true))
-        // Over View: a message with an action, never one without
         // "Logged 1 food" over "Added to basket / View", whose basket is empty by then
         assertTrue(messageReplaces(view, undo = false))
         assertTrue(messageReplaces(view, undo = true))

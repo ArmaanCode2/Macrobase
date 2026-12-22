@@ -1,5 +1,7 @@
 package com.macrobase.app.feature.customfoods
 
+import com.macrobase.app.core.util.ownFoodSearchWords
+import com.macrobase.app.core.util.nameHoldsWords
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.macrobase.app.core.util.wholeNumber
 import androidx.compose.ui.semantics.liveRegion
@@ -234,8 +236,10 @@ class CustomFoodsViewModel(
         val filtered = if (trimmed.isEmpty()) {
             foods
         } else {
+            // As typed, or by its words whatever the accents and their order, as Search finds them
+            val words = ownFoodSearchWords(trimmed)
             foods.filter {
-                it.name.lowercase().contains(trimmed) || (it.brand?.lowercase()?.contains(trimmed) == true)
+                it.name.lowercase().contains(trimmed) || (it.brand?.lowercase()?.contains(trimmed) == true) || nameHoldsWords(it.name, words)
             }
         }
         CustomFoodsListUiState(
